@@ -51,8 +51,8 @@ CREATE TABLE oversight_org_tenant_scopes (
 
 INSERT INTO oversight_organisations (org_type, code, name, jurisdiction_code, programme_code)
 VALUES
-  ('government', 'demo-subeb', 'Demo SUBEB', 'NG-KD', NULL),
-  ('ngo', 'demo-ngo', 'Demo Education NGO', NULL, 'PROG-LITERACY')
+  ('government', 'kd-subeb', 'Kaduna State Universal Basic Education Board', 'NG-KD', NULL),
+  ('ngo', 'educate-north', 'Educate Northern Nigeria Initiative', NULL, 'PROG-LITERACY')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO plan_entitlements (plan_id, feature_key, limit_value)

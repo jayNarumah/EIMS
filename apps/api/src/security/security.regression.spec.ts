@@ -1,6 +1,7 @@
-import { ForbiddenException, NotImplementedException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
 import { PermissionKeys, type GrantTuple } from '@plentywise/authz';
 import { secureEquals, isDevRuntime } from '../common/secure-compare';
+import { OfflineSyncService } from '../offline/offline-sync.service';
 import { OperationsService } from '../reporting/operations.service';
 import { ReportingService } from '../reporting/reporting.service';
 import { DomainGatesService } from './domain-gates.service';
@@ -49,6 +50,7 @@ describe('Security regression suite', () => {
         'government.jurisdiction.enrollment',
         { format: 'json' },
         'government',
+        'actor-1',
       );
       expect('totals' in result).toBe(true);
       if ('totals' in result) {
@@ -181,11 +183,9 @@ describe('Security regression suite', () => {
     });
   });
 
-  describe('domain gates (INV-07/09/10/12)', () => {
-    it('denies exam and offline surfaces', () => {
+  describe('domain gates (INV-07/10/12)', () => {
+    it('denies unbacked payouts', () => {
       const gates = new DomainGatesService({} as never, {} as never);
-      expect(() => gates.denyExamApis()).toThrow(NotImplementedException);
-      expect(() => gates.denyOfflineSync()).toThrow(NotImplementedException);
       expect(() => gates.denyUnbackedPayout()).toThrow(ForbiddenException);
     });
 
@@ -198,6 +198,45 @@ describe('Security regression suite', () => {
       };
       const gates = new DomainGatesService(entitlements as never, tenantRuntime as never);
       await expect(gates.assertIslamiyyahEnabled('t1')).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('rejects irreversible finance offline (INV-10)', async () => {
+      const entitlements = { assertModuleEnabled: jest.fn().mockResolvedValue(undefined) };
+      const query = jest.fn().mockResolvedValue([
+        {
+          id: 'batch-1',
+          status: 'processed',
+          accepted_count: 0,
+          rejected_count: 1,
+          processed_at: new Date(),
+        },
+      ]);
+      const tenantRuntime = { getDataSource: jest.fn().mockResolvedValue({ query }) };
+      const audit = { record: jest.fn().mockResolvedValue(undefined) };
+      const service = new OfflineSyncService(
+        tenantRuntime as never,
+        entitlements as never,
+        audit as never,
+      );
+      const grants: GrantTuple[] = [
+        {
+          permission: PermissionKeys.OFFLINE_SYNC,
+          scopeType: 'institution',
+          scopeId: null,
+        },
+      ];
+      const result = await service.sync('t1', 'actor', grants, {
+        deviceId: 'device-1',
+        records: [
+          {
+            type: 'note',
+            payload: { amountMinor: 500, invoiceId: 'inv-1' },
+            clientRecordId: 'c1',
+          },
+        ],
+      });
+      expect(result.rejectedCount).toBe(1);
+      expect(result.rejected[0].reason).toBe('irreversible_finance_offline_forbidden');
     });
   });
 

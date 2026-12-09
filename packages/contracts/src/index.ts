@@ -40,7 +40,8 @@ export const CreateTenantRequestSchema = z.object({
     .max(64)
     .regex(/^[a-z0-9-]+$/, 'slug must be lowercase alphanumeric with hyphens'),
   displayName: z.string().min(2).max(255),
-  primaryHostname: z.string().min(3).max(255),
+  /** Optional. When omitted, platform assigns `{slug}.{TENANT_BASE_DOMAIN}`. */
+  primaryHostname: z.string().min(3).max(255).optional(),
   planCode: z.string().min(1).max(64).optional().default('starter'),
 });
 export type CreateTenantRequest = z.infer<typeof CreateTenantRequestSchema>;
@@ -81,9 +82,11 @@ export const AuthUserSchema = z.object({
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 
 export const LoginResponseSchema = z.object({
-  accessToken: z.string().min(20),
-  expiresAt: z.string().datetime(),
-  user: AuthUserSchema,
+  accessToken: z.string().min(20).optional(),
+  expiresAt: z.string().datetime().optional(),
+  user: AuthUserSchema.optional(),
+  mfaRequired: z.boolean().optional(),
+  mfaToken: z.string().min(20).optional(),
 });
 export type LoginResponse = z.infer<typeof LoginResponseSchema>;
 
@@ -543,9 +546,13 @@ export const StaffReportSummarySchema = z.object({
 });
 export type StaffReportSummary = z.infer<typeof StaffReportSummarySchema>;
 
+export const DomainKindSchema = z.enum(['subdomain', 'custom']);
+export type DomainKind = z.infer<typeof DomainKindSchema>;
+
 export const DomainSummarySchema = z.object({
   id: z.string().uuid(),
   hostname: z.string(),
+  kind: DomainKindSchema,
   isPrimary: z.boolean(),
   verifiedAt: z.string().datetime().nullable(),
   verificationToken: z.string().nullable(),
@@ -558,9 +565,15 @@ export type DomainSummary = z.infer<typeof DomainSummarySchema>;
 
 export const CreateDomainRequestSchema = z.object({
   hostname: z.string().min(3).max(255),
+  /** Custom domains only; platform subdomain is assigned at provision time. */
   isPrimary: z.boolean().optional().default(false),
 });
 export type CreateDomainRequest = z.infer<typeof CreateDomainRequestSchema>;
+
+export const SetPrimaryDomainRequestSchema = z.object({
+  domainId: z.string().uuid(),
+});
+export type SetPrimaryDomainRequest = z.infer<typeof SetPrimaryDomainRequestSchema>;
 
 export const GrantFamilyAccessRequestSchema = z.object({
   studentId: z.string().uuid(),
@@ -582,6 +595,30 @@ export const FamilyChildSummarySchema = z.object({
   verifiedAt: z.string().datetime(),
 });
 export type FamilyChildSummary = z.infer<typeof FamilyChildSummarySchema>;
+
+export const PublishFamilyNoticeRequestSchema = z.object({
+  branchId: z.string().uuid().optional(),
+  title: z.string().min(2).max(255),
+  bodyText: z.string().min(1).max(10000),
+});
+export type PublishFamilyNoticeRequest = z.infer<typeof PublishFamilyNoticeRequestSchema>;
+
+export const AutosaveCbtAttemptRequestSchema = z.object({
+  answers: z.record(z.string()),
+});
+export type AutosaveCbtAttemptRequest = z.infer<typeof AutosaveCbtAttemptRequestSchema>;
+
+export const MfaVerifyRequestSchema = z.object({
+  mfaToken: z.string().min(10).max(200),
+  code: z.string().regex(/^\d{6}$/),
+});
+export type MfaVerifyRequest = z.infer<typeof MfaVerifyRequestSchema>;
+
+export const BindOversightMemberRequestSchema = z.object({
+  organisationId: z.string().uuid(),
+  platformUserId: z.string().uuid(),
+});
+export type BindOversightMemberRequest = z.infer<typeof BindOversightMemberRequestSchema>;
 
 export const ReportAudienceSchema = z.enum([
   'landlord',
@@ -782,6 +819,128 @@ export const RecordInventoryMovementRequestSchema = z.object({
   quantity: z.number().int().refine((value) => value !== 0, 'quantity must be non-zero'),
 });
 export type RecordInventoryMovementRequest = z.infer<typeof RecordInventoryMovementRequestSchema>;
+
+export const CreateHifzRecordRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  studentId: z.string().uuid(),
+  surahNumber: z.number().int().min(1).max(114),
+  ayahFrom: z.number().int().positive(),
+  ayahTo: z.number().int().positive(),
+  status: z.enum(['in_progress', 'memorized', 'revised']).optional().default('in_progress'),
+  notes: z.string().max(2000).optional(),
+});
+export type CreateHifzRecordRequest = z.infer<typeof CreateHifzRecordRequestSchema>;
+
+export const CreateExamPaperRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  subjectId: z.string().uuid().optional(),
+  title: z.string().min(2).max(255),
+  totalMarks: z.number().int().positive(),
+  durationMinutes: z.number().int().positive(),
+  questions: z
+    .array(
+      z.object({
+        prompt: z.string().min(2),
+        marks: z.number().int().positive().optional().default(1),
+        correctAnswer: z.string().min(1),
+      }),
+    )
+    .min(1),
+});
+export type CreateExamPaperRequest = z.infer<typeof CreateExamPaperRequestSchema>;
+
+export const PublishExamPaperRequestSchema = z.object({
+  lock: z.boolean().optional().default(false),
+});
+export type PublishExamPaperRequest = z.infer<typeof PublishExamPaperRequestSchema>;
+
+export const RecordExamResultRequestSchema = z.object({
+  paperId: z.string().uuid(),
+  studentId: z.string().uuid(),
+  scoreMarks: z.number().int().nonnegative(),
+  lock: z.boolean().optional().default(false),
+});
+export type RecordExamResultRequest = z.infer<typeof RecordExamResultRequestSchema>;
+
+export const CreateCbtSessionRequestSchema = z.object({
+  paperId: z.string().uuid(),
+  branchId: z.string().uuid(),
+  opensAt: z.string().datetime(),
+  closesAt: z.string().datetime(),
+  durationMinutes: z.number().int().positive(),
+});
+export type CreateCbtSessionRequest = z.infer<typeof CreateCbtSessionRequestSchema>;
+
+export const StartCbtAttemptRequestSchema = z.object({
+  sessionId: z.string().uuid(),
+  studentId: z.string().uuid(),
+});
+export type StartCbtAttemptRequest = z.infer<typeof StartCbtAttemptRequestSchema>;
+
+export const SubmitCbtAttemptRequestSchema = z.object({
+  answers: z.record(z.string()),
+});
+export type SubmitCbtAttemptRequest = z.infer<typeof SubmitCbtAttemptRequestSchema>;
+
+export const CreateLmsCourseRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  code: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/),
+  title: z.string().min(2).max(255),
+  description: z.string().max(2000).optional(),
+});
+export type CreateLmsCourseRequest = z.infer<typeof CreateLmsCourseRequestSchema>;
+
+export const CreateLmsAssignmentRequestSchema = z.object({
+  courseId: z.string().uuid(),
+  title: z.string().min(2).max(255),
+  dueAt: z.string().datetime().optional(),
+});
+export type CreateLmsAssignmentRequest = z.infer<typeof CreateLmsAssignmentRequestSchema>;
+
+export const CreateFeeStructureRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  code: z.string().min(2).max(64),
+  name: z.string().min(2).max(255),
+  amountMinor: z.number().int().nonnegative(),
+  currency: z.string().length(3).optional().default('NGN'),
+  frequency: z.enum(['once', 'term', 'session', 'month']).optional().default('term'),
+});
+export type CreateFeeStructureRequest = z.infer<typeof CreateFeeStructureRequestSchema>;
+
+export const CreateExpenseClaimRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  description: z.string().min(2).max(500),
+  amountMinor: z.number().int().positive(),
+  currency: z.string().length(3).optional().default('NGN'),
+});
+export type CreateExpenseClaimRequest = z.infer<typeof CreateExpenseClaimRequestSchema>;
+
+export const SendCommunicationRequestSchema = z.object({
+  channel: z.enum(['email', 'sms']).optional().default('email'),
+  recipient: z.string().min(3).max(320),
+  subject: z.string().min(2).max(255),
+  bodyText: z.string().min(1).max(10000),
+});
+export type SendCommunicationRequest = z.infer<typeof SendCommunicationRequestSchema>;
+
+export const OfflineSyncRequestSchema = z.object({
+  deviceId: z.string().min(2).max(128),
+  records: z
+    .array(
+      z.object({
+        type: z.enum(['attendance', 'note']),
+        payload: z.record(z.unknown()),
+        clientRecordId: z.string().max(128).optional(),
+      }),
+    )
+    .min(1)
+    .max(500),
+});
+export type OfflineSyncRequest = z.infer<typeof OfflineSyncRequestSchema>;
 
 export const ApiErrorSchema = z.object({
   statusCode: z.number().int(),

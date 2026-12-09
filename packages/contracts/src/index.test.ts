@@ -16,3 +16,12 @@ test('CreateTenantRequestSchema rejects invalid slug', () => {
     }),
   );
 });
+
+test('CreateTenantRequestSchema allows omitting primaryHostname for auto subdomain', () => {
+  const parsed = CreateTenantRequestSchema.parse({
+    slug: 'alhikmah',
+    displayName: 'Al-Hikmah College',
+  });
+  assert.equal(parsed.primaryHostname, undefined);
+  assert.equal(parsed.planCode, 'starter');
+});

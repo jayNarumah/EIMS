@@ -3,6 +3,7 @@ import { AcademicsPageComponent } from './academics-page.component';
 import { authGuard } from './auth.guard';
 import { BranchesPageComponent } from './branches-page.component';
 import { HomeComponent } from './home.component';
+import { LearningPageComponent } from './learning-page.component';
 import { LoginPageComponent } from './login-page.component';
 import { OperationsPageComponent } from './operations-page.component';
 import { PeoplePageComponent } from './people-page.component';
@@ -24,6 +25,7 @@ export const routes: Routes = [
       { path: 'people', component: PeoplePageComponent },
       { path: 'staff', component: StaffPageComponent },
       { path: 'operations', component: OperationsPageComponent },
+      { path: 'learning', component: LearningPageComponent },
       { path: 'reports', component: ReportsPageComponent },
       { path: 'settings', component: SettingsPageComponent },
     ],

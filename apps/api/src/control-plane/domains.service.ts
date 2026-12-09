@@ -6,8 +6,14 @@ import {
 } from '@nestjs/common';
 import { promises as dns } from 'node:dns';
 import { randomBytes } from 'node:crypto';
-import type { CreateDomainRequest, DomainSummary } from '@plentywise/contracts';
+import type { CreateDomainRequest, DomainKind, DomainSummary } from '@plentywise/contracts';
 import { PlatformAuditService } from '../auth/platform-audit.service';
+import {
+  isPlatformManagedSubdomain,
+  slugFromManagedSubdomain,
+  tenantBaseDomain,
+  tenantSubdomainHostname,
+} from '../tenancy/tenant-base-domain';
 import { ControlDataSourceService } from './control-data-source.service';
 
 @Injectable()
@@ -22,10 +28,10 @@ export class DomainsService {
     const ds = await this.controlDb.getDataSource();
     const rows = await ds.query(
       `
-      SELECT id, hostname, is_primary, verified_at, verification_token, verification_method, last_checked_at
+      SELECT id, hostname, kind, is_primary, verified_at, verification_token, verification_method, last_checked_at
       FROM tenant_domains
       WHERE tenant_id = $1
-      ORDER BY is_primary DESC, hostname ASC
+      ORDER BY kind ASC, is_primary DESC, hostname ASC
       `,
       [tenantId],
     );
@@ -37,11 +43,22 @@ export class DomainsService {
     actorId: string,
     input: CreateDomainRequest,
   ): Promise<DomainSummary> {
-    await this.assertTenant(tenantId);
+    const tenant = await this.assertTenant(tenantId);
     const hostname = input.hostname.trim().toLowerCase();
-    if (!/^[a-z0-9.-]+$/.test(hostname) || hostname.includes('..')) {
+    if (!/^[a-z0-9.-]+$/.test(hostname) || hostname.includes('..') || hostname.startsWith('.') || hostname.endsWith('.')) {
       throw new BadRequestException('Invalid hostname');
     }
+
+    if (isPlatformManagedSubdomain(hostname)) {
+      const expected = tenantSubdomainHostname(tenant.slug);
+      if (hostname !== expected) {
+        throw new BadRequestException(
+          `Platform subdomains are assigned as ${expected}. Add a custom domain outside ${tenantBaseDomain()} instead.`,
+        );
+      }
+      throw new BadRequestException('Platform subdomain is already provisioned for this tenant');
+    }
+
     const token = randomBytes(16).toString('hex');
     const ds = await this.controlDb.getDataSource();
     try {
@@ -53,10 +70,10 @@ export class DomainsService {
       const rows = await ds.query(
         `
         INSERT INTO tenant_domains (
-          tenant_id, hostname, is_primary, verified_at, verification_token, verification_method
+          tenant_id, hostname, is_primary, verified_at, kind, verification_token, verification_method
         )
-        VALUES ($1, $2, $3, NULL, $4, 'dns_txt')
-        RETURNING id, hostname, is_primary, verified_at, verification_token, verification_method, last_checked_at
+        VALUES ($1, $2, $3, NULL, 'custom', $4, 'dns_txt')
+        RETURNING id, hostname, kind, is_primary, verified_at, verification_token, verification_method, last_checked_at
         `,
         [tenantId, hostname, input.isPrimary ?? false, token],
       );
@@ -66,7 +83,7 @@ export class DomainsService {
         action: 'domains.create',
         resourceType: 'tenant_domain',
         resourceId: domain.id,
-        payload: { tenantId, hostname },
+        payload: { tenantId, hostname, kind: 'custom' },
       });
       return domain;
     } catch (error) {
@@ -83,7 +100,7 @@ export class DomainsService {
     const ds = await this.controlDb.getDataSource();
     const rows = await ds.query(
       `
-      SELECT id, hostname, is_primary, verified_at, verification_token, verification_method, last_checked_at
+      SELECT id, hostname, kind, is_primary, verified_at, verification_token, verification_method, last_checked_at
       FROM tenant_domains
       WHERE id = $1 AND tenant_id = $2
       `,
@@ -92,6 +109,9 @@ export class DomainsService {
     const row = rows[0] as Record<string, unknown> | undefined;
     if (!row) {
       throw new NotFoundException('Domain not found');
+    }
+    if (String(row.kind) === 'subdomain') {
+      return this.toSummary(row);
     }
     if (row.verified_at) {
       return this.toSummary(row);
@@ -117,7 +137,7 @@ export class DomainsService {
     );
     const refreshed = await ds.query(
       `
-      SELECT id, hostname, is_primary, verified_at, verification_token, verification_method, last_checked_at
+      SELECT id, hostname, kind, is_primary, verified_at, verification_token, verification_method, last_checked_at
       FROM tenant_domains
       WHERE id = $1::uuid
       `,
@@ -134,11 +154,51 @@ export class DomainsService {
     return domain;
   }
 
+  async setPrimary(tenantId: string, actorId: string, domainId: string): Promise<DomainSummary> {
+    await this.assertTenant(tenantId);
+    const ds = await this.controlDb.getDataSource();
+    const rows = await ds.query(
+      `
+      SELECT id, hostname, kind, is_primary, verified_at, verification_token, verification_method, last_checked_at
+      FROM tenant_domains
+      WHERE id = $1 AND tenant_id = $2
+      `,
+      [domainId, tenantId],
+    );
+    const row = rows[0] as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new NotFoundException('Domain not found');
+    }
+    if (!row.verified_at) {
+      throw new BadRequestException('Only verified domains can be set as primary');
+    }
+
+    await ds.query(`UPDATE tenant_domains SET is_primary = FALSE WHERE tenant_id = $1`, [tenantId]);
+    await ds.query(`UPDATE tenant_domains SET is_primary = TRUE WHERE id = $1::uuid`, [domainId]);
+
+    const refreshed = await ds.query(
+      `
+      SELECT id, hostname, kind, is_primary, verified_at, verification_token, verification_method, last_checked_at
+      FROM tenant_domains
+      WHERE id = $1::uuid
+      `,
+      [domainId],
+    );
+    const domain = this.toSummary(refreshed[0]);
+    await this.audit.record({
+      actorId,
+      action: 'domains.set_primary',
+      resourceType: 'tenant_domain',
+      resourceId: domain.id,
+      payload: { tenantId, hostname: domain.hostname, kind: domain.kind },
+    });
+    return domain;
+  }
+
   private async checkDnsChallenge(hostname: string, token: string): Promise<boolean> {
     const expected = `plentywise-verify=${token}`;
     const recordName = `_plentywise.${hostname}`;
 
-    // Local/dev hostnames cannot publish public DNS TXT records.
     const allowLocal =
       (process.env.DOMAIN_VERIFY_ALLOW_LOCAL ?? 'true').toLowerCase() !== 'false';
     if (
@@ -157,29 +217,47 @@ export class DomainsService {
     }
   }
 
-  private async assertTenant(tenantId: string) {
+  private async assertTenant(tenantId: string): Promise<{ id: string; slug: string }> {
     const ds = await this.controlDb.getDataSource();
-    const rows = await ds.query(`SELECT id FROM tenants WHERE id = $1`, [tenantId]);
+    const rows: Array<{ id: string; slug: string }> = await ds.query(
+      `SELECT id::text AS id, slug FROM tenants WHERE id = $1`,
+      [tenantId],
+    );
     if (!rows[0]) {
       throw new NotFoundException('Tenant not found');
     }
+    return rows[0];
   }
 
   private toSummary(row: Record<string, unknown>): DomainSummary {
     const hostname = String(row.hostname);
+    const kind = (String(row.kind ?? 'custom') as DomainKind) || 'custom';
     const token = (row.verification_token as string | null) ?? null;
+    const needsDns = kind === 'custom' && !row.verified_at && !!token;
     return {
       id: row.id as string,
       hostname,
+      kind,
       isPrimary: Boolean(row.is_primary),
       verifiedAt: row.verified_at ? new Date(row.verified_at as Date).toISOString() : null,
-      verificationToken: token,
-      verificationMethod: String(row.verification_method ?? 'dns_txt'),
-      dnsRecordName: token ? `_plentywise.${hostname}` : null,
-      dnsRecordValue: token ? `plentywise-verify=${token}` : null,
+      verificationToken: kind === 'custom' ? token : null,
+      verificationMethod: String(row.verification_method ?? (kind === 'subdomain' ? 'platform' : 'dns_txt')),
+      dnsRecordName: needsDns ? `_plentywise.${hostname}` : null,
+      dnsRecordValue: needsDns ? `plentywise-verify=${token}` : null,
       lastCheckedAt: row.last_checked_at
         ? new Date(row.last_checked_at as Date).toISOString()
         : null,
     };
+  }
+}
+
+/** Exported for tests — ensures managed subdomain slug aligns with tenant. */
+export function assertCustomHostnameAllowed(hostname: string, tenantSlug: string): void {
+  if (!isPlatformManagedSubdomain(hostname)) {
+    return;
+  }
+  const slug = slugFromManagedSubdomain(hostname);
+  if (slug !== tenantSlug) {
+    throw new BadRequestException('Hostname does not match this tenant subdomain');
   }
 }

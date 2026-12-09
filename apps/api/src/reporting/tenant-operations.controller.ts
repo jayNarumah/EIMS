@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
 import {
+  CreateExpenseClaimRequestSchema,
   CreateFeeInvoiceRequestSchema,
+  CreateFeeStructureRequestSchema,
   CreateGeofenceZoneRequestSchema,
   CreateJournalEntryRequestSchema,
   CreatePayrollRunRequestSchema,
@@ -107,6 +109,78 @@ export class TenantOperationsController {
       actor.id,
       actor.grants,
       input,
+    );
+  }
+
+  @Get('fees/structures')
+  @RequirePermission(PermissionKeys.FEES_STRUCTURES_VIEW)
+  listStructures(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.operations.listFeeStructures(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('fees/structures')
+  @RequirePermission(PermissionKeys.FEES_STRUCTURES_MANAGE)
+  createStructure(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.createFeeStructure(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateFeeStructureRequestSchema.parse(body),
+    );
+  }
+
+  @Get('expenses/claims')
+  @RequirePermission(PermissionKeys.EXPENSES_CLAIMS_VIEW)
+  listExpenses(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.operations.listExpenseClaims(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('expenses/claims')
+  @RequirePermission(PermissionKeys.EXPENSES_CLAIMS_MANAGE)
+  createExpense(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.createExpenseClaim(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateExpenseClaimRequestSchema.parse(body),
+    );
+  }
+
+  @Post('expenses/claims/:claimId/approve')
+  @RequirePermission(PermissionKeys.EXPENSES_CLAIMS_APPROVE)
+  approveExpense(@CurrentStaff() actor: StaffActor, @Param('claimId') claimId: string) {
+    return this.operations.approveExpenseClaim(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      claimId,
+    );
+  }
+
+  @Get('accounting/journals')
+  @RequirePermission(PermissionKeys.ACCOUNTING_JOURNALS_VIEW)
+  listJournals(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.operations.listJournalEntries(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
     );
   }
 

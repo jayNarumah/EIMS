@@ -42,12 +42,27 @@ import { AuthService } from './auth.service';
         @if (
           auth.hasPermission('attendance.records.view') ||
           auth.hasPermission('fees.invoices.view') ||
+          auth.hasPermission('fees.structures.view') ||
+          auth.hasPermission('expenses.claims.view') ||
+          auth.hasPermission('accounting.journals.view') ||
           auth.hasPermission('payroll.runs.view') ||
           auth.hasPermission('ops.inventory.view')
         ) {
           <a routerLink="/operations" routerLinkActive="is-active" class="pw-nav-item">
             <pw-icon name="card" />
             <span>Operations</span>
+          </a>
+        }
+        @if (
+          auth.hasPermission('exams.papers.view') ||
+          auth.hasPermission('lms.courses.view') ||
+          auth.hasPermission('islamiyyah.records.view') ||
+          auth.hasPermission('comms.send') ||
+          auth.hasPermission('offline.sync')
+        ) {
+          <a routerLink="/learning" routerLinkActive="is-active" class="pw-nav-item">
+            <pw-icon name="book" />
+            <span>Learning</span>
           </a>
         }
         @if (auth.hasPermission('reports.catalog.view') || auth.hasPermission('reports.run')) {

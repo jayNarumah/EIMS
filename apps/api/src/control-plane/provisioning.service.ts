@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import path from 'node:path';
 import { Client } from 'pg';
 import { randomBytes } from 'node:crypto';
@@ -6,6 +6,11 @@ import type { CreateTenantRequest, TenantSummary } from '@plentywise/contracts';
 import { controlDbConfigFromEnv, createDataSource } from '../database/data-source.factory';
 import { runSqlMigrations } from '../database/sql-migration-runner';
 import { DevSecretStore } from '../secrets/dev-secret-store';
+import {
+  isPlatformManagedSubdomain,
+  isReservedTenantSlug,
+  tenantSubdomainHostname,
+} from '../tenancy/tenant-base-domain';
 import { TenantConnectionRegistry } from '../tenancy/tenant-connection.registry';
 import { StaffAuthService } from '../tenant-auth/staff-auth.service';
 import { ControlDataSourceService } from './control-data-source.service';
@@ -28,8 +33,23 @@ export class ProvisioningService {
   async createTenant(input: CreateTenantRequest): Promise<TenantSummary> {
     const ds = await this.controlDb.getDataSource();
     const operationKey = 'provision-db-v1';
+    const slug = input.slug.trim().toLowerCase();
 
-    const existing = await ds.query(`SELECT id FROM tenants WHERE slug = $1`, [input.slug]);
+    if (isReservedTenantSlug(slug)) {
+      throw new BadRequestException(`Slug "${slug}" is reserved for platform use`);
+    }
+
+    const subdomainHost = tenantSubdomainHostname(slug);
+    const optionalCustom = input.primaryHostname?.trim().toLowerCase() || null;
+    if (optionalCustom && optionalCustom !== subdomainHost) {
+      if (isPlatformManagedSubdomain(optionalCustom)) {
+        throw new BadRequestException(
+          `Primary hostname must be the platform subdomain ${subdomainHost}, or a custom domain outside ${process.env.TENANT_BASE_DOMAIN ?? 'school.plentywise.local'}`,
+        );
+      }
+    }
+
+    const existing = await ds.query(`SELECT id FROM tenants WHERE slug = $1`, [slug]);
     if (existing[0]) {
       return (await this.registry.getTenant(existing[0].id as string))!;
     }
@@ -40,17 +60,29 @@ export class ProvisioningService {
       VALUES ($1, $2, 'requested', $3)
       RETURNING id
       `,
-      [input.slug, input.displayName, input.planCode],
+      [slug, input.displayName, input.planCode],
     );
     const tenantId = inserted[0].id as string;
 
     await ds.query(
       `
-      INSERT INTO tenant_domains (tenant_id, hostname, is_primary, verified_at)
-      VALUES ($1, $2, TRUE, NOW())
+      INSERT INTO tenant_domains (tenant_id, hostname, is_primary, verified_at, kind, verification_method)
+      VALUES ($1, $2, TRUE, NOW(), 'subdomain', 'platform')
       `,
-      [tenantId, input.primaryHostname.toLowerCase()],
+      [tenantId, subdomainHost],
     );
+
+    if (optionalCustom && optionalCustom !== subdomainHost) {
+      await ds.query(
+        `
+        INSERT INTO tenant_domains (
+          tenant_id, hostname, is_primary, verified_at, kind, verification_token, verification_method
+        )
+        VALUES ($1, $2, FALSE, NULL, 'custom', $3, 'dns_txt')
+        `,
+        [tenantId, optionalCustom, randomBytes(16).toString('hex')],
+      );
+    }
 
     await ds.query(
       `

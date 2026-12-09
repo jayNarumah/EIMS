@@ -7,11 +7,13 @@ import {
 import {
   PermissionKeys,
   grantAllows,
+  hasPermissionGrant,
   type GrantTuple,
 } from '@plentywise/authz';
 import type {
   FamilyChildSummary,
   GrantFamilyAccessRequest,
+  PublishFamilyNoticeRequest,
 } from '@plentywise/contracts';
 import { TenantAuditService } from '../audit/tenant-audit.service';
 import { EntitlementService } from '../entitlements/entitlement.service';
@@ -174,5 +176,144 @@ export class FamilyService {
       relationship: row.relationship as string,
       verifiedAt: new Date(row.verified_at as Date).toISOString(),
     }));
+  }
+
+  private async assertLinkedStudent(
+    tenantId: string,
+    familyUserId: string,
+    studentId: string,
+  ): Promise<void> {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT 1
+      FROM family_student_links
+      WHERE family_user_id = $1 AND student_id = $2 AND verified_at IS NOT NULL
+      `,
+      [familyUserId, studentId],
+    );
+    if (!rows.length) {
+      throw new ForbiddenException('Student is not linked to this family account');
+    }
+  }
+
+  async listChildFees(tenantId: string, familyUserId: string, studentId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.fees');
+    await this.assertLinkedStudent(tenantId, familyUserId, studentId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT id, invoice_number, description, amount_minor, currency, status,
+             issued_on::text, due_on::text
+      FROM fee_invoices
+      WHERE student_id = $1
+      ORDER BY issued_on DESC
+      LIMIT 100
+      `,
+      [studentId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      invoiceNumber: row.invoice_number,
+      description: row.description,
+      amountMinor: Number(row.amount_minor),
+      currency: row.currency,
+      status: row.status,
+      issuedOn: String(row.issued_on).slice(0, 10),
+      dueOn: row.due_on ? String(row.due_on).slice(0, 10) : null,
+    }));
+  }
+
+  async listChildAttendance(tenantId: string, familyUserId: string, studentId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.attendance');
+    await this.assertLinkedStudent(tenantId, familyUserId, studentId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT id, event_type, occurred_at, within_geofence
+      FROM attendance_events
+      WHERE subject_type = 'student' AND subject_id = $1
+      ORDER BY occurred_at DESC
+      LIMIT 100
+      `,
+      [studentId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      eventType: row.event_type,
+      occurredAt: new Date(row.occurred_at as Date).toISOString(),
+      withinGeofence: row.within_geofence,
+    }));
+  }
+
+  async listNotices(tenantId: string, familyUserId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const branches = await ds.query(
+      `
+      SELECT DISTINCT s.home_branch_id
+      FROM family_student_links l
+      INNER JOIN students s ON s.id = l.student_id
+      WHERE l.family_user_id = $1 AND l.verified_at IS NOT NULL
+      `,
+      [familyUserId],
+    );
+    const branchIds = branches.map((b: { home_branch_id: string }) => b.home_branch_id);
+    const rows = await ds.query(
+      `
+      SELECT id, branch_id, title, body_text, published_at
+      FROM family_notices
+      WHERE active
+        AND (branch_id IS NULL OR branch_id = ANY($1::uuid[]))
+      ORDER BY published_at DESC
+      LIMIT 50
+      `,
+      [branchIds],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      branchId: row.branch_id,
+      title: row.title,
+      bodyText: row.body_text,
+      publishedAt: new Date(row.published_at as Date).toISOString(),
+    }));
+  }
+
+  async publishNotice(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: PublishFamilyNoticeRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (!hasPermissionGrant(grants, PermissionKeys.FAMILY_NOTICES_PUBLISH)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    if (input.branchId && !grantAllows(grants, PermissionKeys.FAMILY_NOTICES_PUBLISH, 'branch', input.branchId)) {
+      throw new ForbiddenException('Branch access denied');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      INSERT INTO family_notices (branch_id, title, body_text, published_by)
+      VALUES ($1, $2, $3, $4)
+      RETURNING id, branch_id, title, body_text, published_at
+      `,
+      [input.branchId ?? null, input.title, input.bodyText, actorId],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'family.notice.publish',
+      resource: `notice:${rows[0].id}`,
+      payload: { branchId: input.branchId ?? null },
+    });
+    return {
+      id: rows[0].id,
+      branchId: rows[0].branch_id,
+      title: rows[0].title,
+      bodyText: rows[0].body_text,
+      publishedAt: new Date(rows[0].published_at).toISOString(),
+    };
   }
 }

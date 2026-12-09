@@ -5,6 +5,7 @@ import { ProvisioningService } from './provisioning.service';
 import { DevSecretStore } from '../secrets/dev-secret-store';
 import { TenantConnectionRegistry } from '../tenancy/tenant-connection.registry';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
+import { RateLimitService } from '../common/rate-limit.service';
 import { StaffAuthService } from '../tenant-auth/staff-auth.service';
 import { MetricsService } from '../observability/metrics.service';
 import { controlDbConfigFromEnv, createDataSource } from '../database/data-source.factory';
@@ -30,7 +31,7 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
     tenantConnections = new TenantConnectionRegistry();
     const secrets = new DevSecretStore(secretDir);
     const tenantRuntime = new TenantRuntimeService(controlDb, secrets, tenantConnections);
-    const staffAuth = new StaffAuthService(tenantRuntime);
+    const staffAuth = new StaffAuthService(tenantRuntime, new RateLimitService());
     provisioning = new ProvisioningService(
       controlDb,
       registry,
@@ -66,19 +67,19 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
     const a = await provisioning.createTenant({
       slug: `alpha-${suffix}`,
       displayName: 'Alpha School',
-      primaryHostname: `alpha-${suffix}.school.plentywise.local`,
       planCode: 'starter',
     });
     const b = await provisioning.createTenant({
       slug: `beta-${suffix}`,
       displayName: 'Beta School',
-      primaryHostname: `beta-${suffix}.school.plentywise.local`,
       planCode: 'starter',
     });
 
     expect(a.status).toBe('active');
     expect(b.status).toBe('active');
-    expect(a.schemaVersion).toMatch(/^V008/);
+    expect(a.primaryHostname).toBe(`alpha-${suffix}.school.plentywise.local`);
+    expect(b.primaryHostname).toBe(`beta-${suffix}.school.plentywise.local`);
+    expect(a.schemaVersion).toMatch(/^V010/);
     expect(await provisioning.assertTenantDbIsolated(a.id, b.id)).toBe(true);
 
     const dbA = `pw_tenant_${a.slug.replace(/-/g, '_')}`;

@@ -109,6 +109,7 @@ export class PlatformReportingController {
       reportKey,
       query,
       orgType,
+      actor.id,
     );
     if ('body' in result && 'contentType' in result) {
       res.setHeader('Content-Type', result.contentType);

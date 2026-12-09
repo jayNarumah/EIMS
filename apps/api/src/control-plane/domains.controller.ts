@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
-import { CreateDomainRequestSchema } from '@plentywise/contracts';
+import { CreateDomainRequestSchema, SetPrimaryDomainRequestSchema } from '@plentywise/contracts';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { RequirePermission } from '../auth/permissions.decorator';
@@ -38,5 +38,16 @@ export class DomainsController {
     @CurrentUser() actor: PlatformActor,
   ) {
     return this.domains.verify(tenantId, actor.id, domainId);
+  }
+
+  @Post(':domainId/primary')
+  @RequirePermission(PermissionKeys.PLATFORM_DOMAINS_MANAGE)
+  setPrimary(
+    @Param('tenantId') tenantId: string,
+    @Param('domainId') domainId: string,
+    @CurrentUser() actor: PlatformActor,
+  ) {
+    SetPrimaryDomainRequestSchema.parse({ domainId });
+    return this.domains.setPrimary(tenantId, actor.id, domainId);
   }
 }

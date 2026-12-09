@@ -50,6 +50,30 @@ interface GeofenceZone {
   radiusMeters: number;
 }
 
+interface FeeStructure {
+  id: string;
+  code: string;
+  name: string;
+  amountMinor: number;
+  frequency: string;
+}
+
+interface ExpenseClaim {
+  id: string;
+  description: string;
+  amountMinor: number;
+  status: string;
+}
+
+interface JournalEntry {
+  id: string;
+  entryNumber: string;
+  memo: string | null;
+  debitMinor: number;
+  creditMinor: number;
+  postedOn: string;
+}
+
 @Component({
   selector: 'pw-operations-page',
   standalone: true,
@@ -188,6 +212,93 @@ interface GeofenceZone {
       </section>
     }
 
+    @if (auth.hasPermission('fees.structures.view') || auth.hasPermission('fees.structures.manage')) {
+      <section class="pw-group pw-glass">
+        <header class="pw-group-head"><h2>Fee structures</h2></header>
+        @if (auth.hasPermission('fees.structures.manage')) {
+          <form class="pw-form" [formGroup]="structureForm" (ngSubmit)="createStructure()">
+            <div class="pw-inset">
+              <label class="pw-field"><span>Code</span><input formControlName="code" /></label>
+              <label class="pw-field"><span>Name</span><input formControlName="name" /></label>
+              <label class="pw-field"><span>Amount (minor)</span><input type="number" formControlName="amountMinor" /></label>
+              <label class="pw-field">
+                <span>Frequency</span>
+                <select formControlName="frequency">
+                  <option value="once">Once</option>
+                  <option value="term">Term</option>
+                  <option value="session">Session</option>
+                  <option value="month">Month</option>
+                </select>
+              </label>
+            </div>
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="structureForm.invalid || busy()">
+              Add structure
+            </button>
+          </form>
+        }
+        <ul class="pw-list">
+          @for (structure of structures(); track structure.id) {
+            <li class="pw-row">
+              <div class="pw-row-copy">
+                <strong>{{ structure.code }}</strong>
+                <span>{{ structure.name }} · {{ structure.amountMinor }} · {{ structure.frequency }}</span>
+              </div>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+
+    @if (auth.hasPermission('expenses.claims.view') || auth.hasPermission('expenses.claims.manage')) {
+      <section class="pw-group pw-glass">
+        <header class="pw-group-head"><h2>Expenses</h2></header>
+        @if (auth.hasPermission('expenses.claims.manage')) {
+          <form class="pw-form" [formGroup]="expenseForm" (ngSubmit)="createExpense()">
+            <div class="pw-inset">
+              <label class="pw-field"><span>Description</span><input formControlName="description" /></label>
+              <label class="pw-field"><span>Amount (minor)</span><input type="number" formControlName="amountMinor" /></label>
+            </div>
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="expenseForm.invalid || busy()">
+              Submit claim
+            </button>
+          </form>
+        }
+        <ul class="pw-list">
+          @for (claim of expenses(); track claim.id) {
+            <li class="pw-row">
+              <div class="pw-row-copy">
+                <strong>{{ claim.description }}</strong>
+                <span>{{ claim.amountMinor }} · {{ claim.status }}</span>
+              </div>
+              @if (claim.status === 'submitted' && auth.hasPermission('expenses.claims.approve')) {
+                <button type="button" class="pw-button pw-button-secondary" (click)="approveExpense(claim.id)">
+                  Approve
+                </button>
+              }
+            </li>
+          }
+        </ul>
+      </section>
+    }
+
+    @if (auth.hasPermission('accounting.journals.view')) {
+      <section class="pw-group pw-glass">
+        <header class="pw-group-head"><h2>Ledger</h2></header>
+        <ul class="pw-list">
+          @for (entry of journals(); track entry.id) {
+            <li class="pw-row">
+              <div class="pw-row-copy">
+                <strong>{{ entry.entryNumber }}</strong>
+                <span>{{ entry.memo || '—' }} · Dr {{ entry.debitMinor }} / Cr {{ entry.creditMinor }} · {{ entry.postedOn }}</span>
+              </div>
+            </li>
+          } @empty {
+            <li class="pw-row"><div class="pw-row-copy"><span>No journal entries.</span></div></li>
+          }
+        </ul>
+      </section>
+    }
+
     @if (auth.hasPermission('payroll.runs.view') || auth.hasPermission('payroll.runs.manage')) {
       <section class="pw-group pw-glass">
         <header class="pw-group-head"><h2>Payroll</h2></header>
@@ -247,6 +358,9 @@ export class OperationsPageComponent implements OnInit {
   readonly attendance = signal<AttendanceEvent[]>([]);
   readonly geofences = signal<GeofenceZone[]>([]);
   readonly invoices = signal<FeeInvoice[]>([]);
+  readonly structures = signal<FeeStructure[]>([]);
+  readonly expenses = signal<ExpenseClaim[]>([]);
+  readonly journals = signal<JournalEntry[]>([]);
   readonly payroll = signal<PayrollRun[]>([]);
   readonly inventory = signal<InventoryItem[]>([]);
   readonly error = signal<string | null>(null);
@@ -275,6 +389,18 @@ export class OperationsPageComponent implements OnInit {
     invoiceNumber: ['', Validators.required],
     description: ['Tuition', Validators.required],
     amountMinor: [0, Validators.required],
+  });
+
+  readonly structureForm = this.fb.nonNullable.group({
+    code: ['tuition', Validators.required],
+    name: ['Tuition', Validators.required],
+    amountMinor: [50000, Validators.required],
+    frequency: ['term' as 'once' | 'term' | 'session' | 'month', Validators.required],
+  });
+
+  readonly expenseForm = this.fb.nonNullable.group({
+    description: ['Supplies', Validators.required],
+    amountMinor: [1000, Validators.required],
   });
 
   readonly inventoryForm = this.fb.nonNullable.group({
@@ -316,6 +442,21 @@ export class OperationsPageComponent implements OnInit {
       this.http
         .get<FeeInvoice[]>(`${API_BASE}/tenant/fees/invoices`, { params })
         .subscribe({ next: (rows) => this.invoices.set(rows) });
+    }
+    if (this.auth.hasPermission('fees.structures.view')) {
+      this.http
+        .get<FeeStructure[]>(`${API_BASE}/tenant/fees/structures`, { params })
+        .subscribe({ next: (rows) => this.structures.set(rows) });
+    }
+    if (this.auth.hasPermission('expenses.claims.view')) {
+      this.http
+        .get<ExpenseClaim[]>(`${API_BASE}/tenant/expenses/claims`, { params })
+        .subscribe({ next: (rows) => this.expenses.set(rows) });
+    }
+    if (this.auth.hasPermission('accounting.journals.view')) {
+      this.http
+        .get<JournalEntry[]>(`${API_BASE}/tenant/accounting/journals`, { params })
+        .subscribe({ next: (rows) => this.journals.set(rows) });
     }
     if (this.auth.hasPermission('payroll.runs.view')) {
       this.http
@@ -401,6 +542,74 @@ export class OperationsPageComponent implements OnInit {
           this.busy.set(false);
         },
       });
+  }
+
+  createStructure() {
+    const branchId = this.branchForm.value.branchId;
+    if (!branchId || this.structureForm.invalid) {
+      return;
+    }
+    const value = this.structureForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/fees/structures`, {
+        branchId,
+        code: value.code,
+        name: value.name,
+        amountMinor: Number(value.amountMinor),
+        currency: 'NGN',
+        frequency: value.frequency,
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Structure failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  createExpense() {
+    const branchId = this.branchForm.value.branchId;
+    if (!branchId || this.expenseForm.invalid) {
+      return;
+    }
+    const value = this.expenseForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/expenses/claims`, {
+        branchId,
+        description: value.description,
+        amountMinor: Number(value.amountMinor),
+        currency: 'NGN',
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Expense failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  approveExpense(claimId: string) {
+    this.busy.set(true);
+    this.http.post(`${API_BASE}/tenant/expenses/claims/${claimId}/approve`, {}).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.reload();
+      },
+      error: (err) => {
+        this.error.set(err?.error?.message ?? 'Expense approval failed');
+        this.busy.set(false);
+      },
+    });
   }
 
   approvePayroll(runId: string) {

@@ -20,6 +20,22 @@ export class TenantSettingsController {
     return this.settings.list(tenant.tenantId);
   }
 
+  @Get(':key/chain')
+  @RequirePermission(PermissionKeys.SETTINGS_VALUES_VIEW)
+  chain(
+    @Param('key') key: string,
+    @Query('scopeType') scopeType?: string,
+    @Query('scopeId') scopeId?: string,
+  ) {
+    const tenant = getRequestTenant()!;
+    return this.settings.resolveChain(
+      tenant.tenantId,
+      key,
+      scopeType ?? 'tenant',
+      scopeId ?? null,
+    );
+  }
+
   @Get(':key')
   @RequirePermission(PermissionKeys.SETTINGS_VALUES_VIEW)
   resolve(

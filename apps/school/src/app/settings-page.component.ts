@@ -12,6 +12,7 @@ interface SettingValue {
   value: unknown;
   revision: number;
   scopeType: string;
+  scopeId: string | null;
 }
 
 @Component({
@@ -59,6 +60,19 @@ interface SettingValue {
               <input formControlName="key" />
             </label>
             <label class="pw-field">
+              <span>Scope type</span>
+              <select formControlName="scopeType">
+                <option value="tenant">tenant</option>
+                <option value="branch">branch</option>
+                <option value="section">section</option>
+                <option value="class">class</option>
+              </select>
+            </label>
+            <label class="pw-field">
+              <span>Scope id (optional)</span>
+              <input formControlName="scopeId" placeholder="UUID for non-tenant" />
+            </label>
+            <label class="pw-field">
               <span>JSON value</span>
               <input formControlName="valueJson" />
             </label>
@@ -66,9 +80,42 @@ interface SettingValue {
           <button class="pw-button pw-button-primary pw-button-block" type="submit" [disabled]="form.invalid || saving()">
             {{ saving() ? 'Saving…' : 'Save' }}
           </button>
+          <button class="pw-button pw-button-secondary pw-button-block" type="button" (click)="loadChain()">
+            Show inheritance chain
+          </button>
         </form>
+        @if (chain().length) {
+          <ul class="pw-list">
+            @for (item of chain(); track item.id) {
+              <li class="pw-row">
+                <div class="pw-row-copy">
+                  <strong>{{ item.scopeType }}</strong>
+                  <span>{{ item.scopeId || '—' }} · {{ item.value | json }}</span>
+                </div>
+              </li>
+            }
+          </ul>
+        }
       </section>
     }
+
+    <section class="pw-group pw-glass" style="margin-top: 1rem">
+      <header class="pw-group-head"><h2>Staff MFA</h2></header>
+      <form class="pw-form" [formGroup]="mfaForm" (ngSubmit)="confirmMfa()">
+        <div class="pw-inset">
+          <label class="pw-field"><span>TOTP code</span><input formControlName="code" /></label>
+        </div>
+        <button class="pw-button pw-button-secondary" type="button" (click)="enrollMfa()" [disabled]="saving()">
+          Enroll
+        </button>
+        <button class="pw-button pw-button-primary" type="submit" [disabled]="mfaForm.invalid || saving()">
+          Confirm
+        </button>
+      </form>
+      @if (mfaSecret()) {
+        <pre class="setting-json">{{ mfaSecret() }}</pre>
+      }
+    </section>
   `,
   styles: [
     `
@@ -88,12 +135,20 @@ export class SettingsPageComponent implements OnInit {
   readonly auth = inject(AuthService);
 
   readonly settings = signal<SettingValue[]>([]);
+  readonly chain = signal<SettingValue[]>([]);
+  readonly mfaSecret = signal<string | null>(null);
   readonly saving = signal(false);
   readonly error = signal('');
 
   readonly form = this.fb.nonNullable.group({
     key: ['modules.islamiyyah.enabled', Validators.required],
+    scopeType: ['tenant', Validators.required],
+    scopeId: [''],
     valueJson: ['false', Validators.required],
+  });
+
+  readonly mfaForm = this.fb.nonNullable.group({
+    code: ['', Validators.required],
   });
 
   ngOnInit() {
@@ -107,11 +162,25 @@ export class SettingsPageComponent implements OnInit {
     });
   }
 
+  loadChain() {
+    const { key, scopeType, scopeId } = this.form.getRawValue();
+    const params: Record<string, string> = { scopeType };
+    if (scopeId) {
+      params['scopeId'] = scopeId;
+    }
+    this.http
+      .get<SettingValue[]>(`${API_BASE}/tenant/settings/${encodeURIComponent(key)}/chain`, { params })
+      .subscribe({
+        next: (rows) => this.chain.set(rows),
+        error: (err) => this.error.set(err?.error?.message ?? 'Chain load failed'),
+      });
+  }
+
   save() {
     if (this.form.invalid) {
       return;
     }
-    const { key, valueJson } = this.form.getRawValue();
+    const { key, valueJson, scopeType, scopeId } = this.form.getRawValue();
     let value: unknown;
     try {
       value = JSON.parse(valueJson);
@@ -120,15 +189,54 @@ export class SettingsPageComponent implements OnInit {
       return;
     }
     this.saving.set(true);
-    this.http.put(`${API_BASE}/tenant/settings/${encodeURIComponent(key)}`, { value }).subscribe({
-      next: () => {
+    this.http
+      .put(`${API_BASE}/tenant/settings/${encodeURIComponent(key)}`, {
+        value,
+        scopeType,
+        scopeId: scopeId || null,
+      })
+      .subscribe({
+        next: () => {
+          this.saving.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.saving.set(false);
+          this.error.set(err?.error?.message ?? 'Save failed');
+        },
+      });
+  }
+
+  enrollMfa() {
+    this.saving.set(true);
+    this.http.post<{ secret: string; otpauthUrl: string }>(`${API_BASE}/tenant/auth/mfa/enroll`, {}).subscribe({
+      next: (result) => {
+        this.mfaSecret.set(`${result.secret}\n${result.otpauthUrl}`);
         this.saving.set(false);
-        this.reload();
       },
       error: (err) => {
         this.saving.set(false);
-        this.error.set(err?.error?.message ?? 'Save failed');
+        this.error.set(err?.error?.message ?? 'MFA enroll failed');
       },
     });
+  }
+
+  confirmMfa() {
+    if (this.mfaForm.invalid) {
+      return;
+    }
+    this.saving.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/auth/mfa/confirm`, { code: this.mfaForm.value.code })
+      .subscribe({
+        next: () => {
+          this.saving.set(false);
+          this.mfaSecret.set('MFA enabled');
+        },
+        error: (err) => {
+          this.saving.set(false);
+          this.error.set(err?.error?.message ?? 'MFA confirm failed');
+        },
+      });
   }
 }

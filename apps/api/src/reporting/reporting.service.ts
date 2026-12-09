@@ -134,12 +134,13 @@ export class ReportingService {
     reportKey: string,
     query: ReportQuery,
     orgType: 'government' | 'ngo',
+    actorId?: string,
   ): Promise<ReportResult | { contentType: string; body: string; filename: string }> {
     const definition = this.requireDefinition(reportKey, orgType);
     if (!hasPermissionGrant(grants, definition.permission)) {
       throw new ForbiddenException('Insufficient permissions');
     }
-    const result = await this.executeOversightReport(definition, query, orgType);
+    const result = await this.executeOversightReport(definition, query, orgType, actorId);
     if (query.format === 'csv') {
       if (!hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_REPORTS_EXPORT)) {
         throw new ForbiddenException('Export permission required');
@@ -459,16 +460,28 @@ export class ReportingService {
     definition: ReportCatalogItem,
     query: ReportQuery,
     orgType: 'government' | 'ngo',
+    actorId?: string,
   ): Promise<ReportResult> {
     const control = await this.controlDb.getDataSource();
-    const orgs = await control.query(
-      `
-      SELECT id, jurisdiction_code, programme_code
-      FROM oversight_organisations
-      WHERE org_type = $1 AND active = TRUE
-      `,
-      [orgType],
-    );
+    // INV-13: when actor is known, only organisations they are members of.
+    const orgs = actorId
+      ? await control.query(
+          `
+          SELECT o.id, o.jurisdiction_code, o.programme_code
+          FROM oversight_organisations o
+          INNER JOIN oversight_org_members m ON m.organisation_id = o.id
+          WHERE o.org_type = $1 AND o.active = TRUE AND m.platform_user_id = $2
+          `,
+          [orgType, actorId],
+        )
+      : await control.query(
+          `
+          SELECT id, jurisdiction_code, programme_code
+          FROM oversight_organisations
+          WHERE org_type = $1 AND active = TRUE
+          `,
+          [orgType],
+        );
     if (!orgs.length) {
       return this.emptyResult(definition, query);
     }

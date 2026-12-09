@@ -6,6 +6,8 @@ import { TenantAuthModule } from '../tenant-auth/tenant-auth.module';
 import { DomainsController } from './domains.controller';
 import { DomainsService } from './domains.service';
 import { LandlordRegistryService } from './landlord-registry.service';
+import { OversightController } from './oversight.controller';
+import { OversightService } from './oversight.service';
 import { ProvisioningService } from './provisioning.service';
 import { TenantLifecycleService } from './tenant-lifecycle.service';
 import { TenantsController } from './tenants.controller';
@@ -18,13 +20,14 @@ import { WorkerJobsController } from './worker-jobs.controller';
     forwardRef(() => AuthModule),
     forwardRef(() => TenantAuthModule),
   ],
-  controllers: [TenantsController, DomainsController, WorkerJobsController],
+  controllers: [TenantsController, DomainsController, WorkerJobsController, OversightController],
   providers: [
     LandlordRegistryService,
     ProvisioningService,
     TenantLifecycleService,
     DomainsService,
+    OversightService,
   ],
-  exports: [LandlordRegistryService, ProvisioningService, DatabaseModule],
+  exports: [LandlordRegistryService, ProvisioningService, DatabaseModule, OversightService],
 })
 export class ControlPlaneModule {}

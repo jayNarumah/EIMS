@@ -44,6 +44,7 @@ interface SettingValue {
 interface DomainSummary {
   id: string;
   hostname: string;
+  kind: 'subdomain' | 'custom';
   isPrimary: boolean;
   verifiedAt: string | null;
   dnsRecordName: string | null;
@@ -143,16 +144,19 @@ interface DomainSummary {
           <h2>Domains</h2>
           <p>{{ domains().length }}</p>
         </header>
+        <p class="pw-hint" style="margin: 0 0 0.75rem">
+          Platform subdomain is always available. Add a custom domain as an alternative access hostname.
+        </p>
         @if (auth.hasPermission('platform.domains.manage')) {
           <form class="pw-form" [formGroup]="domainForm" (ngSubmit)="addDomain()">
             <div class="pw-inset">
               <label class="pw-field">
-                <span>Hostname</span>
-                <input formControlName="hostname" />
+                <span>Custom domain</span>
+                <input formControlName="hostname" placeholder="portal.school.edu.ng" autocomplete="off" spellcheck="false" />
               </label>
             </div>
             <button class="pw-button pw-button-primary pw-button-block" type="submit" [disabled]="domainForm.invalid || busyDomain()">
-              Add domain
+              {{ busyDomain() ? 'Saving…' : 'Add custom domain' }}
             </button>
           </form>
         }
@@ -162,21 +166,29 @@ interface DomainSummary {
               <div class="pw-row-copy">
                 <strong>{{ domain.hostname }}</strong>
                 <span>
-                  {{ domain.isPrimary ? 'Primary' : 'Alias' }}
+                  {{ domain.kind === 'subdomain' ? 'Platform subdomain' : 'Custom domain' }}
+                  · {{ domain.isPrimary ? 'Primary' : 'Alternative' }}
                   @if (!domain.verifiedAt && domain.dnsRecordName) {
                     · TXT {{ domain.dnsRecordName }} = {{ domain.dnsRecordValue }}
                   }
                 </span>
               </div>
-              @if (domain.verifiedAt) {
-                <span class="pw-pill" data-tone="positive">Verified</span>
-              } @else if (auth.hasPermission('platform.domains.manage')) {
-                <button type="button" class="pw-button pw-button-secondary" (click)="verifyDomain(domain.id)">
-                  Verify
-                </button>
-              } @else {
-                <span class="pw-pill" data-tone="warning">Pending</span>
-              }
+              <div class="domain-actions">
+                @if (domain.verifiedAt) {
+                  <span class="pw-pill" data-tone="positive">Verified</span>
+                  @if (!domain.isPrimary && auth.hasPermission('platform.domains.manage')) {
+                    <button type="button" class="pw-button pw-button-secondary" (click)="setPrimaryDomain(domain.id)">
+                      Make primary
+                    </button>
+                  }
+                } @else if (auth.hasPermission('platform.domains.manage')) {
+                  <button type="button" class="pw-button pw-button-secondary" (click)="verifyDomain(domain.id)">
+                    Verify
+                  </button>
+                } @else {
+                  <span class="pw-pill" data-tone="warning">Pending</span>
+                }
+              </div>
             </li>
           }
         </ul>
@@ -209,6 +221,19 @@ interface DomainSummary {
         word-break: break-word;
         font-size: 12px;
         color: var(--pw-secondary);
+      }
+      .domain-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        align-items: center;
+        justify-content: flex-end;
+      }
+      .domain-actions .pw-button {
+        height: 30px;
+        margin-top: 0;
+        padding: 0 10px;
+        font-size: 12px;
       }
       a {
         color: var(--pw-accent);
@@ -322,6 +347,26 @@ export class TenantDetailPageComponent implements OnInit {
         error: (err) => {
           this.busyDomain.set(false);
           this.error.set(err?.error?.message ?? 'Domain verify failed');
+        },
+      });
+  }
+
+  setPrimaryDomain(domainId: string) {
+    const tenant = this.tenant();
+    if (!tenant) {
+      return;
+    }
+    this.busyDomain.set(true);
+    this.http
+      .post<DomainSummary>(`${API_BASE}/platform/tenants/${tenant.id}/domains/${domainId}/primary`, {})
+      .subscribe({
+        next: () => {
+          this.busyDomain.set(false);
+          this.load(tenant.id);
+        },
+        error: (err) => {
+          this.busyDomain.set(false);
+          this.error.set(err?.error?.message ?? 'Failed to set primary domain');
         },
       });
   }

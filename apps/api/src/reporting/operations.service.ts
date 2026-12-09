@@ -12,7 +12,9 @@ import {
   type GrantTuple,
 } from '@plentywise/authz';
 import type {
+  CreateExpenseClaimRequest,
   CreateFeeInvoiceRequest,
+  CreateFeeStructureRequest,
   CreateGeofenceZoneRequest,
   CreateJournalEntryRequest,
   CreatePayrollRunRequest,
@@ -164,6 +166,208 @@ export class OperationsService {
       scope === 'all' ? [] : [scope],
     );
     return rows.map((row: Record<string, unknown>) => this.mapInvoice(row));
+  }
+
+  async listFeeStructures(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.fees');
+    const scope = this.listScope(grants, PermissionKeys.FEES_STRUCTURES_VIEW, branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      throw new ForbiddenException('Branch access denied');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT id, branch_id, code, name, amount_minor, currency, frequency, active, created_at
+      FROM fee_structures
+      ${scope === 'all' ? '' : 'WHERE branch_id = ANY($1::uuid[])'}
+      ORDER BY name
+      LIMIT 200
+      `,
+      scope === 'all' ? [] : [scope],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      branchId: row.branch_id,
+      code: row.code,
+      name: row.name,
+      amountMinor: Number(row.amount_minor),
+      currency: row.currency,
+      frequency: row.frequency,
+      active: Boolean(row.active),
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
+  async createFeeStructure(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateFeeStructureRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.fees');
+    this.assertBranch(grants, PermissionKeys.FEES_STRUCTURES_MANAGE, input.branchId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      INSERT INTO fee_structures (branch_id, code, name, amount_minor, currency, frequency)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING id, branch_id, code, name, amount_minor, currency, frequency, active, created_at
+      `,
+      [
+        input.branchId,
+        input.code,
+        input.name,
+        input.amountMinor,
+        input.currency,
+        input.frequency,
+      ],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'fees.structure.create',
+      resource: `fee_structure:${rows[0].id}`,
+      payload: { amountMinor: input.amountMinor, code: input.code },
+    });
+    return {
+      id: rows[0].id,
+      branchId: rows[0].branch_id,
+      code: rows[0].code,
+      name: rows[0].name,
+      amountMinor: Number(rows[0].amount_minor),
+      currency: rows[0].currency,
+      frequency: rows[0].frequency,
+      active: Boolean(rows[0].active),
+      createdAt: new Date(rows[0].created_at).toISOString(),
+    };
+  }
+
+  async listExpenseClaims(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.expenses');
+    const scope = this.listScope(grants, PermissionKeys.EXPENSES_CLAIMS_VIEW, branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      throw new ForbiddenException('Branch access denied');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT id, branch_id, submitted_by, description, amount_minor, currency, status,
+             approved_by, approved_at, created_at
+      FROM expense_claims
+      ${scope === 'all' ? '' : 'WHERE branch_id = ANY($1::uuid[])'}
+      ORDER BY created_at DESC
+      LIMIT 200
+      `,
+      scope === 'all' ? [] : [scope],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      branchId: row.branch_id,
+      submittedBy: row.submitted_by,
+      description: row.description,
+      amountMinor: Number(row.amount_minor),
+      currency: row.currency,
+      status: row.status,
+      approvedBy: row.approved_by,
+      approvedAt: row.approved_at
+        ? new Date(row.approved_at as Date).toISOString()
+        : null,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
+  async createExpenseClaim(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateExpenseClaimRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.expenses');
+    this.assertBranch(grants, PermissionKeys.EXPENSES_CLAIMS_MANAGE, input.branchId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      INSERT INTO expense_claims (
+        branch_id, submitted_by, description, amount_minor, currency, status
+      )
+      VALUES ($1, $2, $3, $4, $5, 'submitted')
+      RETURNING id, branch_id, submitted_by, description, amount_minor, currency, status, created_at
+      `,
+      [input.branchId, actorId, input.description, input.amountMinor, input.currency],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'expenses.claim.create',
+      resource: `expense:${rows[0].id}`,
+      payload: { amountMinor: input.amountMinor },
+    });
+    return {
+      id: rows[0].id,
+      branchId: rows[0].branch_id,
+      submittedBy: rows[0].submitted_by,
+      description: rows[0].description,
+      amountMinor: Number(rows[0].amount_minor),
+      currency: rows[0].currency,
+      status: rows[0].status,
+      createdAt: new Date(rows[0].created_at).toISOString(),
+    };
+  }
+
+  async approveExpenseClaim(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    claimId: string,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.expenses');
+    if (!hasPermissionGrant(grants, PermissionKeys.EXPENSES_CLAIMS_APPROVE)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const existing = await ds.query(
+      `SELECT id, branch_id, submitted_by, status FROM expense_claims WHERE id = $1`,
+      [claimId],
+    );
+    if (!existing.length) {
+      throw new NotFoundException('Expense claim not found');
+    }
+    this.assertBranch(
+      grants,
+      PermissionKeys.EXPENSES_CLAIMS_APPROVE,
+      String(existing[0].branch_id),
+    );
+    if (String(existing[0].submitted_by) === actorId) {
+      throw new ForbiddenException('Maker cannot approve their own expense claim');
+    }
+    if (existing[0].status !== 'submitted') {
+      throw new BadRequestException('Only submitted claims can be approved');
+    }
+    const rows = await ds.query(
+      `
+      UPDATE expense_claims
+      SET status = 'approved', approved_by = $2, approved_at = NOW()
+      WHERE id = $1
+      RETURNING id, branch_id, description, amount_minor, currency, status, approved_by, approved_at
+      `,
+      [claimId, actorId],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'expenses.claim.approve',
+      resource: `expense:${claimId}`,
+    });
+    return {
+      id: rows[0].id,
+      branchId: rows[0].branch_id,
+      description: rows[0].description,
+      amountMinor: Number(rows[0].amount_minor),
+      currency: rows[0].currency,
+      status: rows[0].status,
+      approvedBy: rows[0].approved_by,
+      approvedAt: new Date(rows[0].approved_at).toISOString(),
+    };
   }
 
   async listPayrollRuns(tenantId: string, grants: GrantTuple[], branchId?: string) {
@@ -367,6 +571,39 @@ export class OperationsService {
       method: rows[0].method,
       invoiceStatus: status,
     };
+  }
+
+  async listJournalEntries(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.accounting');
+    const scope = this.listScope(grants, PermissionKeys.ACCOUNTING_JOURNALS_VIEW, branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      throw new ForbiddenException('Branch access denied');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT e.id, e.branch_id, e.entry_number, e.memo, e.posted_on::text, e.created_at,
+             COALESCE(SUM(l.debit_minor),0)::text AS debit_minor,
+             COALESCE(SUM(l.credit_minor),0)::text AS credit_minor
+      FROM gl_journal_entries e
+      LEFT JOIN gl_journal_lines l ON l.entry_id = e.id
+      ${scope === 'all' ? '' : 'WHERE e.branch_id = ANY($1::uuid[])'}
+      GROUP BY e.id
+      ORDER BY e.posted_on DESC, e.created_at DESC
+      LIMIT 100
+      `,
+      scope === 'all' ? [] : [scope],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      branchId: row.branch_id,
+      entryNumber: row.entry_number,
+      memo: row.memo,
+      postedOn: String(row.posted_on).slice(0, 10),
+      debitMinor: Number(row.debit_minor),
+      creditMinor: Number(row.credit_minor),
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
   }
 
   async createJournalEntry(

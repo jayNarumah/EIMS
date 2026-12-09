@@ -22,7 +22,7 @@ import { AuthService } from './auth.service';
         <div class="pw-inset">
           <label class="pw-field">
             <span>School hostname</span>
-            <input formControlName="tenantHost" autocomplete="off" spellcheck="false" />
+            <input formControlName="tenantHost" autocomplete="off" spellcheck="false" placeholder="alhikmah.school.plentywise.local" />
           </label>
           <label class="pw-field">
             <span>Email</span>

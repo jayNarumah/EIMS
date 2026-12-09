@@ -1,11 +1,23 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AuthUser, LoginResponse } from '@plentywise/contracts';
 import type { GrantTuple, ScopeType } from '@plentywise/authz';
 import { hashPassword, verifyPassword } from '../auth/password.util';
+import { RateLimitService } from '../common/rate-limit.service';
+import {
+  generateTotpSecret,
+  otpauthUrl,
+  verifyTotp,
+} from '../common/totp.util';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MFA_TOKEN_TTL_MS = 5 * 60 * 1000;
 
 export interface StaffActor {
   id: string;
@@ -18,7 +30,15 @@ export interface StaffActor {
 
 @Injectable()
 export class StaffAuthService {
-  constructor(private readonly tenantRuntime: TenantRuntimeService) {}
+  private readonly mfaChallenges = new Map<
+    string,
+    { userId: string; tenantId: string; expiresAt: number; meta?: { ip?: string; userAgent?: string } }
+  >();
+
+  constructor(
+    private readonly tenantRuntime: TenantRuntimeService,
+    private readonly rateLimit: RateLimitService,
+  ) {}
 
   async login(
     tenantId: string,
@@ -26,6 +46,10 @@ export class StaffAuthService {
     password: string,
     meta?: { ip?: string; userAgent?: string },
   ): Promise<LoginResponse> {
+    this.rateLimit.assertWithinLimit(
+      `staff-login:${tenantId}:${meta?.ip ?? 'unknown'}:${email.trim().toLowerCase()}`,
+      Number(process.env.LOGIN_RATE_LIMIT_PER_MINUTE ?? 20),
+    );
     const ds = await this.tenantRuntime.getDataSource(tenantId);
     const users: Array<{
       id: string;
@@ -33,8 +57,13 @@ export class StaffAuthService {
       display_name: string;
       password_hash: string;
       status: string;
+      mfa_enabled: boolean;
     }> = await ds.query(
-      `SELECT id, email, display_name, password_hash, status FROM staff_users WHERE lower(email) = lower($1)`,
+      `
+      SELECT id, email, display_name, password_hash, status,
+             COALESCE(mfa_enabled, FALSE) AS mfa_enabled
+      FROM staff_users WHERE lower(email) = lower($1)
+      `,
       [email.trim()],
     );
     const user = users[0];
@@ -42,10 +71,134 @@ export class StaffAuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
+    if (user.mfa_enabled) {
+      const mfaToken = randomBytes(32).toString('base64url');
+      this.mfaChallenges.set(mfaToken, {
+        userId: user.id,
+        tenantId,
+        expiresAt: Date.now() + MFA_TOKEN_TTL_MS,
+        meta,
+      });
+      return { mfaRequired: true, mfaToken };
+    }
+
+    return this.issueSession(tenantId, user.id, user.email, user.display_name, meta);
+  }
+
+  async verifyMfa(tenantId: string, mfaToken: string, code: string): Promise<LoginResponse> {
+    const challenge = this.mfaChallenges.get(mfaToken);
+    if (!challenge || challenge.tenantId !== tenantId || challenge.expiresAt <= Date.now()) {
+      this.mfaChallenges.delete(mfaToken);
+      throw new UnauthorizedException('MFA challenge expired or invalid');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const users = await ds.query(
+      `
+      SELECT id, email, display_name, mfa_secret, mfa_enabled
+      FROM staff_users WHERE id = $1
+      `,
+      [challenge.userId],
+    );
+    const user = users[0];
+    if (!user?.mfa_enabled || !user.mfa_secret || !verifyTotp(String(user.mfa_secret), code)) {
+      throw new UnauthorizedException('Invalid MFA code');
+    }
+    this.mfaChallenges.delete(mfaToken);
+    return this.issueSession(
+      tenantId,
+      user.id,
+      user.email,
+      user.display_name,
+      challenge.meta,
+    );
+  }
+
+  async enrollMfa(tenantId: string, actorId: string) {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const users = await ds.query(
+      `SELECT id, email, mfa_enabled FROM staff_users WHERE id = $1`,
+      [actorId],
+    );
+    if (!users.length) {
+      throw new UnauthorizedException('User not found');
+    }
+    if (users[0].mfa_enabled) {
+      throw new BadRequestException('MFA already enabled');
+    }
+    const secret = generateTotpSecret();
+    await ds.query(
+      `
+      UPDATE staff_users
+      SET mfa_secret = $2, mfa_enabled = FALSE, mfa_enrolled_at = NULL
+      WHERE id = $1
+      `,
+      [actorId, secret],
+    );
+    return {
+      secret,
+      otpauthUrl: otpauthUrl(secret, String(users[0].email)),
+      enabled: false,
+    };
+  }
+
+  async confirmMfa(tenantId: string, actorId: string, code: string) {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const users = await ds.query(
+      `SELECT id, mfa_secret, mfa_enabled FROM staff_users WHERE id = $1`,
+      [actorId],
+    );
+    if (!users.length || !users[0].mfa_secret) {
+      throw new BadRequestException('MFA enrollment not started');
+    }
+    if (!verifyTotp(String(users[0].mfa_secret), code)) {
+      throw new ForbiddenException('Invalid MFA code');
+    }
+    await ds.query(
+      `
+      UPDATE staff_users
+      SET mfa_enabled = TRUE, mfa_enrolled_at = NOW()
+      WHERE id = $1
+      `,
+      [actorId],
+    );
+    return { enabled: true };
+  }
+
+  async disableMfa(tenantId: string, actorId: string, code: string) {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const users = await ds.query(
+      `SELECT id, mfa_secret, mfa_enabled FROM staff_users WHERE id = $1`,
+      [actorId],
+    );
+    if (!users.length || !users[0].mfa_enabled || !users[0].mfa_secret) {
+      throw new BadRequestException('MFA is not enabled');
+    }
+    if (!verifyTotp(String(users[0].mfa_secret), code)) {
+      throw new ForbiddenException('Invalid MFA code');
+    }
+    await ds.query(
+      `
+      UPDATE staff_users
+      SET mfa_enabled = FALSE, mfa_secret = NULL, mfa_enrolled_at = NULL
+      WHERE id = $1
+      `,
+      [actorId],
+    );
+    return { enabled: false };
+  }
+
+  private async issueSession(
+    tenantId: string,
+    userId: string,
+    email: string,
+    displayName: string,
+    meta?: { ip?: string; userAgent?: string },
+  ): Promise<LoginResponse> {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
     const token = randomBytes(32).toString('base64url');
     const tokenHash = this.hashToken(token);
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-    const sessions: Array<{ id: string }> = await ds.query(
+    await ds.query(
       `
       INSERT INTO staff_sessions (user_id, token_hash, expires_at, user_agent, ip)
       VALUES (
@@ -54,14 +207,13 @@ export class StaffAuthService {
       )
       RETURNING id
       `,
-      [user.id, tokenHash, expiresAt.toISOString(), meta?.userAgent ?? null, meta?.ip ?? null],
+      [userId, tokenHash, expiresAt.toISOString(), meta?.userAgent ?? null, meta?.ip ?? null],
     );
-
-    const grants = await this.loadGrants(tenantId, user.id);
+    const grants = await this.loadGrants(tenantId, userId);
     return {
       accessToken: token,
       expiresAt: expiresAt.toISOString(),
-      user: this.toAuthUser(user.id, user.email, user.display_name, grants),
+      user: this.toAuthUser(userId, email, displayName, grants),
     };
   }
 

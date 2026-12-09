@@ -1,10 +1,9 @@
-import { ForbiddenException, Injectable, NotImplementedException } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { EntitlementService } from '../entitlements/entitlement.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 /**
- * Central gates for optional / not-yet-shipped domains (INV-07, INV-09, INV-10).
- * Call sites must deny rather than silently succeed.
+ * Central gates for optional domains and payout boundaries (INV-07, INV-12).
  */
 @Injectable()
 export class DomainGatesService {
@@ -14,7 +13,7 @@ export class DomainGatesService {
   ) {}
 
   async assertIslamiyyahEnabled(tenantId: string): Promise<void> {
-    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.islamiyyah');
     const ds = await this.tenantRuntime.getDataSource(tenantId);
     const rows = await ds.query(
       `
@@ -29,18 +28,6 @@ export class DomainGatesService {
     if (!enabled) {
       throw new ForbiddenException('Islamiyyah module is disabled for this tenant');
     }
-  }
-
-  denyExamApis(): never {
-    throw new NotImplementedException(
-      'Exam APIs are not enabled; server-authoritative timers and answer isolation are required (INV-09)',
-    );
-  }
-
-  denyOfflineSync(): never {
-    throw new NotImplementedException(
-      'Offline sync is not enabled; sync must re-validate authz and reject irreversible finance offline (INV-10)',
-    );
   }
 
   denyUnbackedPayout(): never {

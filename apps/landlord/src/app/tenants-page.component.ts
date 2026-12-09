@@ -55,15 +55,6 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
                 <input formControlName="displayName" autocomplete="organization" placeholder="Al-Hikmah Schools" />
               </label>
               <label class="pw-field">
-                <span>Primary hostname</span>
-                <input
-                  formControlName="primaryHostname"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="alhikmah.school.plentywise.local"
-                />
-              </label>
-              <label class="pw-field">
                 <span>Plan</span>
                 <span class="pw-select">
                   <select formControlName="planCode">
@@ -75,7 +66,11 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
                 </span>
               </label>
             </div>
-            <p class="pw-hint">Each institution is stored in its own database.</p>
+            <p class="pw-hint">
+              Subdomain
+              <strong>{{ subdomainFor(form.controls.slug.value) }}</strong>
+              is assigned automatically. Custom domains can be added later on the tenant page.
+            </p>
             <button class="pw-button pw-button-primary pw-button-block" type="submit" [disabled]="form.invalid || creating()">
               {{ creating() ? 'Provisioning…' : 'Provision' }}
             </button>
@@ -108,7 +103,7 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
           <div class="pw-empty">
             <span class="pw-glyph"><pw-icon name="building" /></span>
             <strong>No institutions yet</strong>
-            <p>Provision a tenant to give a school its own database and hostname.</p>
+            <p>Provision a tenant to give a school its own database and subdomain.</p>
           </div>
         } @else {
           <label class="pw-search">
@@ -213,12 +208,16 @@ export class TenantsPageComponent implements OnInit {
   readonly form = this.fb.nonNullable.group({
     slug: ['', [Validators.required, Validators.pattern(/^[a-z0-9-]+$/)]],
     displayName: ['', Validators.required],
-    primaryHostname: ['', Validators.required],
     planCode: ['starter', Validators.required],
   });
 
   ngOnInit() {
     this.reload();
+  }
+
+  subdomainFor(slug: string) {
+    const value = slug.trim().toLowerCase() || 'slug';
+    return `${value}.school.plentywise.local`;
   }
 
   onQuery(event: Event) {

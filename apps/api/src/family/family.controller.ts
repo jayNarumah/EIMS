@@ -1,6 +1,10 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
-import { GrantFamilyAccessRequestSchema, LoginRequestSchema } from '@plentywise/contracts';
+import {
+  GrantFamilyAccessRequestSchema,
+  LoginRequestSchema,
+  PublishFamilyNoticeRequestSchema,
+} from '@plentywise/contracts';
 import type { Request } from 'express';
 import { RequirePermission } from '../auth/permissions.decorator';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
@@ -55,11 +59,47 @@ export class FamilyController {
     return this.family.listChildren(getRequestTenant()!.tenantId, actor.id);
   }
 
+  @Get('family/children/:studentId/fees')
+  @UseGuards(FamilyAuthGuard)
+  childFees(@Req() req: Request & Record<string, unknown>, @Param('studentId') studentId: string) {
+    const actor = getFamilyActor(req);
+    return this.family.listChildFees(getRequestTenant()!.tenantId, actor.id, studentId);
+  }
+
+  @Get('family/children/:studentId/attendance')
+  @UseGuards(FamilyAuthGuard)
+  childAttendance(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('studentId') studentId: string,
+  ) {
+    const actor = getFamilyActor(req);
+    return this.family.listChildAttendance(getRequestTenant()!.tenantId, actor.id, studentId);
+  }
+
+  @Get('family/notices')
+  @UseGuards(FamilyAuthGuard)
+  notices(@Req() req: Request & Record<string, unknown>) {
+    const actor = getFamilyActor(req);
+    return this.family.listNotices(getRequestTenant()!.tenantId, actor.id);
+  }
+
   @Post('tenant/family/access')
   @UseGuards(StaffAuthGuard, StaffPermissionsGuard)
   @RequirePermission(PermissionKeys.FAMILY_ACCESS_GRANT)
   grant(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
     const input = GrantFamilyAccessRequestSchema.parse(body);
     return this.family.grantAccess(getRequestTenant()!.tenantId, actor.id, actor.grants, input);
+  }
+
+  @Post('tenant/family/notices')
+  @UseGuards(StaffAuthGuard, StaffPermissionsGuard)
+  @RequirePermission(PermissionKeys.FAMILY_NOTICES_PUBLISH)
+  publishNotice(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.family.publishNotice(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      PublishFamilyNoticeRequestSchema.parse(body),
+    );
   }
 }

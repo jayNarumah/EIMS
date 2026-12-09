@@ -39,8 +39,9 @@ export class TenantSettingsService {
   }
 
   /**
-   * Resolve effective value with inheritance:
-   * more specific scope wins when provided; otherwise fall back to tenant.
+   * Resolve effective value with inheritance (INV-05):
+   * tenant → branch → section → class_group → class → programme.
+   * More specific matching scope wins; ancestors fall back in priority order.
    */
   async resolve(
     tenantId: string,
@@ -56,7 +57,8 @@ export class TenantSettingsService {
       WHERE key = $1 AND is_active = TRUE
         AND (
           (scope_type = 'tenant' AND scope_id IS NULL)
-          OR (scope_type = $2 AND (($3::uuid IS NULL AND scope_id IS NULL) OR scope_id = $3::uuid))
+          OR (scope_id = $3::uuid)
+          OR (scope_type = $2 AND scope_id IS NULL)
         )
       `,
       [key, scopeType, scopeId],
@@ -66,11 +68,55 @@ export class TenantSettingsService {
       throw new NotFoundException(`Setting not found: ${key}`);
     }
 
-    candidates.sort(
-      (a, b) => SCOPE_PRIORITY.indexOf(b.scope_type as (typeof SCOPE_PRIORITY)[number])
-        - SCOPE_PRIORITY.indexOf(a.scope_type as (typeof SCOPE_PRIORITY)[number]),
+    const targetIdx = SCOPE_PRIORITY.indexOf(scopeType as (typeof SCOPE_PRIORITY)[number]);
+    const ranked = candidates
+      .map((row) => {
+        const idx = SCOPE_PRIORITY.indexOf(row.scope_type as (typeof SCOPE_PRIORITY)[number]);
+        const exact = scopeId && row.scope_id === scopeId && row.scope_type === scopeType ? 100 : 0;
+        const allowed = targetIdx < 0 || idx <= targetIdx;
+        return { row, score: allowed ? exact + idx : -1 };
+      })
+      .filter((entry) => entry.score >= 0)
+      .sort((a, b) => b.score - a.score);
+
+    if (!ranked.length) {
+      throw new NotFoundException(`Setting not found: ${key}`);
+    }
+    return this.toValue(ranked[0].row);
+  }
+
+  /** Return the inheritance chain for a key (least → most specific). */
+  async resolveChain(
+    tenantId: string,
+    key: string,
+    scopeType: string = 'tenant',
+    scopeId: string | null = null,
+  ): Promise<SettingValue[]> {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const candidates: SettingRow[] = await ds.query(
+      `
+      SELECT id, key, scope_type, scope_id, value_json, value_type, revision, schema_version, is_locked, updated_at
+      FROM settings
+      WHERE key = $1 AND is_active = TRUE
+        AND (
+          (scope_type = 'tenant' AND scope_id IS NULL)
+          OR (scope_id = $3::uuid)
+          OR (scope_type = $2)
+        )
+      ORDER BY
+        CASE scope_type
+          WHEN 'tenant' THEN 0
+          WHEN 'branch' THEN 1
+          WHEN 'section' THEN 2
+          WHEN 'class_group' THEN 3
+          WHEN 'class' THEN 4
+          WHEN 'programme' THEN 5
+          ELSE 6
+        END
+      `,
+      [key, scopeType, scopeId],
     );
-    return this.toValue(candidates[0]);
+    return candidates.map((row) => this.toValue(row));
   }
 
   async update(
