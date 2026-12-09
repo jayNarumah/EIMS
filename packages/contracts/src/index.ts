@@ -1,0 +1,792 @@
+import { z } from 'zod';
+
+/** Money as integer minor units + ISO currency (API contract convention). */
+export const MoneySchema = z.object({
+  amountMinor: z.number().int(),
+  currency: z.string().length(3),
+});
+export type Money = z.infer<typeof MoneySchema>;
+
+export const HealthResponseSchema = z.object({
+  status: z.enum(['ok', 'degraded']),
+  service: z.string(),
+  timestamp: z.string().datetime(),
+  checks: z
+    .record(
+      z.object({
+        status: z.enum(['ok', 'error']),
+        detail: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
+export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+
+export const TenantStatusSchema = z.enum([
+  'requested',
+  'provisioning',
+  'validating',
+  'active',
+  'failed',
+  'suspended',
+  'archived',
+]);
+export type TenantStatus = z.infer<typeof TenantStatusSchema>;
+
+export const CreateTenantRequestSchema = z.object({
+  slug: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'slug must be lowercase alphanumeric with hyphens'),
+  displayName: z.string().min(2).max(255),
+  primaryHostname: z.string().min(3).max(255),
+  planCode: z.string().min(1).max(64).optional().default('starter'),
+});
+export type CreateTenantRequest = z.infer<typeof CreateTenantRequestSchema>;
+
+export const TenantSummarySchema = z.object({
+  id: z.string().uuid(),
+  slug: z.string(),
+  displayName: z.string(),
+  status: TenantStatusSchema,
+  primaryHostname: z.string().nullable(),
+  planCode: z.string().nullable(),
+  schemaVersion: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type TenantSummary = z.infer<typeof TenantSummarySchema>;
+
+export const TenantLifecycleActionSchema = z.enum(['suspend', 'restore', 'archive']);
+export type TenantLifecycleAction = z.infer<typeof TenantLifecycleActionSchema>;
+
+export const TenantLifecycleRequestSchema = z.object({
+  action: TenantLifecycleActionSchema,
+  reason: z.string().min(3).max(500).optional(),
+});
+export type TenantLifecycleRequest = z.infer<typeof TenantLifecycleRequestSchema>;
+
+export const LoginRequestSchema = z.object({
+  email: z.string().email().max(320),
+  password: z.string().min(8).max(200),
+});
+export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const AuthUserSchema = z.object({
+  id: z.string().uuid(),
+  email: z.string().email(),
+  displayName: z.string(),
+  permissions: z.array(z.string()),
+});
+export type AuthUser = z.infer<typeof AuthUserSchema>;
+
+export const LoginResponseSchema = z.object({
+  accessToken: z.string().min(20),
+  expiresAt: z.string().datetime(),
+  user: AuthUserSchema,
+});
+export type LoginResponse = z.infer<typeof LoginResponseSchema>;
+
+export const SettingValueSchema = z.object({
+  id: z.string().uuid(),
+  key: z.string(),
+  scopeType: z.string(),
+  scopeId: z.string().uuid().nullable(),
+  value: z.unknown(),
+  valueType: z.string(),
+  revision: z.number().int(),
+  schemaVersion: z.number().int(),
+  isLocked: z.boolean(),
+  updatedAt: z.string().datetime(),
+});
+export type SettingValue = z.infer<typeof SettingValueSchema>;
+
+export const UpdateSettingRequestSchema = z.object({
+  value: z.unknown(),
+  valueType: z.enum(['object', 'string', 'number', 'boolean', 'array']).optional(),
+  scopeType: z.enum(['tenant', 'branch', 'section', 'class_group', 'class', 'programme']).optional(),
+  scopeId: z.string().uuid().nullable().optional(),
+});
+export type UpdateSettingRequest = z.infer<typeof UpdateSettingRequestSchema>;
+
+export const BranchStatusSchema = z.enum(['active', 'inactive', 'archived']);
+export type BranchStatus = z.infer<typeof BranchStatusSchema>;
+
+export const CreateBranchRequestSchema = z.object({
+  code: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'code must be lowercase alphanumeric with hyphens'),
+  name: z.string().min(2).max(255),
+  addressLine: z.string().max(500).optional(),
+  city: z.string().max(128).optional(),
+  stateCode: z.string().max(64).optional(),
+});
+export type CreateBranchRequest = z.infer<typeof CreateBranchRequestSchema>;
+
+export const BranchSummarySchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  name: z.string(),
+  status: BranchStatusSchema,
+  addressLine: z.string().nullable(),
+  city: z.string().nullable(),
+  stateCode: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type BranchSummary = z.infer<typeof BranchSummarySchema>;
+
+export const TenantEntitlementsSchema = z.object({
+  tenantId: z.string().uuid(),
+  planCode: z.string(),
+  subscriptionStatus: z.string(),
+  modules: z.record(z.boolean()),
+  limits: z.record(z.number().int().nullable()),
+});
+export type TenantEntitlements = z.infer<typeof TenantEntitlementsSchema>;
+
+export const AcademicLifecycleStatusSchema = z.enum(['planned', 'active', 'closed', 'archived']);
+export type AcademicLifecycleStatus = z.infer<typeof AcademicLifecycleStatusSchema>;
+
+export const CreateAcademicSessionRequestSchema = z.object({
+  code: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'code must be lowercase alphanumeric with hyphens'),
+  name: z.string().min(2).max(255),
+  startsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  status: AcademicLifecycleStatusSchema.optional().default('planned'),
+});
+export type CreateAcademicSessionRequest = z.infer<typeof CreateAcademicSessionRequestSchema>;
+
+export const AcademicSessionSummarySchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  name: z.string(),
+  startsOn: z.string(),
+  endsOn: z.string(),
+  status: AcademicLifecycleStatusSchema,
+  createdAt: z.string().datetime(),
+});
+export type AcademicSessionSummary = z.infer<typeof AcademicSessionSummarySchema>;
+
+export const CreateAcademicTermRequestSchema = z.object({
+  sessionId: z.string().uuid(),
+  code: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'code must be lowercase alphanumeric with hyphens'),
+  name: z.string().min(2).max(255),
+  startsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  status: z.enum(['planned', 'active', 'closed']).optional().default('planned'),
+});
+export type CreateAcademicTermRequest = z.infer<typeof CreateAcademicTermRequestSchema>;
+
+export const AcademicTermSummarySchema = z.object({
+  id: z.string().uuid(),
+  sessionId: z.string().uuid(),
+  code: z.string(),
+  name: z.string(),
+  startsOn: z.string(),
+  endsOn: z.string(),
+  status: z.enum(['planned', 'active', 'closed']),
+  createdAt: z.string().datetime(),
+});
+export type AcademicTermSummary = z.infer<typeof AcademicTermSummarySchema>;
+
+export const CreateGeofenceZoneRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  name: z.string().min(2).max(255),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  radiusMeters: z.number().int().positive().max(50000),
+});
+export type CreateGeofenceZoneRequest = z.infer<typeof CreateGeofenceZoneRequestSchema>;
+
+export const GeofenceZoneSummarySchema = z.object({
+  id: z.string().uuid(),
+  branchId: z.string().uuid(),
+  name: z.string(),
+  latitude: z.number(),
+  longitude: z.number(),
+  radiusMeters: z.number().int(),
+  active: z.boolean(),
+});
+export type GeofenceZoneSummary = z.infer<typeof GeofenceZoneSummarySchema>;
+
+export const CreateAcademicSectionRequestSchema = z.object({
+  code: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'code must be lowercase alphanumeric with hyphens'),
+  name: z.string().min(2).max(255),
+  sortOrder: z.number().int().optional().default(0),
+});
+export type CreateAcademicSectionRequest = z.infer<typeof CreateAcademicSectionRequestSchema>;
+
+export const AcademicSectionSummarySchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  name: z.string(),
+  sortOrder: z.number().int(),
+  status: z.enum(['active', 'inactive', 'archived']),
+  createdAt: z.string().datetime(),
+});
+export type AcademicSectionSummary = z.infer<typeof AcademicSectionSummarySchema>;
+
+export const CreateAcademicClassGroupRequestSchema = z.object({
+  sectionId: z.string().uuid(),
+  code: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'code must be lowercase alphanumeric with hyphens'),
+  name: z.string().min(2).max(255),
+  sortOrder: z.number().int().optional().default(0),
+});
+export type CreateAcademicClassGroupRequest = z.infer<typeof CreateAcademicClassGroupRequestSchema>;
+
+export const AcademicClassGroupSummarySchema = z.object({
+  id: z.string().uuid(),
+  sectionId: z.string().uuid(),
+  code: z.string(),
+  name: z.string(),
+  sortOrder: z.number().int(),
+  status: z.enum(['active', 'inactive', 'archived']),
+  createdAt: z.string().datetime(),
+});
+export type AcademicClassGroupSummary = z.infer<typeof AcademicClassGroupSummarySchema>;
+
+export const CreateAcademicSubjectRequestSchema = z.object({
+  code: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'code must be lowercase alphanumeric with hyphens'),
+  name: z.string().min(2).max(255),
+});
+export type CreateAcademicSubjectRequest = z.infer<typeof CreateAcademicSubjectRequestSchema>;
+
+export const AcademicSubjectSummarySchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  name: z.string(),
+  status: z.enum(['active', 'inactive', 'archived']),
+  createdAt: z.string().datetime(),
+});
+export type AcademicSubjectSummary = z.infer<typeof AcademicSubjectSummarySchema>;
+
+export const CreateAcademicClassRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  sectionId: z.string().uuid(),
+  sessionId: z.string().uuid(),
+  classGroupId: z.string().uuid().optional().nullable(),
+  code: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'code must be lowercase alphanumeric with hyphens'),
+  name: z.string().min(2).max(255),
+  capacity: z.number().int().positive().optional().nullable(),
+});
+export type CreateAcademicClassRequest = z.infer<typeof CreateAcademicClassRequestSchema>;
+
+export const AcademicClassSummarySchema = z.object({
+  id: z.string().uuid(),
+  branchId: z.string().uuid(),
+  sectionId: z.string().uuid(),
+  classGroupId: z.string().uuid().nullable(),
+  sessionId: z.string().uuid(),
+  code: z.string(),
+  name: z.string(),
+  capacity: z.number().int().nullable(),
+  status: z.enum(['active', 'inactive', 'archived']),
+  createdAt: z.string().datetime(),
+});
+export type AcademicClassSummary = z.infer<typeof AcademicClassSummarySchema>;
+
+export const PersonGenderSchema = z.enum(['female', 'male', 'other', 'unspecified']);
+export type PersonGender = z.infer<typeof PersonGenderSchema>;
+
+export const StudentStatusSchema = z.enum([
+  'prospect',
+  'active',
+  'alumni',
+  'withdrawn',
+  'transferred',
+]);
+export type StudentStatus = z.infer<typeof StudentStatusSchema>;
+
+export const CreateStudentRequestSchema = z.object({
+  homeBranchId: z.string().uuid(),
+  firstName: z.string().min(1).max(128),
+  lastName: z.string().min(1).max(128),
+  otherNames: z.string().max(255).optional(),
+  dateOfBirth: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  gender: PersonGenderSchema.optional().default('unspecified'),
+  admissionNumber: z.string().min(2).max(64).optional(),
+  programmeCode: z.string().min(1).max(64).optional(),
+  guardian: z
+    .object({
+      fullName: z.string().min(2).max(255),
+      email: z.string().email().max(320).optional(),
+      phone: z.string().max(64).optional(),
+      relationship: z.string().min(2).max(64).optional().default('guardian'),
+    })
+    .optional(),
+});
+export type CreateStudentRequest = z.infer<typeof CreateStudentRequestSchema>;
+
+export const StudentSummarySchema = z.object({
+  id: z.string().uuid(),
+  admissionNumber: z.string(),
+  firstName: z.string(),
+  lastName: z.string(),
+  otherNames: z.string().nullable(),
+  dateOfBirth: z.string().nullable(),
+  gender: PersonGenderSchema,
+  homeBranchId: z.string().uuid(),
+  status: StudentStatusSchema,
+  programmeCode: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type StudentSummary = z.infer<typeof StudentSummarySchema>;
+
+export const CreateEnrollmentRequestSchema = z.object({
+  classId: z.string().uuid(),
+  programmeCode: z.string().min(1).max(64).optional(),
+});
+export type CreateEnrollmentRequest = z.infer<typeof CreateEnrollmentRequestSchema>;
+
+export const EnrollmentSummarySchema = z.object({
+  id: z.string().uuid(),
+  studentId: z.string().uuid(),
+  classId: z.string().uuid(),
+  sessionId: z.string().uuid(),
+  branchId: z.string().uuid(),
+  status: z.enum(['active', 'completed', 'transferred', 'withdrawn']),
+  programmeCode: z.string().nullable(),
+  enrolledAt: z.string().datetime(),
+});
+export type EnrollmentSummary = z.infer<typeof EnrollmentSummarySchema>;
+
+export const AdmissionStatusSchema = z.enum([
+  'draft',
+  'submitted',
+  'under_review',
+  'offered',
+  'accepted',
+  'enrolled',
+  'rejected',
+  'withdrawn',
+]);
+export type AdmissionStatus = z.infer<typeof AdmissionStatusSchema>;
+
+export const CreateAdmissionRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  firstName: z.string().min(1).max(128),
+  lastName: z.string().min(1).max(128),
+  otherNames: z.string().max(255).optional(),
+  dateOfBirth: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  gender: PersonGenderSchema.optional().default('unspecified'),
+  guardianName: z.string().min(2).max(255).optional(),
+  guardianEmail: z.string().email().max(320).optional(),
+  guardianPhone: z.string().max(64).optional(),
+  guardianRelationship: z.string().min(2).max(64).optional(),
+  targetSessionId: z.string().uuid().optional(),
+  targetClassId: z.string().uuid().optional(),
+  submit: z.boolean().optional().default(false),
+});
+export type CreateAdmissionRequest = z.infer<typeof CreateAdmissionRequestSchema>;
+
+export const AdmissionSummarySchema = z.object({
+  id: z.string().uuid(),
+  applicationNumber: z.string(),
+  branchId: z.string().uuid(),
+  studentId: z.string().uuid().nullable(),
+  firstName: z.string(),
+  lastName: z.string(),
+  otherNames: z.string().nullable(),
+  dateOfBirth: z.string().nullable(),
+  gender: PersonGenderSchema,
+  guardianName: z.string().nullable(),
+  status: AdmissionStatusSchema,
+  targetSessionId: z.string().uuid().nullable(),
+  targetClassId: z.string().uuid().nullable(),
+  decisionNotes: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type AdmissionSummary = z.infer<typeof AdmissionSummarySchema>;
+
+export const AdmissionTransitionRequestSchema = z.object({
+  action: z.enum([
+    'submit',
+    'start_review',
+    'offer',
+    'accept',
+    'enroll',
+    'reject',
+    'withdraw',
+  ]),
+  notes: z.string().max(2000).optional(),
+  classId: z.string().uuid().optional(),
+  admissionNumber: z.string().min(2).max(64).optional(),
+});
+export type AdmissionTransitionRequest = z.infer<typeof AdmissionTransitionRequestSchema>;
+
+export const StudentReportSummarySchema = z.object({
+  generatedAt: z.string().datetime(),
+  totalStudents: z.number().int(),
+  byStatus: z.record(z.number().int()),
+  byBranch: z.array(
+    z.object({
+      branchId: z.string().uuid(),
+      branchName: z.string(),
+      count: z.number().int(),
+    }),
+  ),
+  openAdmissions: z.number().int(),
+});
+export type StudentReportSummary = z.infer<typeof StudentReportSummarySchema>;
+
+export const EmploymentStatusSchema = z.enum(['active', 'on_leave', 'terminated']);
+export type EmploymentStatus = z.infer<typeof EmploymentStatusSchema>;
+
+export const CreateStaffRequestSchema = z.object({
+  email: z.string().email().max(320),
+  displayName: z.string().min(2).max(255),
+  password: z.string().min(8).max(200),
+  employeeCode: z.string().min(2).max(64).optional(),
+  phone: z.string().max(64).optional(),
+  hireDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  homeBranchId: z.string().uuid().optional().nullable(),
+  roleAssignments: z
+    .array(
+      z.object({
+        roleCode: z.string().min(2).max(64),
+        scopeType: z.enum(['institution', 'branch']).default('institution'),
+        scopeId: z.string().uuid().nullable().optional(),
+      }),
+    )
+    .optional()
+    .default([]),
+});
+export type CreateStaffRequest = z.infer<typeof CreateStaffRequestSchema>;
+
+export const StaffMemberSummarySchema = z.object({
+  id: z.string().uuid(),
+  email: z.string().email(),
+  displayName: z.string(),
+  employeeCode: z.string().nullable(),
+  phone: z.string().nullable(),
+  hireDate: z.string().nullable(),
+  employmentStatus: EmploymentStatusSchema,
+  homeBranchId: z.string().uuid().nullable(),
+  status: z.enum(['active', 'disabled']),
+  createdAt: z.string().datetime(),
+});
+export type StaffMemberSummary = z.infer<typeof StaffMemberSummarySchema>;
+
+export const StaffRoleAssignmentSchema = z.object({
+  id: z.string().uuid(),
+  roleId: z.string().uuid(),
+  roleCode: z.string(),
+  roleName: z.string(),
+  scopeType: z.string(),
+  scopeId: z.string().uuid().nullable(),
+  validFrom: z.string().datetime(),
+  validTo: z.string().datetime().nullable(),
+});
+export type StaffRoleAssignment = z.infer<typeof StaffRoleAssignmentSchema>;
+
+export const AssignStaffRoleRequestSchema = z.object({
+  roleCode: z.string().min(2).max(64),
+  scopeType: z.enum(['institution', 'branch']).default('institution'),
+  scopeId: z.string().uuid().nullable().optional(),
+});
+export type AssignStaffRoleRequest = z.infer<typeof AssignStaffRoleRequestSchema>;
+
+export const RoleTemplateSchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  name: z.string(),
+});
+export type RoleTemplate = z.infer<typeof RoleTemplateSchema>;
+
+export const StaffReportSummarySchema = z.object({
+  generatedAt: z.string().datetime(),
+  totalStaff: z.number().int(),
+  byEmploymentStatus: z.record(z.number().int()),
+  byBranch: z.array(
+    z.object({
+      branchId: z.string().uuid().nullable(),
+      branchName: z.string(),
+      count: z.number().int(),
+    }),
+  ),
+  roleAssignmentCount: z.number().int(),
+});
+export type StaffReportSummary = z.infer<typeof StaffReportSummarySchema>;
+
+export const DomainSummarySchema = z.object({
+  id: z.string().uuid(),
+  hostname: z.string(),
+  isPrimary: z.boolean(),
+  verifiedAt: z.string().datetime().nullable(),
+  verificationToken: z.string().nullable(),
+  verificationMethod: z.string(),
+  dnsRecordName: z.string().nullable(),
+  dnsRecordValue: z.string().nullable(),
+  lastCheckedAt: z.string().datetime().nullable(),
+});
+export type DomainSummary = z.infer<typeof DomainSummarySchema>;
+
+export const CreateDomainRequestSchema = z.object({
+  hostname: z.string().min(3).max(255),
+  isPrimary: z.boolean().optional().default(false),
+});
+export type CreateDomainRequest = z.infer<typeof CreateDomainRequestSchema>;
+
+export const GrantFamilyAccessRequestSchema = z.object({
+  studentId: z.string().uuid(),
+  email: z.string().email().max(320),
+  displayName: z.string().min(2).max(255),
+  password: z.string().min(8).max(200),
+  relationship: z.string().min(2).max(64).optional().default('guardian'),
+});
+export type GrantFamilyAccessRequest = z.infer<typeof GrantFamilyAccessRequestSchema>;
+
+export const FamilyChildSummarySchema = z.object({
+  studentId: z.string().uuid(),
+  admissionNumber: z.string(),
+  firstName: z.string(),
+  lastName: z.string(),
+  status: z.string(),
+  homeBranchId: z.string().uuid(),
+  relationship: z.string(),
+  verifiedAt: z.string().datetime(),
+});
+export type FamilyChildSummary = z.infer<typeof FamilyChildSummarySchema>;
+
+export const ReportAudienceSchema = z.enum([
+  'landlord',
+  'school',
+  'government',
+  'ngo',
+]);
+export type ReportAudience = z.infer<typeof ReportAudienceSchema>;
+
+export const ReportFormatSchema = z.enum(['json', 'csv']);
+export type ReportFormat = z.infer<typeof ReportFormatSchema>;
+
+export const ReportQuerySchema = z.object({
+  branchId: z.string().uuid().optional(),
+  from: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  to: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  compareFrom: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  compareTo: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  groupBy: z.enum(['day', 'week', 'month', 'branch', 'status', 'plan', 'section']).optional(),
+  drilldownKey: z.string().max(128).optional(),
+  format: ReportFormatSchema.optional().default('json'),
+});
+export type ReportQuery = z.infer<typeof ReportQuerySchema>;
+
+export const ReportCatalogItemSchema = z.object({
+  key: z.string(),
+  title: z.string(),
+  description: z.string(),
+  audience: ReportAudienceSchema,
+  category: z.string(),
+  permission: z.string(),
+  moduleKey: z.string().nullable(),
+  supportsComparison: z.boolean(),
+  supportsDrilldown: z.boolean(),
+  exportFormats: z.array(ReportFormatSchema),
+});
+export type ReportCatalogItem = z.infer<typeof ReportCatalogItemSchema>;
+
+export const ReportSeriesPointSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  value: z.number(),
+});
+export type ReportSeriesPoint = z.infer<typeof ReportSeriesPointSchema>;
+
+export const ReportResultSchema = z.object({
+  key: z.string(),
+  title: z.string(),
+  generatedAt: z.string().datetime(),
+  filters: z.record(z.unknown()),
+  totals: z.record(z.number()),
+  series: z.array(ReportSeriesPointSchema),
+  comparison: z
+    .object({
+      totals: z.record(z.number()),
+      series: z.array(ReportSeriesPointSchema),
+      deltas: z.record(z.number()),
+    })
+    .nullable(),
+  rows: z.array(z.record(z.unknown())),
+  drilldown: z
+    .object({
+      key: z.string(),
+      rows: z.array(z.record(z.unknown())),
+    })
+    .nullable(),
+  validated: z.object({
+    rowCount: z.number().int(),
+    totalsMatchRows: z.boolean(),
+  }),
+});
+export type ReportResult = z.infer<typeof ReportResultSchema>;
+
+export const CreateReportScheduleRequestSchema = z.object({
+  reportKey: z.string().min(2).max(128),
+  cron: z.string().min(5).max(64),
+  format: ReportFormatSchema.optional().default('csv'),
+  recipients: z.array(z.string().email()).min(1).max(20),
+  filters: ReportQuerySchema.omit({ format: true }).optional(),
+  timezone: z.string().min(2).max(64).optional().default('Africa/Lagos'),
+});
+export type CreateReportScheduleRequest = z.infer<typeof CreateReportScheduleRequestSchema>;
+
+export const ReportScheduleSummarySchema = z.object({
+  id: z.string().uuid(),
+  reportKey: z.string(),
+  cron: z.string(),
+  format: ReportFormatSchema,
+  recipients: z.array(z.string()),
+  timezone: z.string(),
+  active: z.boolean(),
+  nextRunAt: z.string().datetime().nullable(),
+  lastRunAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type ReportScheduleSummary = z.infer<typeof ReportScheduleSummarySchema>;
+
+export const RecordAttendanceEventRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  subjectType: z.enum(['student', 'staff']),
+  subjectId: z.string().uuid(),
+  eventType: z.enum(['check_in', 'check_out', 'absent', 'late']),
+  occurredAt: z.string().datetime().optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  withinGeofence: z.boolean().optional(),
+});
+export type RecordAttendanceEventRequest = z.infer<typeof RecordAttendanceEventRequestSchema>;
+
+export const CreateFeeInvoiceRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  studentId: z.string().uuid().optional(),
+  invoiceNumber: z.string().min(2).max(64),
+  description: z.string().min(2).max(500),
+  amountMinor: z.number().int().nonnegative(),
+  currency: z.string().length(3).optional().default('NGN'),
+  issuedOn: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  dueOn: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+});
+export type CreateFeeInvoiceRequest = z.infer<typeof CreateFeeInvoiceRequestSchema>;
+
+export const RecordFeePaymentRequestSchema = z.object({
+  invoiceId: z.string().uuid(),
+  branchId: z.string().uuid(),
+  amountMinor: z.number().int().positive(),
+  currency: z.string().length(3).optional().default('NGN'),
+  method: z.string().min(2).max(32).optional().default('cash'),
+  paidAt: z.string().datetime().optional(),
+});
+export type RecordFeePaymentRequest = z.infer<typeof RecordFeePaymentRequestSchema>;
+
+export const CreateJournalEntryRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  entryNumber: z.string().min(2).max(64),
+  memo: z.string().max(500).optional(),
+  postedOn: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  lines: z
+    .array(
+      z.object({
+        accountCode: z.string().min(1).max(64),
+        debitMinor: z.number().int().nonnegative().optional().default(0),
+        creditMinor: z.number().int().nonnegative().optional().default(0),
+      }),
+    )
+    .min(2),
+});
+export type CreateJournalEntryRequest = z.infer<typeof CreateJournalEntryRequestSchema>;
+
+export const CreatePayrollRunRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  periodLabel: z.string().min(2).max(64),
+  items: z
+    .array(
+      z.object({
+        staffUserId: z.string().uuid(),
+        grossMinor: z.number().int().nonnegative(),
+        netMinor: z.number().int().nonnegative(),
+      }),
+    )
+    .min(1),
+  currency: z.string().length(3).optional().default('NGN'),
+});
+export type CreatePayrollRunRequest = z.infer<typeof CreatePayrollRunRequestSchema>;
+
+export const UpsertInventoryItemRequestSchema = z.object({
+  branchId: z.string().uuid(),
+  sku: z.string().min(1).max(64),
+  name: z.string().min(1).max(255),
+  quantityOnHand: z.number().int().nonnegative().optional().default(0),
+});
+export type UpsertInventoryItemRequest = z.infer<typeof UpsertInventoryItemRequestSchema>;
+
+export const RecordInventoryMovementRequestSchema = z.object({
+  itemId: z.string().uuid(),
+  branchId: z.string().uuid(),
+  movementType: z.enum(['in', 'out', 'adjust']),
+  quantity: z.number().int().refine((value) => value !== 0, 'quantity must be non-zero'),
+});
+export type RecordInventoryMovementRequest = z.infer<typeof RecordInventoryMovementRequestSchema>;
+
+export const ApiErrorSchema = z.object({
+  statusCode: z.number().int(),
+  error: z.string(),
+  message: z.string(),
+  correlationId: z.string().optional(),
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;

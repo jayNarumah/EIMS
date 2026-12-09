@@ -1,0 +1,30 @@
+{
+  "name": "plentywise",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter './packages/*' build && pnpm -r --filter './apps/*' build",
+    "build:packages": "pnpm -r --filter './packages/*' build",
+    "build:api": "pnpm --filter @plentywise/api build",
+    "build:worker": "pnpm --filter @plentywise/worker build",
+    "build:web": "pnpm --filter @plentywise/landlord build && pnpm --filter @plentywise/school build && pnpm --filter @plentywise/family build",
+    "lint": "pnpm -r --if-present lint",
+    "test": "pnpm -r --if-present test",
+    "start:api": "pnpm --filter @plentywise/api start:dev",
+    "start:worker": "pnpm --filter @plentywise/worker start:dev",
+    "start:landlord": "pnpm --filter @plentywise/landlord start",
+    "start:school": "pnpm --filter @plentywise/school start",
+    "start:family": "pnpm --filter @plentywise/family start",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2"
+  }
+}

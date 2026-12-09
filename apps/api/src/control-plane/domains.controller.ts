@@ -1,0 +1,42 @@
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { PermissionKeys } from '@plentywise/authz';
+import { CreateDomainRequestSchema } from '@plentywise/contracts';
+import { AuthGuard } from '../auth/auth.guard';
+import { CurrentUser } from '../auth/current-user.decorator';
+import { RequirePermission } from '../auth/permissions.decorator';
+import { PermissionsGuard } from '../auth/permissions.guard';
+import type { PlatformActor } from '../auth/request-user';
+import { DomainsService } from './domains.service';
+
+@Controller('platform/tenants/:tenantId/domains')
+@UseGuards(AuthGuard, PermissionsGuard)
+export class DomainsController {
+  constructor(private readonly domains: DomainsService) {}
+
+  @Get()
+  @RequirePermission(PermissionKeys.PLATFORM_DOMAINS_MANAGE)
+  list(@Param('tenantId') tenantId: string) {
+    return this.domains.list(tenantId);
+  }
+
+  @Post()
+  @RequirePermission(PermissionKeys.PLATFORM_DOMAINS_MANAGE)
+  add(
+    @Param('tenantId') tenantId: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: PlatformActor,
+  ) {
+    const input = CreateDomainRequestSchema.parse(body);
+    return this.domains.add(tenantId, actor.id, input);
+  }
+
+  @Post(':domainId/verify')
+  @RequirePermission(PermissionKeys.PLATFORM_DOMAINS_MANAGE)
+  verify(
+    @Param('tenantId') tenantId: string,
+    @Param('domainId') domainId: string,
+    @CurrentUser() actor: PlatformActor,
+  ) {
+    return this.domains.verify(tenantId, actor.id, domainId);
+  }
+}

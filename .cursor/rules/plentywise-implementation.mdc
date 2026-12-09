@@ -1,0 +1,35 @@
+---
+description: Mandatory Plentywise implementation and architecture rules
+alwaysApply: true
+---
+
+# Plentywise Mandatory Rules
+
+- Read docs/IMPLEMENTATION_MASTER.md before implementing modules.
+- Maintain docs/FUNCTIONALITY_TRACKER.md.
+- Every tenant must have a dedicated operational database.
+- Never share operational databases between tenants.
+- Staff may hold multiple scoped roles.
+- Never hardcode authorization using role names.
+- Enforce permissions on modules, menus, actions and APIs.
+- Enforce branch isolation on every applicable operation.
+- Never hardcode sections, class groups or class names.
+- Manage configurable business policies through Settings.
+- Islamiyyah must remain optional.
+- School, family, landlord, government and NGO portals must remain separated.
+- All tenant-facing emails must use tenant branding.
+- Attendance must support configurable geofencing.
+- Exam timers must be server-authoritative.
+- Offline records must be validated during synchronization.
+- Financial operations must be transactional, auditable and reconciled.
+- Payroll and payouts require appropriate authorization.
+- Government and NGO access must be jurisdiction and programme scoped.
+- Never expose unrestricted personal education data.
+- Reports must enforce permissions and organizational scope.
+- Do not introduce mock data into production functionality.
+- Do not create non-functional placeholder pages.
+- Every feature must work end-to-end.
+- Preserve existing working functionality.
+- Never perform destructive database operations without approval.
+- Run builds and tests before marking requirements complete.
+- Document blockers and unfinished work truthfully.

@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: plentywise
+          POSTGRES_PASSWORD: plentywise_dev_password
+          POSTGRES_DB: pw_landlord
+        ports:
+          - 5435:5432
+        options: >-
+          --health-cmd "pg_isready -U plentywise -d pw_landlord"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 8
+    env:
+      CONTROL_DB_HOST: localhost
+      CONTROL_DB_PORT: 5435
+      CONTROL_DB_USER: plentywise
+      CONTROL_DB_PASSWORD: plentywise_dev_password
+      CONTROL_DB_NAME: pw_landlord
+      SECRET_STORE_DIR: /tmp/plentywise-secrets
+      WORKER_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile=false
+      - name: Secret scan (basic)
+        run: |
+          if rg -n --hidden -g '!.git' -g '!pnpm-lock.yaml' -g '!*.example' \
+            -e 'AKIA[0-9A-Z]{16}' -e 'BEGIN RSA PRIVATE KEY' -e 'sk_live_' .; then
+            echo "Potential secrets detected" >&2
+            exit 1
+          fi
+          echo "Basic secret scan passed"
+      - name: Lint
+        run: pnpm lint
+      - name: Test
+        run: pnpm test
+      - name: Build
+        run: pnpm build

@@ -1,0 +1,830 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  PermissionKeys,
+  grantAllows,
+  resolveAccessibleScopeIds,
+  type GrantTuple,
+} from '@plentywise/authz';
+import type {
+  AdmissionSummary,
+  AdmissionTransitionRequest,
+  CreateAdmissionRequest,
+  CreateEnrollmentRequest,
+  CreateStudentRequest,
+  EnrollmentSummary,
+  StudentReportSummary,
+  StudentSummary,
+} from '@plentywise/contracts';
+import { TenantAuditService } from '../audit/tenant-audit.service';
+import { EntitlementService } from '../entitlements/entitlement.service';
+import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
+
+const ADMISSION_TRANSITIONS: Record<string, string[]> = {
+  draft: ['submitted', 'withdrawn'],
+  submitted: ['under_review', 'withdrawn', 'rejected'],
+  under_review: ['offered', 'rejected', 'withdrawn'],
+  offered: ['accepted', 'rejected', 'withdrawn'],
+  accepted: ['enrolled', 'withdrawn'],
+  enrolled: [],
+  rejected: [],
+  withdrawn: [],
+};
+
+const ACTION_TO_STATUS: Record<string, string> = {
+  submit: 'submitted',
+  start_review: 'under_review',
+  offer: 'offered',
+  accept: 'accepted',
+  enroll: 'enrolled',
+  reject: 'rejected',
+  withdraw: 'withdrawn',
+};
+
+@Injectable()
+export class StudentsService {
+  constructor(
+    private readonly tenantRuntime: TenantRuntimeService,
+    private readonly entitlements: EntitlementService,
+    private readonly audit: TenantAuditService,
+  ) {}
+
+  async listStudents(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters?: { branchId?: string; status?: string },
+  ): Promise<StudentSummary[]> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const accessible = this.accessibleBranches(grants, PermissionKeys.STUDENTS_RECORDS_VIEW);
+    if (accessible !== 'all' && accessible.length === 0) {
+      return [];
+    }
+    if (filters?.branchId) {
+      this.assertBranch(grants, PermissionKeys.STUDENTS_RECORDS_VIEW, filters.branchId);
+    }
+
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (accessible !== 'all') {
+      params.push(accessible);
+      where.push(`home_branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.branchId) {
+      params.push(filters.branchId);
+      where.push(`home_branch_id = $${params.length}`);
+    }
+    if (filters?.status) {
+      params.push(filters.status);
+      where.push(`status = $${params.length}`);
+    }
+
+    const rows = await ds.query(
+      `
+      SELECT id, admission_number, first_name, last_name, other_names, date_of_birth::text,
+             gender, home_branch_id, status, programme_code, created_at
+      FROM students
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY created_at DESC
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => this.toStudent(row));
+  }
+
+  async createStudent(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateStudentRequest,
+  ): Promise<StudentSummary> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    this.assertBranch(grants, PermissionKeys.STUDENTS_RECORDS_MANAGE, input.homeBranchId);
+
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    await this.assertBranchExists(ds, input.homeBranchId);
+
+    const requireGuardian = await this.settingBool(ds, 'admissions.require_guardian', true);
+    if (requireGuardian && !input.guardian) {
+      throw new BadRequestException('Guardian details are required by school policy');
+    }
+
+    const current = await this.countActiveStudents(ds);
+    await this.entitlements.assertWithinLimit(tenantId, 'limits.students', current, 1);
+
+    const admissionNumber =
+      input.admissionNumber ?? (await this.nextAdmissionNumber(ds, input.homeBranchId));
+
+    const queryRunner = ds.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    try {
+      const rows = await queryRunner.query(
+        `
+        INSERT INTO students (
+          admission_number, first_name, last_name, other_names, date_of_birth, gender,
+          home_branch_id, status, programme_code
+        )
+        VALUES ($1, $2, $3, $4, $5::date, $6, $7, 'active', $8)
+        RETURNING id, admission_number, first_name, last_name, other_names, date_of_birth::text,
+                  gender, home_branch_id, status, programme_code, created_at
+        `,
+        [
+          admissionNumber,
+          input.firstName,
+          input.lastName,
+          input.otherNames ?? null,
+          input.dateOfBirth ?? null,
+          input.gender,
+          input.homeBranchId,
+          input.programmeCode ?? null,
+        ],
+      );
+      const student = this.toStudent(rows[0]);
+
+      if (input.guardian) {
+        const guardians = await queryRunner.query(
+          `
+          INSERT INTO guardians (full_name, email, phone)
+          VALUES ($1, $2, $3)
+          RETURNING id
+          `,
+          [
+            input.guardian.fullName,
+            input.guardian.email ?? null,
+            input.guardian.phone ?? null,
+          ],
+        );
+        await queryRunner.query(
+          `
+          INSERT INTO student_guardians (student_id, guardian_id, relationship, is_primary)
+          VALUES ($1, $2, $3, TRUE)
+          `,
+          [student.id, guardians[0].id, input.guardian.relationship ?? 'guardian'],
+        );
+      }
+
+      await queryRunner.commitTransaction();
+      await this.audit.record({
+        tenantId,
+        actorId,
+        action: 'students.create',
+        resource: `student:${student.id}`,
+        scope: `branch:${input.homeBranchId}`,
+        payload: { admissionNumber: student.admissionNumber },
+      });
+      return student;
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw this.mapConflict(error, 'Admission number already exists');
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  async enrollStudent(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    studentId: string,
+    input: CreateEnrollmentRequest,
+  ): Promise<EnrollmentSummary> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const students = await ds.query(
+      `SELECT id, home_branch_id, status FROM students WHERE id = $1`,
+      [studentId],
+    );
+    const student = students[0];
+    if (!student) {
+      throw new NotFoundException('Student not found');
+    }
+    this.assertBranch(grants, PermissionKeys.STUDENTS_RECORDS_MANAGE, student.home_branch_id);
+
+    const classes = await ds.query(
+      `
+      SELECT id, branch_id, session_id, status
+      FROM academic_classes
+      WHERE id = $1
+      `,
+      [input.classId],
+    );
+    const klass = classes[0];
+    if (!klass || klass.status === 'archived') {
+      throw new NotFoundException('Class not found');
+    }
+    this.assertBranch(grants, PermissionKeys.STUDENTS_RECORDS_MANAGE, klass.branch_id);
+
+    try {
+      const rows = await ds.query(
+        `
+        INSERT INTO student_enrollments (
+          student_id, class_id, session_id, branch_id, status, programme_code
+        )
+        VALUES ($1, $2, $3, $4, 'active', $5)
+        RETURNING id, student_id, class_id, session_id, branch_id, status, programme_code, enrolled_at
+        `,
+        [
+          studentId,
+          input.classId,
+          klass.session_id,
+          klass.branch_id,
+          input.programmeCode ?? null,
+        ],
+      );
+      const enrollment = this.toEnrollment(rows[0]);
+      await this.audit.record({
+        tenantId,
+        actorId,
+        action: 'students.enroll',
+        resource: `enrollment:${enrollment.id}`,
+        scope: `branch:${enrollment.branchId}`,
+        payload: { studentId, classId: input.classId },
+      });
+      return enrollment;
+    } catch (error) {
+      throw this.mapConflict(error, 'Student already has an active enrollment for this session');
+    }
+  }
+
+  async listAdmissions(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters?: { branchId?: string; status?: string },
+  ): Promise<AdmissionSummary[]> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const accessible = this.accessibleBranches(grants, PermissionKeys.STUDENTS_ADMISSIONS_VIEW);
+    if (accessible !== 'all' && accessible.length === 0) {
+      return [];
+    }
+    if (filters?.branchId) {
+      this.assertBranch(grants, PermissionKeys.STUDENTS_ADMISSIONS_VIEW, filters.branchId);
+    }
+
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (accessible !== 'all') {
+      params.push(accessible);
+      where.push(`branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.branchId) {
+      params.push(filters.branchId);
+      where.push(`branch_id = $${params.length}`);
+    }
+    if (filters?.status) {
+      params.push(filters.status);
+      where.push(`status = $${params.length}`);
+    }
+
+    const rows = await ds.query(
+      `
+      SELECT id, application_number, branch_id, student_id, first_name, last_name, other_names,
+             date_of_birth::text, gender, guardian_name, status, target_session_id, target_class_id,
+             decision_notes, created_at::text AS created_at
+      FROM admission_applications
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY created_at DESC
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => this.toAdmission(row));
+  }
+
+  async createAdmission(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateAdmissionRequest,
+  ): Promise<AdmissionSummary> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    this.assertBranch(grants, PermissionKeys.STUDENTS_ADMISSIONS_MANAGE, input.branchId);
+
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    await this.assertBranchExists(ds, input.branchId);
+    if (input.targetClassId) {
+      await this.assertClassOnBranch(ds, input.targetClassId, input.branchId);
+    }
+
+    const requireGuardian = await this.settingBool(ds, 'admissions.require_guardian', true);
+    if (requireGuardian && !input.guardianName) {
+      throw new BadRequestException('Guardian name is required by school policy');
+    }
+
+    const status = input.submit ? 'submitted' : 'draft';
+    const applicationNumber = await this.nextApplicationNumber(ds, input.branchId);
+
+    try {
+      const rows = await ds.query(
+        `
+        INSERT INTO admission_applications (
+          application_number, branch_id, first_name, last_name, other_names, date_of_birth, gender,
+          guardian_name, guardian_email, guardian_phone, guardian_relationship,
+          target_session_id, target_class_id, status, submitted_at, created_by
+        )
+        VALUES (
+          $1, $2::uuid, $3, $4, $5, $6::date, $7, $8, $9, $10, $11,
+          $12::uuid, $13::uuid, $14::text,
+          CASE WHEN $15::boolean THEN NOW() ELSE NULL END,
+          $16::uuid
+        )
+        RETURNING id, application_number, branch_id, student_id, first_name, last_name, other_names,
+                  date_of_birth::text, gender, guardian_name, status, target_session_id, target_class_id,
+                  decision_notes, created_at::text AS created_at
+        `,
+        [
+          applicationNumber,
+          input.branchId,
+          input.firstName,
+          input.lastName,
+          input.otherNames ?? null,
+          input.dateOfBirth ?? null,
+          input.gender,
+          input.guardianName ?? null,
+          input.guardianEmail ?? null,
+          input.guardianPhone ?? null,
+          input.guardianRelationship ?? null,
+          input.targetSessionId ?? null,
+          input.targetClassId ?? null,
+          status,
+          status === 'submitted',
+          actorId,
+        ],
+      );
+      const admission = this.toAdmission(rows[0]);
+      await this.audit.record({
+        tenantId,
+        actorId,
+        action: 'admissions.create',
+        resource: `admission:${admission.id}`,
+        scope: `branch:${input.branchId}`,
+        payload: { applicationNumber, status },
+      });
+      return admission;
+    } catch (error) {
+      throw this.mapConflict(error, 'Application number already exists');
+    }
+  }
+
+  async transitionAdmission(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    admissionId: string,
+    input: AdmissionTransitionRequest,
+  ): Promise<AdmissionSummary> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT id, application_number, branch_id, student_id, first_name, last_name, other_names,
+             date_of_birth::text, gender, guardian_name, guardian_email, guardian_phone,
+             guardian_relationship, status, target_session_id, target_class_id, decision_notes,
+             created_at::text AS created_at
+      FROM admission_applications
+      WHERE id = $1::uuid
+      `,
+      [admissionId],
+    );
+    const current = rows[0];
+    if (!current) {
+      throw new NotFoundException('Admission application not found');
+    }
+    this.assertBranch(grants, PermissionKeys.STUDENTS_ADMISSIONS_MANAGE, current.branch_id);
+
+    const nextStatus = ACTION_TO_STATUS[input.action];
+    if (!nextStatus) {
+      throw new BadRequestException(`Unknown action: ${input.action}`);
+    }
+    const allowed = ADMISSION_TRANSITIONS[current.status] ?? [];
+    if (!allowed.includes(nextStatus)) {
+      throw new BadRequestException(
+        `Cannot transition admission from ${current.status} via ${input.action}`,
+      );
+    }
+
+    if (input.action === 'enroll') {
+      return this.enrollFromAdmission(tenantId, actorId, grants, current, input);
+    }
+
+    await ds.query(
+      `
+      UPDATE admission_applications
+      SET status = $2::text,
+          decision_notes = COALESCE($3::text, decision_notes),
+          submitted_at = CASE WHEN $4::boolean THEN COALESCE(submitted_at, NOW()) ELSE submitted_at END,
+          decided_at = CASE WHEN $5::boolean THEN NOW() ELSE decided_at END,
+          updated_at = NOW()
+      WHERE id = $1::uuid
+      `,
+      [
+        admissionId,
+        nextStatus,
+        input.notes ?? null,
+        nextStatus === 'submitted',
+        ['offered', 'accepted', 'rejected', 'withdrawn'].includes(nextStatus),
+      ],
+    );
+    const admission = await this.getAdmission(ds, admissionId);
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: `admissions.${input.action}`,
+      resource: `admission:${admission.id}`,
+      scope: `branch:${admission.branchId}`,
+      payload: { from: current.status, to: nextStatus },
+    });
+    return admission;
+  }
+
+  private async getAdmission(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]> },
+    admissionId: string,
+  ): Promise<AdmissionSummary> {
+    const rows = await ds.query(
+      `
+      SELECT id, application_number, branch_id, student_id, first_name, last_name, other_names,
+             date_of_birth::text, gender, guardian_name, status, target_session_id, target_class_id,
+             decision_notes, created_at
+      FROM admission_applications
+      WHERE id = $1::uuid
+      `,
+      [admissionId],
+    );
+    if (!rows[0]) {
+      throw new NotFoundException('Admission application not found');
+    }
+    return this.toAdmission(rows[0]);
+  }
+
+  async studentReport(
+    tenantId: string,
+    grants: GrantTuple[],
+  ): Promise<StudentReportSummary> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const accessible = this.accessibleBranches(grants, PermissionKeys.STUDENTS_REPORTS_EXPORT);
+    if (accessible !== 'all' && accessible.length === 0) {
+      throw new ForbiddenException('Branch access denied');
+    }
+
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const branchFilter =
+      accessible === 'all' ? '' : 'WHERE s.home_branch_id = ANY($1::uuid[])';
+    const params = accessible === 'all' ? [] : [accessible];
+
+    const totals: Array<{ status: string; count: string }> = await ds.query(
+      `
+      SELECT status, COUNT(*)::text AS count
+      FROM students s
+      ${branchFilter}
+      GROUP BY status
+      `,
+      params,
+    );
+    const byBranch: Array<{ branch_id: string; branch_name: string; count: string }> =
+      await ds.query(
+        `
+        SELECT b.id AS branch_id, b.name AS branch_name, COUNT(s.id)::text AS count
+        FROM branches b
+        LEFT JOIN students s ON s.home_branch_id = b.id
+        ${
+          accessible === 'all'
+            ? ''
+            : 'WHERE b.id = ANY($1::uuid[])'
+        }
+        GROUP BY b.id, b.name
+        ORDER BY b.name ASC
+        `,
+        params,
+      );
+
+    const openParams = [...params];
+    const openFilter =
+      accessible === 'all'
+        ? `WHERE status NOT IN ('enrolled', 'rejected', 'withdrawn')`
+        : `WHERE branch_id = ANY($1::uuid[]) AND status NOT IN ('enrolled', 'rejected', 'withdrawn')`;
+    const openRows: Array<{ count: string }> = await ds.query(
+      `SELECT COUNT(*)::text AS count FROM admission_applications ${openFilter}`,
+      openParams,
+    );
+
+    const byStatus: Record<string, number> = {};
+    let totalStudents = 0;
+    for (const row of totals) {
+      const count = Number(row.count);
+      byStatus[row.status] = count;
+      totalStudents += count;
+    }
+
+    return {
+      generatedAt: new Date().toISOString(),
+      totalStudents,
+      byStatus,
+      byBranch: byBranch.map((row) => ({
+        branchId: row.branch_id,
+        branchName: row.branch_name,
+        count: Number(row.count),
+      })),
+      openAdmissions: Number(openRows[0]?.count ?? 0),
+    };
+  }
+
+  private async enrollFromAdmission(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    current: Record<string, unknown>,
+    input: AdmissionTransitionRequest,
+  ): Promise<AdmissionSummary> {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const classId = input.classId ?? (current.target_class_id as string | null);
+    if (!classId) {
+      throw new BadRequestException('classId is required to enroll an admission');
+    }
+    await this.assertClassOnBranch(ds, classId, current.branch_id as string);
+
+    const currentCount = await this.countActiveStudents(ds);
+    await this.entitlements.assertWithinLimit(tenantId, 'limits.students', currentCount, 1);
+
+    const autoNumber = await this.settingBool(ds, 'admissions.auto_admission_number', true);
+    const admissionNumber =
+      input.admissionNumber ??
+      (autoNumber
+        ? await this.nextAdmissionNumber(ds, current.branch_id as string)
+        : undefined);
+    if (!admissionNumber) {
+      throw new BadRequestException('admissionNumber is required by school policy');
+    }
+
+    const queryRunner = ds.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    try {
+      const classes = await queryRunner.query(
+        `SELECT id, branch_id, session_id FROM academic_classes WHERE id = $1`,
+        [classId],
+      );
+      const klass = classes[0];
+      if (!klass) {
+        throw new NotFoundException('Class not found');
+      }
+
+      const students = await queryRunner.query(
+        `
+        INSERT INTO students (
+          admission_number, first_name, last_name, other_names, date_of_birth, gender,
+          home_branch_id, status, programme_code
+        )
+        VALUES ($1, $2, $3, $4, $5::date, $6, $7, 'active', NULL)
+        RETURNING id
+        `,
+        [
+          admissionNumber,
+          current.first_name,
+          current.last_name,
+          current.other_names,
+          current.date_of_birth,
+          current.gender,
+          current.branch_id,
+        ],
+      );
+      const studentId = students[0].id as string;
+
+      if (current.guardian_name) {
+        const guardians = await queryRunner.query(
+          `
+          INSERT INTO guardians (full_name, email, phone)
+          VALUES ($1, $2, $3)
+          RETURNING id
+          `,
+          [current.guardian_name, current.guardian_email, current.guardian_phone],
+        );
+        await queryRunner.query(
+          `
+          INSERT INTO student_guardians (student_id, guardian_id, relationship, is_primary)
+          VALUES ($1, $2, $3, TRUE)
+          `,
+          [
+            studentId,
+            guardians[0].id,
+            (current.guardian_relationship as string | null) ?? 'guardian',
+          ],
+        );
+      }
+
+      await queryRunner.query(
+        `
+        INSERT INTO student_enrollments (
+          student_id, class_id, session_id, branch_id, status
+        )
+        VALUES ($1, $2, $3, $4, 'active')
+        `,
+        [studentId, classId, klass.session_id, klass.branch_id],
+      );
+
+      await queryRunner.query(
+        `
+        UPDATE admission_applications
+        SET status = 'enrolled',
+            student_id = $2::uuid,
+            target_class_id = $3::uuid,
+            decision_notes = COALESCE($4::text, decision_notes),
+            enrolled_at = NOW(),
+            decided_at = COALESCE(decided_at, NOW()),
+            updated_at = NOW()
+        WHERE id = $1::uuid
+        `,
+        [current.id, studentId, classId, input.notes ?? null],
+      );
+
+      await queryRunner.commitTransaction();
+      const admission = await this.getAdmission(ds, current.id as string);
+      await this.audit.record({
+        tenantId,
+        actorId,
+        action: 'admissions.enroll',
+        resource: `admission:${admission.id}`,
+        scope: `branch:${admission.branchId}`,
+        payload: { studentId, classId },
+      });
+      void grants;
+      return admission;
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw this.mapConflict(error, 'Unable to enroll admission — conflict on student or enrollment');
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  private accessibleBranches(grants: GrantTuple[], permission: string) {
+    return resolveAccessibleScopeIds(grants, permission, 'branch');
+  }
+
+  private assertBranch(grants: GrantTuple[], permission: string, branchId: string) {
+    if (!grantAllows(grants, permission, 'branch', branchId)) {
+      throw new ForbiddenException('Branch access denied');
+    }
+  }
+
+  private async assertBranchExists(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<unknown[]> },
+    branchId: string,
+  ) {
+    const rows = await ds.query(
+      `SELECT id FROM branches WHERE id = $1 AND status <> 'archived'`,
+      [branchId],
+    );
+    if (!rows[0]) {
+      throw new NotFoundException('Branch not found');
+    }
+  }
+
+  private async assertClassOnBranch(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<unknown[]> },
+    classId: string,
+    branchId: string,
+  ) {
+    const rows = await ds.query(
+      `
+      SELECT id FROM academic_classes
+      WHERE id = $1 AND branch_id = $2 AND status <> 'archived'
+      `,
+      [classId, branchId],
+    );
+    if (!rows[0]) {
+      throw new BadRequestException('Target class must belong to the admission branch');
+    }
+  }
+
+  private async countActiveStudents(ds: {
+    query: (sql: string, params?: unknown[]) => Promise<Array<{ count: string }>>;
+  }) {
+    const rows = await ds.query(
+      `SELECT COUNT(*)::text AS count FROM students WHERE status IN ('prospect', 'active')`,
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  private async nextAdmissionNumber(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<Array<{ count: string }>> },
+    branchId: string,
+  ) {
+    const rows = await ds.query(`SELECT COUNT(*)::text AS count FROM students WHERE home_branch_id = $1`, [
+      branchId,
+    ]);
+    const seq = Number(rows[0]?.count ?? 0) + 1;
+    return `STU-${branchId.slice(0, 8).toUpperCase()}-${String(seq).padStart(4, '0')}`;
+  }
+
+  private async nextApplicationNumber(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<Array<{ count: string }>> },
+    branchId: string,
+  ) {
+    const rows = await ds.query(
+      `SELECT COUNT(*)::text AS count FROM admission_applications WHERE branch_id = $1`,
+      [branchId],
+    );
+    const seq = Number(rows[0]?.count ?? 0) + 1;
+    return `ADM-${branchId.slice(0, 8).toUpperCase()}-${String(seq).padStart(4, '0')}`;
+  }
+
+  private async settingBool(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<Array<{ value_json: unknown }>> },
+    key: string,
+    fallback: boolean,
+  ) {
+    const rows = await ds.query(
+      `
+      SELECT value_json FROM settings
+      WHERE key = $1 AND scope_type = 'tenant' AND is_active = TRUE
+      LIMIT 1
+      `,
+      [key],
+    );
+    if (!rows[0]) {
+      return fallback;
+    }
+    return Boolean(rows[0].value_json);
+  }
+
+  private toStudent(row: Record<string, unknown>): StudentSummary {
+    return {
+      id: row.id as string,
+      admissionNumber: row.admission_number as string,
+      firstName: row.first_name as string,
+      lastName: row.last_name as string,
+      otherNames: (row.other_names as string | null) ?? null,
+      dateOfBirth: (row.date_of_birth as string | null) ?? null,
+      gender: row.gender as StudentSummary['gender'],
+      homeBranchId: row.home_branch_id as string,
+      status: row.status as StudentSummary['status'],
+      programmeCode: (row.programme_code as string | null) ?? null,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    };
+  }
+
+  private toAdmission(row: Record<string, unknown>): AdmissionSummary {
+    return {
+      id: row.id as string,
+      applicationNumber: row.application_number as string,
+      branchId: row.branch_id as string,
+      studentId: (row.student_id as string | null) ?? null,
+      firstName: row.first_name as string,
+      lastName: row.last_name as string,
+      otherNames: (row.other_names as string | null) ?? null,
+      dateOfBirth: (row.date_of_birth as string | null) ?? null,
+      gender: row.gender as AdmissionSummary['gender'],
+      guardianName: (row.guardian_name as string | null) ?? null,
+      status: row.status as AdmissionSummary['status'],
+      targetSessionId: (row.target_session_id as string | null) ?? null,
+      targetClassId: (row.target_class_id as string | null) ?? null,
+      decisionNotes: (row.decision_notes as string | null) ?? null,
+      createdAt: this.toIso(row.created_at),
+    };
+  }
+
+  private toIso(value: unknown): string {
+    if (value instanceof Date) {
+      return value.toISOString();
+    }
+    if (typeof value === 'string' && value.trim()) {
+      const parsed = new Date(value);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+      // Postgres timestamptz::text without timezone sometimes parses poorly; force UTC.
+      const forced = new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
+      if (!Number.isNaN(forced.getTime())) {
+        return forced.toISOString();
+      }
+    }
+    return new Date().toISOString();
+  }
+
+  private toEnrollment(row: Record<string, unknown>): EnrollmentSummary {
+    return {
+      id: row.id as string,
+      studentId: row.student_id as string,
+      classId: row.class_id as string,
+      sessionId: row.session_id as string,
+      branchId: row.branch_id as string,
+      status: row.status as EnrollmentSummary['status'],
+      programmeCode: (row.programme_code as string | null) ?? null,
+      enrolledAt: new Date(row.enrolled_at as Date).toISOString(),
+    };
+  }
+
+  private mapConflict(error: unknown, message: string): Error {
+    const text = error instanceof Error ? error.message : String(error);
+    if (text.includes('duplicate key') || text.includes('_unique')) {
+      return new ConflictException(message);
+    }
+    return error instanceof Error ? error : new Error(text);
+  }
+}
