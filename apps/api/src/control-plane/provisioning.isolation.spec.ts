@@ -79,7 +79,7 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
     expect(b.status).toBe('active');
     expect(a.primaryHostname).toBe(`alpha-${suffix}.school.plentywise.local`);
     expect(b.primaryHostname).toBe(`beta-${suffix}.school.plentywise.local`);
-    expect(a.schemaVersion).toMatch(/^V010/);
+    expect(a.schemaVersion).toMatch(/^V011/);
     expect(await provisioning.assertTenantDbIsolated(a.id, b.id)).toBe(true);
 
     const dbA = `pw_tenant_${a.slug.replace(/-/g, '_')}`;

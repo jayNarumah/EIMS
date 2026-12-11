@@ -13,6 +13,7 @@ import {
 } from '@plentywise/authz';
 import type {
   CreateReportScheduleRequest,
+  OversightReportMetric,
   ReportCatalogItem,
   ReportQuery,
   ReportResult,
@@ -25,6 +26,29 @@ import { EntitlementService } from '../entitlements/entitlement.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 import { getReportDefinition, REPORT_CATALOG } from './report-catalog';
 import { reportToCsv } from './report-csv';
+
+interface OversightSchoolSnapshot {
+  tenantId: string;
+  tenantSlug: string;
+  tenantName: string;
+  jurisdictionCode: string | null;
+  schoolType: string;
+  students: number;
+  staff: number;
+  branches: number;
+  classes: number;
+  enrollments: number;
+  attendancePresent: number;
+  attendanceLate: number;
+  attendanceAbsent: number;
+  attendanceTotal: number;
+  feeInvoicedMinor: number;
+  feeCollectedMinor: number;
+  examResults: number;
+  examLocked: number;
+  lmsCourses: number;
+  lmsAssignments: number;
+}
 
 @Injectable()
 export class ReportingService {
@@ -152,6 +176,155 @@ export class ReportingService {
       };
     }
     return result;
+  }
+
+  async oversightDashboard(
+    grants: GrantTuple[],
+    orgType: 'government' | 'ngo',
+    actorId: string,
+    query: { from?: string; to?: string; format?: 'json' | 'csv' } = {},
+  ) {
+    if (!hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_REPORTS_VIEW)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    if (query.format === 'csv' && !hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_REPORTS_EXPORT)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    const snapshots = await this.collectOversightSnapshots(orgType, actorId, query);
+    const organisations = await this.listOversightOrganisationsForActor(orgType, actorId);
+    const attendanceEvents = snapshots.reduce((sum, row) => sum + row.attendanceTotal, 0);
+    const attendancePresent = snapshots.reduce((sum, row) => sum + row.attendancePresent, 0);
+    const attendanceLate = snapshots.reduce((sum, row) => sum + row.attendanceLate, 0);
+    const attendanceAbsent = snapshots.reduce((sum, row) => sum + row.attendanceAbsent, 0);
+    const feeInvoicedMinor = snapshots.reduce((sum, row) => sum + row.feeInvoicedMinor, 0);
+    const feeCollectedMinor = snapshots.reduce((sum, row) => sum + row.feeCollectedMinor, 0);
+    const feeOutstandingMinor = Math.max(feeInvoicedMinor - feeCollectedMinor, 0);
+    const students = snapshots.reduce((sum, row) => sum + row.students, 0);
+    const staff = snapshots.reduce((sum, row) => sum + row.staff, 0);
+    const examResults = snapshots.reduce((sum, row) => sum + row.examResults, 0);
+    const examLocked = snapshots.reduce((sum, row) => sum + row.examLocked, 0);
+    const lmsCourses = snapshots.reduce((sum, row) => sum + row.lmsCourses, 0);
+    const lmsAssignments = snapshots.reduce((sum, row) => sum + row.lmsAssignments, 0);
+    const governmentSchools = snapshots.filter((row) => row.schoolType === 'government').length;
+    const privateSchools = snapshots.filter((row) => row.schoolType === 'private').length;
+    const rate = (part: number, whole: number) =>
+      whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0;
+    const metrics = {
+      schools: snapshots.length,
+      students,
+      staff,
+      branches: snapshots.reduce((sum, row) => sum + row.branches, 0),
+      classes: snapshots.reduce((sum, row) => sum + row.classes, 0),
+      enrollments: snapshots.reduce((sum, row) => sum + row.enrollments, 0),
+      attendanceEvents,
+      attendancePresent,
+      attendanceLate,
+      attendanceAbsent,
+      feeInvoicedMinor,
+      feeCollectedMinor,
+      feeOutstandingMinor,
+      examResults,
+      examLocked,
+      lmsCourses,
+      lmsAssignments,
+      governmentSchools,
+      privateSchools,
+      presentRate: rate(attendancePresent, attendanceEvents),
+      lateRate: rate(attendanceLate, attendanceEvents),
+      absentRate: rate(attendanceAbsent, attendanceEvents),
+      feeCollectionRate: rate(feeCollectedMinor, feeInvoicedMinor),
+      pupilTeacherRatio:
+        staff > 0 ? Math.round((students / staff) * 10) / 10 : null,
+      avgStudentsPerSchool:
+        snapshots.length > 0 ? Math.round((students / snapshots.length) * 10) / 10 : null,
+    };
+    const bySchool = snapshots
+      .map((row) => ({
+        schoolId: row.tenantId,
+        schoolSlug: row.tenantSlug,
+        schoolName: row.tenantName,
+        jurisdictionCode: row.jurisdictionCode,
+        schoolType: row.schoolType,
+        students: row.students,
+        staff: row.staff,
+        branches: row.branches,
+        classes: row.classes,
+        enrollments: row.enrollments,
+        attendanceEvents: row.attendanceTotal,
+        attendancePresent: row.attendancePresent,
+        attendanceLate: row.attendanceLate,
+        attendanceAbsent: row.attendanceAbsent,
+        presentRate:
+          row.attendanceTotal > 0
+            ? Math.round((row.attendancePresent / row.attendanceTotal) * 1000) / 10
+            : 0,
+        feeInvoicedMinor: row.feeInvoicedMinor,
+        feeCollectedMinor: row.feeCollectedMinor,
+        feeOutstandingMinor: Math.max(row.feeInvoicedMinor - row.feeCollectedMinor, 0),
+        examResults: row.examResults,
+        examLocked: row.examLocked,
+        lmsCourses: row.lmsCourses,
+        lmsAssignments: row.lmsAssignments,
+      }))
+      .sort((a, b) => b.students - a.students);
+    const byJurisdiction = this.rollupJurisdiction(snapshots);
+    const bySchoolType = this.rollupSchoolType(snapshots);
+    const payload = {
+      orgType,
+      generatedAt: new Date().toISOString(),
+      organisations,
+      metrics,
+      bySchool,
+      byJurisdiction,
+      bySchoolType,
+    };
+    if (query.format === 'csv') {
+      const body = this.oversightDashboardToCsv(payload);
+      return {
+        body,
+        contentType: 'text/csv; charset=utf-8',
+        filename: `oversight-${orgType}-dashboard-${payload.generatedAt.slice(0, 10)}.csv`,
+      };
+    }
+    return payload;
+  }
+
+  private oversightDashboardToCsv(payload: {
+    orgType: string;
+    generatedAt: string;
+    metrics: Record<string, number | null>;
+    bySchool: Array<Record<string, unknown>>;
+    byJurisdiction: Array<Record<string, unknown>>;
+    bySchoolType: Array<Record<string, unknown>>;
+  }) {
+    const lines: string[] = [];
+    const esc = (value: unknown) => {
+      const text = value == null ? '' : String(value);
+      return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    lines.push(`report,oversight.${payload.orgType}.dashboard`);
+    lines.push(`title,${esc(`${payload.orgType} oversight dashboard`)}`);
+    lines.push(`generatedAt,${esc(payload.generatedAt)}`);
+    lines.push('');
+    lines.push('section,metric,value');
+    for (const [key, value] of Object.entries(payload.metrics)) {
+      lines.push(`metrics,${esc(key)},${esc(value)}`);
+    }
+    const writeTable = (section: string, rows: Array<Record<string, unknown>>) => {
+      if (!rows.length) {
+        return;
+      }
+      lines.push('');
+      const columns = Object.keys(rows[0] ?? {});
+      lines.push(['section', ...columns].map(esc).join(','));
+      for (const row of rows) {
+        lines.push([section, ...columns.map((column) => esc(row[column]))].join(','));
+      }
+    };
+    writeTable('bySchool', payload.bySchool);
+    writeTable('byJurisdiction', payload.byJurisdiction);
+    writeTable('bySchoolType', payload.bySchoolType);
+    return `${lines.join('\n')}\n`;
   }
 
   async listSchedules(tenantId: string, grants: GrantTuple[]): Promise<ReportScheduleSummary[]> {
@@ -462,92 +635,933 @@ export class ReportingService {
     orgType: 'government' | 'ngo',
     actorId?: string,
   ): Promise<ReportResult> {
+    const snapshots = this.filterOversightSnapshots(
+      await this.collectOversightSnapshots(orgType, actorId, query),
+      query,
+    );
+    if (!snapshots.length) {
+      return this.emptyResult(definition, query);
+    }
+
+    let result = this.buildOversightReportResult(definition, query, snapshots);
+
+    if (definition.supportsComparison && query.compareFrom && query.compareTo) {
+      const compareSnapshots = this.filterOversightSnapshots(
+        await this.collectOversightSnapshots(orgType, actorId, {
+          from: query.compareFrom,
+          to: query.compareTo,
+        }),
+        query,
+      );
+      const compareQuery: ReportQuery = {
+        ...query,
+        from: query.compareFrom,
+        to: query.compareTo,
+        compareFrom: undefined,
+        compareTo: undefined,
+        format: 'json',
+      };
+      const compareResult = this.buildOversightReportResult(
+        definition,
+        compareQuery,
+        compareSnapshots,
+      );
+      const deltas: Record<string, number> = {};
+      for (const [key, value] of Object.entries(result.totals)) {
+        deltas[key] = value - (compareResult.totals[key] ?? 0);
+      }
+      result = {
+        ...result,
+        comparison: {
+          totals: compareResult.totals,
+          series: compareResult.series,
+          deltas,
+        },
+      };
+    }
+
+    return result;
+  }
+
+  private buildOversightReportResult(
+    definition: ReportCatalogItem,
+    query: ReportQuery,
+    snapshots: OversightSchoolSnapshot[],
+  ): ReportResult {
+    if (!snapshots.length) {
+      return this.emptyResult(definition, query);
+    }
+    switch (definition.key) {
+      case 'government.jurisdiction.summary':
+      case 'government.custom.composite':
+      case 'ngo.programme.summary':
+      case 'ngo.custom.composite': {
+        const metrics = this.parseOversightMetrics(
+          query.metrics,
+          definition.key.includes('custom')
+            ? undefined
+            : [
+                'schools',
+                'students',
+                'staff',
+                'attendanceEvents',
+                'presentRate',
+                'feeCollectedMinor',
+                'examResults',
+                'lmsCourses',
+              ],
+        );
+        return this.buildOversightComposite(definition, query, snapshots, metrics);
+      }
+      case 'government.jurisdiction.enrollment':
+      case 'ngo.programme.reach':
+        return this.buildOversightSimple(
+          definition,
+          query,
+          snapshots,
+          'students',
+          (row) => row.students,
+          (rows) => ({
+            schools: rows.length,
+            activeStudents: rows.reduce((sum, row) => sum + row.students, 0),
+          }),
+          (row) => ({
+            schoolId: row.tenantId,
+            schoolSlug: row.tenantSlug,
+            schoolName: row.tenantName,
+            jurisdictionCode: row.jurisdictionCode,
+            schoolType: row.schoolType,
+            students: row.students,
+          }),
+        );
+      case 'government.jurisdiction.staff':
+      case 'ngo.programme.staff':
+        return this.buildOversightSimple(
+          definition,
+          query,
+          snapshots,
+          'staff',
+          (row) => row.staff,
+          (rows) => ({
+            schools: rows.length,
+            staff: rows.reduce((sum, row) => sum + row.staff, 0),
+          }),
+          (row) => ({
+            schoolId: row.tenantId,
+            schoolSlug: row.tenantSlug,
+            schoolName: row.tenantName,
+            jurisdictionCode: row.jurisdictionCode,
+            schoolType: row.schoolType,
+            staff: row.staff,
+          }),
+        );
+      case 'government.jurisdiction.attendance':
+      case 'ngo.programme.attendance':
+        return this.buildOversightSimple(
+          definition,
+          query,
+          snapshots,
+          'attendancePresent',
+          (row) => row.attendancePresent,
+          (rows) => {
+            const attendanceEvents = rows.reduce((sum, row) => sum + row.attendanceTotal, 0);
+            const attendancePresent = rows.reduce((sum, row) => sum + row.attendancePresent, 0);
+            return {
+              schools: rows.length,
+              attendanceEvents,
+              attendancePresent,
+              attendanceLate: rows.reduce((sum, row) => sum + row.attendanceLate, 0),
+              attendanceAbsent: rows.reduce((sum, row) => sum + row.attendanceAbsent, 0),
+              presentRate:
+                attendanceEvents > 0
+                  ? Math.round((attendancePresent / attendanceEvents) * 100)
+                  : 0,
+            };
+          },
+          (row) => ({
+            schoolId: row.tenantId,
+            schoolSlug: row.tenantSlug,
+            schoolName: row.tenantName,
+            jurisdictionCode: row.jurisdictionCode,
+            schoolType: row.schoolType,
+            present: row.attendancePresent,
+            late: row.attendanceLate,
+            absent: row.attendanceAbsent,
+            events: row.attendanceTotal,
+            presentRate:
+              row.attendanceTotal > 0
+                ? Math.round((row.attendancePresent / row.attendanceTotal) * 100)
+                : 0,
+          }),
+        );
+      case 'government.jurisdiction.structure':
+      case 'ngo.programme.structure':
+        return this.buildOversightSimple(
+          definition,
+          query,
+          snapshots,
+          'classes',
+          (row) => row.classes,
+          (rows) => ({
+            schools: rows.length,
+            branches: rows.reduce((sum, row) => sum + row.branches, 0),
+            classes: rows.reduce((sum, row) => sum + row.classes, 0),
+            enrollments: rows.reduce((sum, row) => sum + row.enrollments, 0),
+          }),
+          (row) => ({
+            schoolId: row.tenantId,
+            schoolSlug: row.tenantSlug,
+            schoolName: row.tenantName,
+            jurisdictionCode: row.jurisdictionCode,
+            schoolType: row.schoolType,
+            branches: row.branches,
+            classes: row.classes,
+            enrollments: row.enrollments,
+          }),
+        );
+      case 'government.jurisdiction.fees':
+        return this.buildOversightSimple(
+          definition,
+          query,
+          snapshots,
+          'feeCollectedMinor',
+          (row) => row.feeCollectedMinor,
+          (rows) => {
+            const feeInvoicedMinor = rows.reduce((sum, row) => sum + row.feeInvoicedMinor, 0);
+            const feeCollectedMinor = rows.reduce((sum, row) => sum + row.feeCollectedMinor, 0);
+            return {
+              schools: rows.length,
+              feeInvoicedMinor,
+              feeCollectedMinor,
+              feeOutstandingMinor: Math.max(feeInvoicedMinor - feeCollectedMinor, 0),
+            };
+          },
+          (row) => ({
+            schoolId: row.tenantId,
+            schoolSlug: row.tenantSlug,
+            schoolName: row.tenantName,
+            jurisdictionCode: row.jurisdictionCode,
+            schoolType: row.schoolType,
+            invoicedMinor: row.feeInvoicedMinor,
+            collectedMinor: row.feeCollectedMinor,
+            outstandingMinor: Math.max(row.feeInvoicedMinor - row.feeCollectedMinor, 0),
+          }),
+        );
+      case 'government.jurisdiction.exams':
+        return this.buildOversightSimple(
+          definition,
+          query,
+          snapshots,
+          'examResults',
+          (row) => row.examResults,
+          (rows) => ({
+            schools: rows.length,
+            examResults: rows.reduce((sum, row) => sum + row.examResults, 0),
+            examLocked: rows.reduce((sum, row) => sum + row.examLocked, 0),
+          }),
+          (row) => ({
+            schoolId: row.tenantId,
+            schoolSlug: row.tenantSlug,
+            schoolName: row.tenantName,
+            jurisdictionCode: row.jurisdictionCode,
+            schoolType: row.schoolType,
+            examResults: row.examResults,
+            examLocked: row.examLocked,
+          }),
+        );
+      case 'ngo.programme.learning':
+        return this.buildOversightSimple(
+          definition,
+          query,
+          snapshots,
+          'lmsCourses',
+          (row) => row.lmsCourses + row.examResults,
+          (rows) => ({
+            schools: rows.length,
+            lmsCourses: rows.reduce((sum, row) => sum + row.lmsCourses, 0),
+            lmsAssignments: rows.reduce((sum, row) => sum + row.lmsAssignments, 0),
+            examResults: rows.reduce((sum, row) => sum + row.examResults, 0),
+          }),
+          (row) => ({
+            schoolId: row.tenantId,
+            schoolSlug: row.tenantSlug,
+            schoolName: row.tenantName,
+            jurisdictionCode: row.jurisdictionCode,
+            schoolType: row.schoolType,
+            lmsCourses: row.lmsCourses,
+            lmsAssignments: row.lmsAssignments,
+            examResults: row.examResults,
+          }),
+        );
+      default:
+        throw new NotFoundException('Report not found');
+    }
+  }
+
+  private filterOversightSnapshots(
+    snapshots: OversightSchoolSnapshot[],
+    query: Pick<ReportQuery, 'jurisdictionCode' | 'schoolType'>,
+  ) {
+    const jurisdictions = this.parseCsvFilter(query.jurisdictionCode);
+    const schoolTypes = this.parseCsvFilter(query.schoolType);
+    return snapshots.filter((row) => {
+      if (jurisdictions.length) {
+        const code = row.jurisdictionCode || 'unknown';
+        const match = jurisdictions.some(
+          (wanted) => code === wanted || code.startsWith(`${wanted}-`) || wanted.startsWith(`${code}-`),
+        );
+        if (!match) {
+          return false;
+        }
+      }
+      if (schoolTypes.length && !schoolTypes.includes((row.schoolType || 'other').toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  private parseCsvFilter(value?: string) {
+    if (!value?.trim()) {
+      return [] as string[];
+    }
+    return value
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
+
+  private parseOversightMetrics(
+    raw: string | undefined,
+    fallback?: OversightReportMetric[],
+  ): OversightReportMetric[] {
+    const allowed: OversightReportMetric[] = [
+      'schools',
+      'students',
+      'staff',
+      'branches',
+      'classes',
+      'enrollments',
+      'attendanceEvents',
+      'attendancePresent',
+      'attendanceLate',
+      'attendanceAbsent',
+      'presentRate',
+      'feeInvoicedMinor',
+      'feeCollectedMinor',
+      'feeOutstandingMinor',
+      'feeCollectionRate',
+      'examResults',
+      'examLocked',
+      'lmsCourses',
+      'lmsAssignments',
+      'pupilTeacherRatio',
+    ];
+    const requested = this.parseCsvFilter(raw).filter((key): key is OversightReportMetric =>
+      (allowed as string[]).includes(key),
+    );
+    if (requested.length) {
+      return requested;
+    }
+    return (
+      fallback ??
+      ([
+        'schools',
+        'students',
+        'staff',
+        'branches',
+        'classes',
+        'enrollments',
+        'attendanceEvents',
+        'presentRate',
+        'feeInvoicedMinor',
+        'feeCollectedMinor',
+        'feeOutstandingMinor',
+        'examResults',
+        'lmsCourses',
+      ] as OversightReportMetric[])
+    );
+  }
+
+  private buildOversightComposite(
+    definition: ReportCatalogItem,
+    query: ReportQuery,
+    snapshots: OversightSchoolSnapshot[],
+    metrics: OversightReportMetric[],
+  ): ReportResult {
+    const groups = this.groupOversightSnapshots(snapshots, query.groupBy ?? 'school');
+    const seriesMetric = (query.seriesMetric && metrics.includes(query.seriesMetric)
+      ? query.seriesMetric
+      : metrics.find((metric) => metric !== 'schools') ?? metrics[0]) as OversightReportMetric;
+    const rows: Array<Record<string, unknown>> = groups.map((group) => {
+      const values = this.aggregateOversightMetrics(group.rows, metrics);
+      return {
+        groupKey: group.key,
+        groupLabel: group.label,
+        jurisdictionCode: group.jurisdictionCode,
+        schoolType: group.schoolType,
+        ...values,
+      };
+    });
+    const series: ReportSeriesPoint[] = rows.map((row) => ({
+      key: String(row['groupKey']),
+      label: String(row['groupLabel']),
+      value: Number(row[seriesMetric] ?? 0),
+    }));
+    const totals = this.aggregateOversightMetrics(snapshots, metrics);
+    return this.finalize(definition, query, totals, series, rows);
+  }
+
+  private buildOversightSimple(
+    definition: ReportCatalogItem,
+    query: ReportQuery,
+    snapshots: OversightSchoolSnapshot[],
+    _seriesField: string,
+    seriesValue: (row: OversightSchoolSnapshot) => number,
+    totalsFor: (rows: OversightSchoolSnapshot[]) => Record<string, number>,
+    rowMapper: (row: OversightSchoolSnapshot) => Record<string, unknown>,
+  ): ReportResult {
+    const groupBy = query.groupBy ?? 'school';
+    if (groupBy === 'jurisdiction' || groupBy === 'schoolType') {
+      const groups = this.groupOversightSnapshots(snapshots, groupBy);
+      const series = groups.map((group) => ({
+        key: group.key,
+        label: group.label,
+        value: group.rows.reduce((sum, row) => sum + seriesValue(row), 0),
+      }));
+      const rows = groups.map((group) => ({
+        groupKey: group.key,
+        groupLabel: group.label,
+        ...totalsFor(group.rows),
+      }));
+      return this.finalize(definition, query, totalsFor(snapshots), series, rows);
+    }
+    const series = snapshots.map((row) => ({
+      key: row.tenantSlug,
+      label: row.tenantName,
+      value: seriesValue(row),
+    }));
+    return this.finalize(
+      definition,
+      query,
+      totalsFor(snapshots),
+      series,
+      snapshots.map(rowMapper),
+    );
+  }
+
+  private groupOversightSnapshots(
+    snapshots: OversightSchoolSnapshot[],
+    groupBy: ReportQuery['groupBy'],
+  ) {
+    const labels: Record<string, string> = {
+      NG: 'Federal (Nigeria)',
+      'NG-ZA': 'Zamfara State',
+      'NG-ZA-GUS': 'Gusau LGA',
+      'NG-ZA-KNM': 'Kaura Namoda LGA',
+      'NG-ZA-TMF': 'Talata Mafara LGA',
+      government: 'Government',
+      private: 'Private',
+      faith_based: 'Faith-based',
+      community: 'Community',
+      other: 'Other',
+    };
+    if (groupBy === 'jurisdiction') {
+      const buckets = new Map<string, OversightSchoolSnapshot[]>();
+      for (const row of snapshots) {
+        const key = row.jurisdictionCode || 'unknown';
+        const list = buckets.get(key) ?? [];
+        list.push(row);
+        buckets.set(key, list);
+      }
+      return [...buckets.entries()].map(([key, rows]) => ({
+        key,
+        label: labels[key] || key,
+        jurisdictionCode: key,
+        schoolType: null as string | null,
+        rows,
+      }));
+    }
+    if (groupBy === 'schoolType') {
+      const buckets = new Map<string, OversightSchoolSnapshot[]>();
+      for (const row of snapshots) {
+        const key = row.schoolType || 'other';
+        const list = buckets.get(key) ?? [];
+        list.push(row);
+        buckets.set(key, list);
+      }
+      return [...buckets.entries()].map(([key, rows]) => ({
+        key,
+        label: labels[key] || key,
+        jurisdictionCode: null as string | null,
+        schoolType: key,
+        rows,
+      }));
+    }
+    return snapshots.map((row) => ({
+      key: row.tenantSlug,
+      label: row.tenantName,
+      jurisdictionCode: row.jurisdictionCode,
+      schoolType: row.schoolType,
+      rows: [row],
+    }));
+  }
+
+  private aggregateOversightMetrics(
+    snapshots: OversightSchoolSnapshot[],
+    metrics: OversightReportMetric[],
+  ): Record<string, number> {
+    const students = snapshots.reduce((sum, row) => sum + row.students, 0);
+    const staff = snapshots.reduce((sum, row) => sum + row.staff, 0);
+    const attendanceEvents = snapshots.reduce((sum, row) => sum + row.attendanceTotal, 0);
+    const attendancePresent = snapshots.reduce((sum, row) => sum + row.attendancePresent, 0);
+    const attendanceLate = snapshots.reduce((sum, row) => sum + row.attendanceLate, 0);
+    const attendanceAbsent = snapshots.reduce((sum, row) => sum + row.attendanceAbsent, 0);
+    const feeInvoicedMinor = snapshots.reduce((sum, row) => sum + row.feeInvoicedMinor, 0);
+    const feeCollectedMinor = snapshots.reduce((sum, row) => sum + row.feeCollectedMinor, 0);
+    const feeOutstandingMinor = Math.max(feeInvoicedMinor - feeCollectedMinor, 0);
+    const all: Record<OversightReportMetric, number> = {
+      schools: snapshots.length,
+      students,
+      staff,
+      branches: snapshots.reduce((sum, row) => sum + row.branches, 0),
+      classes: snapshots.reduce((sum, row) => sum + row.classes, 0),
+      enrollments: snapshots.reduce((sum, row) => sum + row.enrollments, 0),
+      attendanceEvents,
+      attendancePresent,
+      attendanceLate,
+      attendanceAbsent,
+      presentRate:
+        attendanceEvents > 0 ? Math.round((attendancePresent / attendanceEvents) * 1000) / 10 : 0,
+      feeInvoicedMinor,
+      feeCollectedMinor,
+      feeOutstandingMinor,
+      feeCollectionRate:
+        feeInvoicedMinor > 0
+          ? Math.round((feeCollectedMinor / feeInvoicedMinor) * 1000) / 10
+          : 0,
+      examResults: snapshots.reduce((sum, row) => sum + row.examResults, 0),
+      examLocked: snapshots.reduce((sum, row) => sum + row.examLocked, 0),
+      lmsCourses: snapshots.reduce((sum, row) => sum + row.lmsCourses, 0),
+      lmsAssignments: snapshots.reduce((sum, row) => sum + row.lmsAssignments, 0),
+      pupilTeacherRatio: staff > 0 ? Math.round((students / staff) * 10) / 10 : 0,
+    };
+    const out: Record<string, number> = {};
+    for (const metric of metrics) {
+      out[metric] = all[metric];
+    }
+    return out;
+  }
+
+  private async listOversightOrganisationsForActor(
+    orgType: 'government' | 'ngo',
+    actorId: string,
+  ) {
     const control = await this.controlDb.getDataSource();
-    // INV-13: when actor is known, only organisations they are members of.
+    // Membership + descendants (State manages UBEC → ZSUBEB → LGEA).
+    const rows = await control.query(
+      `
+      WITH RECURSIVE bound AS (
+        SELECT o.id
+        FROM oversight_organisations o
+        INNER JOIN oversight_org_members m ON m.organisation_id = o.id
+        WHERE o.org_type = $1 AND o.active = TRUE AND m.platform_user_id = $2
+      ),
+      tree AS (
+        SELECT
+          o.id,
+          o.code,
+          o.name,
+          o.jurisdiction_code,
+          o.programme_code,
+          o.hierarchy_rank,
+          o.parent_organisation_id,
+          TRUE AS direct_member
+        FROM oversight_organisations o
+        INNER JOIN bound b ON b.id = o.id
+        UNION
+        SELECT
+          child.id,
+          child.code,
+          child.name,
+          child.jurisdiction_code,
+          child.programme_code,
+          child.hierarchy_rank,
+          child.parent_organisation_id,
+          FALSE AS direct_member
+        FROM oversight_organisations child
+        INNER JOIN tree parent ON child.parent_organisation_id = parent.id
+        WHERE child.active = TRUE AND child.org_type = $1
+      )
+      SELECT DISTINCT ON (id)
+        id, code, name, jurisdiction_code, programme_code, hierarchy_rank,
+        parent_organisation_id, direct_member
+      FROM tree
+      ORDER BY id, direct_member DESC
+      `,
+      [orgType, actorId],
+    );
+    return rows
+      .map((row: Record<string, unknown>) => ({
+        id: String(row.id),
+        code: String(row.code),
+        name: String(row.name),
+        jurisdictionCode: row.jurisdiction_code ? String(row.jurisdiction_code) : null,
+        programmeCode: row.programme_code ? String(row.programme_code) : null,
+        parentOrganisationId: row.parent_organisation_id
+          ? String(row.parent_organisation_id)
+          : null,
+        hierarchyRank: Number(row.hierarchy_rank ?? 100),
+        directMember: Boolean(row.direct_member),
+      }))
+      .sort(
+        (
+          a: { hierarchyRank: number; name: string },
+          b: { hierarchyRank: number; name: string },
+        ) => a.hierarchyRank - b.hierarchyRank || a.name.localeCompare(b.name),
+      );
+  }
+
+  private async collectOversightSnapshots(
+    orgType: 'government' | 'ngo',
+    actorId: string | undefined,
+    query: Pick<ReportQuery, 'from' | 'to'>,
+  ): Promise<OversightSchoolSnapshot[]> {
+    const control = await this.controlDb.getDataSource();
+    // INV-13: membership orgs + descendants. School scopes cascade up the tree.
     const orgs = actorId
       ? await control.query(
           `
-          SELECT o.id, o.jurisdiction_code, o.programme_code
-          FROM oversight_organisations o
-          INNER JOIN oversight_org_members m ON m.organisation_id = o.id
-          WHERE o.org_type = $1 AND o.active = TRUE AND m.platform_user_id = $2
+          WITH RECURSIVE bound AS (
+            SELECT o.id
+            FROM oversight_organisations o
+            INNER JOIN oversight_org_members m ON m.organisation_id = o.id
+            WHERE o.org_type = $1 AND o.active = TRUE AND m.platform_user_id = $2
+          ),
+          tree AS (
+            SELECT id FROM bound
+            UNION
+            SELECT child.id
+            FROM oversight_organisations child
+            INNER JOIN tree parent ON child.parent_organisation_id = parent.id
+            WHERE child.active = TRUE AND child.org_type = $1
+          )
+          SELECT id FROM tree
           `,
           [orgType, actorId],
         )
       : await control.query(
           `
-          SELECT id, jurisdiction_code, programme_code
+          SELECT id
           FROM oversight_organisations
           WHERE org_type = $1 AND active = TRUE
           `,
           [orgType],
         );
     if (!orgs.length) {
-      return this.emptyResult(definition, query);
+      return [];
     }
 
-    // Privacy-preserving: only counts from explicitly scoped tenant DBs (INV-13).
+    // Privacy-preserving: only counts from tenant DBs scoped to the managed subtree (INV-13).
     // Empty oversight_org_tenant_scopes ⇒ empty result — never fall back to all tenants.
+    // Prefer the most specific scoping org jurisdiction (LGEA over State) for map rollups.
+    const orgIds = orgs.map((org: { id: string }) => String(org.id));
+    const links = (await control.query(
+      `
+      SELECT DISTINCT ON (s.tenant_id)
+        s.tenant_id,
+        o.jurisdiction_code,
+        o.hierarchy_rank
+      FROM oversight_org_tenant_scopes s
+      INNER JOIN oversight_organisations o ON o.id = s.organisation_id
+      WHERE s.organisation_id = ANY($1::uuid[])
+      ORDER BY s.tenant_id, o.hierarchy_rank DESC NULLS LAST, length(COALESCE(o.jurisdiction_code, '')) DESC
+      `,
+      [orgIds],
+    )) as Array<{ tenant_id: string; jurisdiction_code: string | null; hierarchy_rank: number }>;
     const scopedTenantIds = new Set<string>();
-    for (const org of orgs) {
-      const links = await control.query(
-        `SELECT tenant_id FROM oversight_org_tenant_scopes WHERE organisation_id = $1`,
-        [org.id],
-      );
-      for (const link of links) {
-        scopedTenantIds.add(String(link.tenant_id));
+    const scopeJurisdictionByTenant = new Map<string, string>();
+    for (const link of links) {
+      const tenantId = String(link.tenant_id);
+      scopedTenantIds.add(tenantId);
+      if (link.jurisdiction_code) {
+        scopeJurisdictionByTenant.set(tenantId, String(link.jurisdiction_code));
       }
     }
 
-    let totalStudents = 0;
-    const seriesMap = new Map<string, number>();
-    const rows: Array<Record<string, unknown>> = [];
-
+    const snapshots: OversightSchoolSnapshot[] = [];
     for (const tenantId of scopedTenantIds) {
       try {
         const ds = await this.tenantRuntime.getDataSource(tenantId);
-        const counts: Array<{ count: string }> = await ds.query(
+        let slug = tenantId;
+        let name = tenantId;
+        let schoolType = 'government';
+        try {
+          const tenant = await control.query(
+            `
+            SELECT slug, display_name, COALESCE(school_type, 'government') AS school_type
+            FROM tenants
+            WHERE id = $1
+            `,
+            [tenantId],
+          );
+          slug = String(tenant[0]?.slug ?? tenantId);
+          name = String(tenant[0]?.display_name ?? slug);
+          schoolType = String(tenant[0]?.school_type ?? 'government');
+        } catch {
+          const tenant = await control.query(`SELECT slug, display_name FROM tenants WHERE id = $1`, [
+            tenantId,
+          ]);
+          slug = String(tenant[0]?.slug ?? tenantId);
+          name = String(tenant[0]?.display_name ?? slug);
+        }
+        let jurisdictionCode: string | null = scopeJurisdictionByTenant.get(tenantId) ?? null;
+        try {
+          const jurisdictionRows = (await ds.query(
+            `
+            SELECT value_json #>> '{}' AS code
+            FROM settings
+            WHERE key = 'organization.jurisdiction_code'
+              AND scope_type = 'tenant'
+              AND is_active
+            ORDER BY revision DESC
+            LIMIT 1
+            `,
+          )) as Array<{ code: string | null }>;
+          const raw = jurisdictionRows[0]?.code ? String(jurisdictionRows[0].code).trim() : '';
+          const settingCode = raw && raw !== '""' ? raw : null;
+          // Prefer more specific LGEA code from the scoping org when the school only has state code.
+          if (
+            settingCode &&
+            (!jurisdictionCode ||
+              settingCode.length > jurisdictionCode.length ||
+              (settingCode.startsWith(jurisdictionCode) && settingCode !== jurisdictionCode))
+          ) {
+            jurisdictionCode = settingCode;
+          } else if (!jurisdictionCode) {
+            jurisdictionCode = settingCode;
+          }
+        } catch {
+          // keep scopeJurisdictionByTenant
+        }
+        if (!jurisdictionCode) {
+          // Infer coarse area from slug when settings are unset (demo / early tenants).
+          if (/gusau/i.test(slug) || /gusau/i.test(name)) {
+            jurisdictionCode = 'NG-ZA-GUS';
+          } else if (/kaura/i.test(slug) || /kaura/i.test(name)) {
+            jurisdictionCode = 'NG-ZA-KNM';
+          } else if (/talata|mafara/i.test(slug) || /talata|mafara/i.test(name)) {
+            jurisdictionCode = 'NG-ZA-TMF';
+          } else if (/zamfara|za-/i.test(slug)) {
+            jurisdictionCode = 'NG-ZA';
+          }
+        }
+        const students = await this.countSql(
+          ds,
           `SELECT COUNT(*)::text AS count FROM students WHERE status IN ('active', 'prospect')`,
         );
-        const count = Number(counts[0]?.count ?? 0);
-        totalStudents += count;
-        const tenant = await control.query(`SELECT slug, display_name FROM tenants WHERE id = $1`, [
-          tenantId,
-        ]);
-        const slug = tenant[0]?.slug ?? tenantId;
-        seriesMap.set(slug, count);
-        rows.push({
+        const staff = await this.countSql(
+          ds,
+          `SELECT COUNT(*)::text AS count FROM staff_users WHERE status = 'active'`,
+        );
+        const branches = await this.countSql(ds, `SELECT COUNT(*)::text AS count FROM branches`);
+        const classes = await this.countSql(
+          ds,
+          `SELECT COUNT(*)::text AS count FROM academic_classes WHERE status = 'active'`,
+        );
+        const enrollments = await this.countSql(
+          ds,
+          `SELECT COUNT(*)::text AS count FROM student_enrollments WHERE status = 'active'`,
+        );
+
+        const attendanceParams: unknown[] = [];
+        const attendanceWhere: string[] = [];
+        if (query.from) {
+          attendanceParams.push(query.from);
+          attendanceWhere.push(`occurred_at::date >= $${attendanceParams.length}::date`);
+        }
+        if (query.to) {
+          attendanceParams.push(query.to);
+          attendanceWhere.push(`occurred_at::date <= $${attendanceParams.length}::date`);
+        }
+        const attendanceWhereSql = attendanceWhere.length
+          ? `WHERE ${attendanceWhere.join(' AND ')}`
+          : '';
+        const attendanceRows = (await ds.query(
+          `
+          SELECT event_type, COUNT(*)::text AS count
+          FROM attendance_events
+          ${attendanceWhereSql}
+          GROUP BY event_type
+          `,
+          attendanceParams,
+        )) as Array<{ event_type: string; count: string }>;
+        const attendancePresent = Number(
+          attendanceRows.find((row) => /present|check.?in/i.test(row.event_type))?.count ??
+            attendanceRows.find((row) => row.event_type === 'present')?.count ??
+            0,
+        );
+        const attendanceLate = Number(
+          attendanceRows.find((row) => /late/i.test(row.event_type))?.count ?? 0,
+        );
+        const attendanceAbsent = Number(
+          attendanceRows.find((row) => /absent/i.test(row.event_type))?.count ?? 0,
+        );
+        const attendanceTotal = attendanceRows.reduce((sum, row) => sum + Number(row.count), 0);
+
+        const feeInvoiceParams: unknown[] = [];
+        const feeInvoiceWhere: string[] = [];
+        if (query.from) {
+          feeInvoiceParams.push(query.from);
+          feeInvoiceWhere.push(`issued_on >= $${feeInvoiceParams.length}::date`);
+        }
+        if (query.to) {
+          feeInvoiceParams.push(query.to);
+          feeInvoiceWhere.push(`issued_on <= $${feeInvoiceParams.length}::date`);
+        }
+        const feeInvoiceWhereSql = feeInvoiceWhere.length
+          ? `WHERE ${feeInvoiceWhere.join(' AND ')}`
+          : '';
+        const feeInvoicedMinor = await this.countSql(
+          ds,
+          `SELECT COALESCE(SUM(amount_minor), 0)::text AS count FROM fee_invoices ${feeInvoiceWhereSql}`,
+          feeInvoiceParams,
+        );
+
+        const feePaymentParams: unknown[] = [];
+        const feePaymentWhere: string[] = [];
+        if (query.from) {
+          feePaymentParams.push(query.from);
+          feePaymentWhere.push(`paid_at::date >= $${feePaymentParams.length}::date`);
+        }
+        if (query.to) {
+          feePaymentParams.push(query.to);
+          feePaymentWhere.push(`paid_at::date <= $${feePaymentParams.length}::date`);
+        }
+        const feePaymentWhereSql = feePaymentWhere.length
+          ? `WHERE ${feePaymentWhere.join(' AND ')}`
+          : '';
+        const feeCollectedMinor = await this.countSql(
+          ds,
+          `SELECT COALESCE(SUM(amount_minor), 0)::text AS count FROM fee_payments ${feePaymentWhereSql}`,
+          feePaymentParams,
+        );
+
+        const examResults = await this.countSql(
+          ds,
+          `SELECT COUNT(*)::text AS count FROM exam_results`,
+        );
+        const examLocked = await this.countSql(
+          ds,
+          `SELECT COUNT(*)::text AS count FROM exam_results WHERE locked = TRUE`,
+        );
+        const lmsCourses = await this.countSql(
+          ds,
+          `SELECT COUNT(*)::text AS count FROM lms_courses`,
+        );
+        const lmsAssignments = await this.countSql(
+          ds,
+          `SELECT COUNT(*)::text AS count FROM lms_assignments`,
+        );
+
+        snapshots.push({
           tenantId,
           tenantSlug: slug,
-          tenantName: tenant[0]?.display_name ?? slug,
-          activeStudents: count,
+          tenantName: name,
+          jurisdictionCode,
+          schoolType,
+          students,
+          staff,
+          branches,
+          classes,
+          enrollments,
+          attendancePresent,
+          attendanceLate,
+          attendanceAbsent,
+          attendanceTotal,
+          feeInvoicedMinor,
+          feeCollectedMinor,
+          examResults,
+          examLocked,
+          lmsCourses,
+          lmsAssignments,
         });
       } catch {
-        // Tenant DB unavailable — skip without leaking errors as PII.
+        // Tenant DB unavailable or missing optional tables — skip without leaking errors as PII.
       }
     }
+    return snapshots;
+  }
 
-    const series = [...seriesMap.entries()].map(([key, value]) => ({
-      key,
-      label: key,
-      value,
-    }));
-    const totals = {
-      scopedTenants: scopedTenantIds.size,
-      activeStudents: totalStudents,
+  private rollupJurisdiction(snapshots: OversightSchoolSnapshot[]) {
+    const labels: Record<string, string> = {
+      NG: 'Federal (Nigeria)',
+      'NG-ZA': 'Zamfara State',
+      'NG-ZA-GUS': 'Gusau LGA',
+      'NG-ZA-KNM': 'Kaura Namoda LGA',
+      'NG-ZA-TMF': 'Talata Mafara LGA',
     };
-    let result = this.finalize(definition, query, totals, series, rows);
-    if (query.compareFrom && query.compareTo) {
-      result = {
-        ...result,
-        comparison: {
-          totals: { activeStudents: 0, scopedTenants: scopedTenantIds.size },
-          series: [],
-          deltas: { activeStudents: totalStudents },
-        },
+    const buckets = new Map<
+      string,
+      { code: string; name: string; schools: number; students: number; staff: number }
+    >();
+    for (const row of snapshots) {
+      const code = row.jurisdictionCode || 'unknown';
+      const existing = buckets.get(code) ?? {
+        code,
+        name: labels[code] || code,
+        schools: 0,
+        students: 0,
+        staff: 0,
       };
+      existing.schools += 1;
+      existing.students += row.students;
+      existing.staff += row.staff;
+      buckets.set(code, existing);
     }
-    return result;
+    return [...buckets.values()].sort((a, b) => b.students - a.students);
+  }
+
+  private rollupSchoolType(snapshots: OversightSchoolSnapshot[]) {
+    const labels: Record<string, string> = {
+      government: 'Government',
+      private: 'Private',
+      faith_based: 'Faith-based',
+      community: 'Community',
+      other: 'Other',
+    };
+    const buckets = new Map<
+      string,
+      { code: string; name: string; schools: number; students: number; staff: number }
+    >();
+    for (const row of snapshots) {
+      const code = row.schoolType || 'other';
+      const existing = buckets.get(code) ?? {
+        code,
+        name: labels[code] || code,
+        schools: 0,
+        students: 0,
+        staff: 0,
+      };
+      existing.schools += 1;
+      existing.students += row.students;
+      existing.staff += row.staff;
+      buckets.set(code, existing);
+    }
+    return [...buckets.values()].sort((a, b) => b.schools - a.schools || b.students - a.students);
+  }
+
+  private async countSql(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<unknown[]> },
+    sql: string,
+    params: unknown[] = [],
+  ) {
+    try {
+      const rows = (await ds.query(sql, params)) as Array<{ count: string }>;
+      return Number(rows[0]?.count ?? 0);
+    } catch {
+      return 0;
+    }
   }
 
   private async studentsSummary(
@@ -1151,6 +2165,10 @@ export class ReportingService {
       totals.tenants ??
       totals.jobs ??
       totals.activeStudents ??
+      totals.attendancePresent ??
+      totals.examResults ??
+      totals.classes ??
+      totals.feeCollectedMinor ??
       totals.skuCount ??
       seriesSum;
     const totalsMatchRows =
@@ -1169,6 +2187,10 @@ export class ReportingService {
         compareTo: query.compareTo ?? null,
         groupBy: query.groupBy ?? null,
         drilldownKey: query.drilldownKey ?? null,
+        jurisdictionCode: query.jurisdictionCode ?? null,
+        schoolType: query.schoolType ?? null,
+        metrics: query.metrics ?? null,
+        seriesMetric: query.seriesMetric ?? null,
       },
       totals,
       series,

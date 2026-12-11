@@ -9,6 +9,7 @@ export interface AuthUser {
   email: string;
   displayName: string;
   permissions: string[];
+  oversightSurfaces?: Array<'government' | 'ngo'>;
 }
 
 interface LoginResponse {
@@ -37,11 +38,115 @@ export class AuthService {
     return this.userSignal()?.permissions.includes(permission) ?? false;
   }
 
+  hasAnyPermission(...permissions: string[]): boolean {
+    return permissions.some((permission) => this.hasPermission(permission));
+  }
+
+  hasOversightSurface(surface: 'government' | 'ngo'): boolean {
+    return this.userSignal()?.oversightSurfaces?.includes(surface) ?? false;
+  }
+
+  canOpenGovernment(): boolean {
+    return this.hasPermission('oversight.reports.view') && this.hasOversightSurface('government');
+  }
+
+  canOpenNgo(): boolean {
+    return this.hasPermission('oversight.reports.view') && this.hasOversightSurface('ngo');
+  }
+
+  homePath(): string {
+    if (this.hasPermission('platform.tenants.view')) {
+      return '/schools';
+    }
+    if (this.canOpenGovernment()) {
+      return '/gov';
+    }
+    if (this.canOpenNgo()) {
+      return '/ngo';
+    }
+    if (this.hasPermission('platform.reports.view')) {
+      return '/reports';
+    }
+    if (this.hasPermission('platform.audit.view')) {
+      return '/audit';
+    }
+    if (this.hasPermission('platform.settings.view')) {
+      return '/settings';
+    }
+    return '/login';
+  }
+
+  workspaceLabel(): string {
+    if (this.canOpenGovernment() && !this.canOpenNgo() && !this.hasPermission('platform.tenants.view')) {
+      return 'UBE desk';
+    }
+    if (this.canOpenNgo() && !this.canOpenGovernment() && !this.hasPermission('platform.tenants.view')) {
+      return 'NGO desk';
+    }
+    if (this.hasPermission('platform.tenants.view')) {
+      return 'Platform';
+    }
+    return 'Zamfara';
+  }
+
   async login(email: string, password: string): Promise<void> {
     const response = await firstValueFrom(
       this.http.post<LoginResponse>(`${API_BASE}/platform/auth/login`, { email, password }),
     );
     this.persist(response);
+  }
+
+  async loginWithPasskey(email?: string): Promise<void> {
+    const { startAuthentication, browserSupportsWebAuthn } = await import('@simplewebauthn/browser');
+    if (!browserSupportsWebAuthn()) {
+      throw new Error('This browser does not support passkeys');
+    }
+    const options = await firstValueFrom(
+      this.http.post<Record<string, unknown>>(`${API_BASE}/platform/auth/passkey/login/options`, {
+        email: email?.trim() || undefined,
+      }),
+    );
+    const assertion = await startAuthentication({ optionsJSON: options as never });
+    const response = await firstValueFrom(
+      this.http.post<LoginResponse>(`${API_BASE}/platform/auth/passkey/login/verify`, {
+        response: assertion,
+      }),
+    );
+    this.persist(response);
+  }
+
+  async registerPasskey(nickname?: string): Promise<void> {
+    const { startRegistration, browserSupportsWebAuthn } = await import('@simplewebauthn/browser');
+    if (!browserSupportsWebAuthn()) {
+      throw new Error('This browser does not support passkeys');
+    }
+    const options = await firstValueFrom(
+      this.http.post<Record<string, unknown>>(`${API_BASE}/platform/auth/passkey/register/options`, {}),
+    );
+    const attestation = await startRegistration({ optionsJSON: options as never });
+    await firstValueFrom(
+      this.http.post(`${API_BASE}/platform/auth/passkey/register/verify`, {
+        response: attestation,
+        nickname: nickname?.trim() || undefined,
+      }),
+    );
+  }
+
+  listPasskeys() {
+    return this.http.get<
+      Array<{
+        id: string;
+        nickname: string | null;
+        deviceType: string | null;
+        backedUp: boolean;
+        createdAt: string;
+        lastUsedAt: string | null;
+      }>
+    >(`${API_BASE}/platform/auth/passkey/credentials`);
+  }
+
+  removePasskey(id: string) {
+    return this.http.delete(`${API_BASE}/platform/auth/passkey/credentials/${id}`);
   }
 
   async logout(): Promise<void> {

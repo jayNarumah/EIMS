@@ -9,8 +9,8 @@ import type { StaffActor } from '../tenant-auth/staff-auth.service';
 import { DomainGatesService } from './domain-gates.service';
 
 /**
- * Explicit gates for optional modules and unbacked payout surfaces.
- * Exam/CBT/offline live on dedicated controllers; payouts remain denied without a provider.
+ * Optional-module gates. Live payroll payouts are at POST /tenant/payments/payroll/payouts.
+ * This legacy path remains a hard deny when called without a configured provider run.
  */
 @Controller('tenant/security')
 @UseGuards(StaffAuthGuard, StaffPermissionsGuard)

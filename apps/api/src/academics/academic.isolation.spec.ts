@@ -10,8 +10,11 @@ describe('AcademicService branch isolation', () => {
   const tenantRuntime = {
     getDataSource: jest.fn(),
   };
+  const audit = {
+    record: jest.fn().mockResolvedValue(undefined),
+  };
 
-  const service = new AcademicService(tenantRuntime as never, entitlements as never);
+  const service = new AcademicService(tenantRuntime as never, entitlements as never, audit as never);
 
   beforeEach(() => {
     jest.clearAllMocks();

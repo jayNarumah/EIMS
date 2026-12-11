@@ -9,6 +9,7 @@ export interface AuthUser {
   email: string;
   displayName: string;
   permissions: string[];
+  impersonation?: boolean;
 }
 
 interface LoginResponse {
@@ -21,6 +22,7 @@ const TOKEN_KEY = 'pw.school.accessToken';
 const EXPIRES_KEY = 'pw.school.expiresAt';
 const USER_KEY = 'pw.school.user';
 const TENANT_HOST_KEY = 'pw.school.tenantHost';
+const IMPERSONATION_KEY = 'pw.school.impersonation';
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -35,9 +37,37 @@ export class AuthService {
   readonly token = this.tokenSignal.asReadonly();
   readonly tenantHost = this.tenantHostSignal.asReadonly();
   readonly isAuthenticated = computed(() => !!this.tokenSignal() && !!this.userSignal() && !!this.tenantHostSignal());
+  readonly isImpersonating = computed(
+    () => Boolean(this.userSignal()?.impersonation) || sessionStorage.getItem(IMPERSONATION_KEY) === '1',
+  );
 
   hasPermission(permission: string): boolean {
     return this.userSignal()?.permissions.includes(permission) ?? false;
+  }
+
+  async acceptImpersonation(input: {
+    accessToken: string;
+    expiresAt: string;
+    tenantHost: string;
+  }): Promise<void> {
+    const host = input.tenantHost.trim().toLowerCase();
+    sessionStorage.setItem(TENANT_HOST_KEY, host);
+    sessionStorage.setItem(TOKEN_KEY, input.accessToken);
+    sessionStorage.setItem(EXPIRES_KEY, input.expiresAt);
+    sessionStorage.setItem(IMPERSONATION_KEY, '1');
+    this.tenantHostSignal.set(host);
+    this.tokenSignal.set(input.accessToken);
+    const ok = await this.hydrate();
+    if (!ok) {
+      this.clear();
+      throw new Error('Impersonation session could not be hydrated');
+    }
+    const user = this.userSignal();
+    if (user) {
+      const marked = { ...user, impersonation: true };
+      this.userSignal.set(marked);
+      sessionStorage.setItem(USER_KEY, JSON.stringify(marked));
+    }
   }
 
   tenantHeaders(): HttpHeaders {
@@ -65,6 +95,74 @@ export class AuthService {
     sessionStorage.setItem(TENANT_HOST_KEY, host);
     this.tenantHostSignal.set(host);
     this.persist(response);
+  }
+
+  async loginWithPasskey(tenantHost: string, email?: string): Promise<void> {
+    const { startAuthentication, browserSupportsWebAuthn } = await import('@simplewebauthn/browser');
+    if (!browserSupportsWebAuthn()) {
+      throw new Error('This browser does not support passkeys');
+    }
+    const host = tenantHost.trim().toLowerCase();
+    const headers = { 'X-Plentywise-Tenant-Host': host };
+    const options = await firstValueFrom(
+      this.http.post<Record<string, unknown>>(
+        `${API_BASE}/tenant/auth/passkey/login/options`,
+        { email: email?.trim() || undefined },
+        { headers },
+      ),
+    );
+    const assertion = await startAuthentication({ optionsJSON: options as never });
+    const response = await firstValueFrom(
+      this.http.post<LoginResponse>(
+        `${API_BASE}/tenant/auth/passkey/login/verify`,
+        { response: assertion },
+        { headers },
+      ),
+    );
+    sessionStorage.setItem(TENANT_HOST_KEY, host);
+    this.tenantHostSignal.set(host);
+    this.persist(response);
+  }
+
+  async registerPasskey(nickname?: string): Promise<void> {
+    const { startRegistration, browserSupportsWebAuthn } = await import('@simplewebauthn/browser');
+    if (!browserSupportsWebAuthn()) {
+      throw new Error('This browser does not support passkeys');
+    }
+    const options = await firstValueFrom(
+      this.http.post<Record<string, unknown>>(
+        `${API_BASE}/tenant/auth/passkey/register/options`,
+        {},
+        { headers: this.tenantHeaders() },
+      ),
+    );
+    const attestation = await startRegistration({ optionsJSON: options as never });
+    await firstValueFrom(
+      this.http.post(
+        `${API_BASE}/tenant/auth/passkey/register/verify`,
+        { response: attestation, nickname: nickname?.trim() || undefined },
+        { headers: this.tenantHeaders() },
+      ),
+    );
+  }
+
+  listPasskeys() {
+    return this.http.get<
+      Array<{
+        id: string;
+        nickname: string | null;
+        deviceType: string | null;
+        backedUp: boolean;
+        createdAt: string;
+        lastUsedAt: string | null;
+      }>
+    >(`${API_BASE}/tenant/auth/passkey/credentials`, { headers: this.tenantHeaders() });
+  }
+
+  removePasskey(id: string) {
+    return this.http.delete(`${API_BASE}/tenant/auth/passkey/credentials/${id}`, {
+      headers: this.tenantHeaders(),
+    });
   }
 
   async logout(): Promise<void> {
@@ -112,6 +210,7 @@ export class AuthService {
     sessionStorage.removeItem(EXPIRES_KEY);
     sessionStorage.removeItem(USER_KEY);
     sessionStorage.removeItem(TENANT_HOST_KEY);
+    sessionStorage.removeItem(IMPERSONATION_KEY);
     this.tokenSignal.set(null);
     this.userSignal.set(null);
     this.tenantHostSignal.set(null);

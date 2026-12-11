@@ -24,4 +24,14 @@ test('CreateTenantRequestSchema allows omitting primaryHostname for auto subdoma
   });
   assert.equal(parsed.primaryHostname, undefined);
   assert.equal(parsed.planCode, 'starter');
+  assert.equal(parsed.schoolType, 'government');
+});
+
+test('CreateTenantRequestSchema accepts private school type', () => {
+  const parsed = CreateTenantRequestSchema.parse({
+    slug: 'sunrise-academy',
+    displayName: 'Sunrise Academy',
+    schoolType: 'private',
+  });
+  assert.equal(parsed.schoolType, 'private');
 });

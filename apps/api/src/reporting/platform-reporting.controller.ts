@@ -40,6 +40,30 @@ export class PlatformReportingController {
     return this.reporting.authorizedPlatformCatalog(actor.grants, 'ngo');
   }
 
+  @Get('oversight/government/dashboard')
+  @RequirePermission(PermissionKeys.OVERSIGHT_REPORTS_VIEW)
+  async governmentDashboard(
+    @CurrentUser() actor: PlatformActor,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('format') format?: string,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    return this.dashboardResponse(actor, 'government', { from, to, format }, res);
+  }
+
+  @Get('oversight/ngo/dashboard')
+  @RequirePermission(PermissionKeys.OVERSIGHT_REPORTS_VIEW)
+  async ngoDashboard(
+    @CurrentUser() actor: PlatformActor,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('format') format?: string,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    return this.dashboardResponse(actor, 'ngo', { from, to, format }, res);
+  }
+
   @Get('oversight/government/:reportKey')
   @RequirePermission(PermissionKeys.OVERSIGHT_REPORTS_VIEW)
   async runGovernment(
@@ -88,6 +112,26 @@ export class PlatformReportingController {
     return result;
   }
 
+  private async dashboardResponse(
+    actor: PlatformActor,
+    orgType: 'government' | 'ngo',
+    query: { from?: string; to?: string; format?: string },
+    res?: Response,
+  ) {
+    const format = query.format === 'csv' ? 'csv' : 'json';
+    const result = await this.reporting.oversightDashboard(actor.grants, orgType, actor.id, {
+      from: query.from,
+      to: query.to,
+      format,
+    });
+    if (res && result && typeof result === 'object' && 'body' in result && 'contentType' in result) {
+      res.setHeader('Content-Type', result.contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+      return new StreamableFile(Buffer.from(result.body, 'utf8'));
+    }
+    return result;
+  }
+
   private async runOversight(
     actor: PlatformActor,
     reportKey: string,
@@ -102,6 +146,10 @@ export class PlatformReportingController {
       compareTo: queryParams['compareTo'],
       groupBy: queryParams['groupBy'],
       drilldownKey: queryParams['drilldownKey'],
+      jurisdictionCode: queryParams['jurisdictionCode'],
+      schoolType: queryParams['schoolType'],
+      metrics: queryParams['metrics'],
+      seriesMetric: queryParams['seriesMetric'],
       format: queryParams['format'] ?? 'json',
     });
     const result = await this.reporting.runOversightReport(

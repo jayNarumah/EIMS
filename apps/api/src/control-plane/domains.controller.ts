@@ -6,12 +6,16 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { RequirePermission } from '../auth/permissions.decorator';
 import { PermissionsGuard } from '../auth/permissions.guard';
 import type { PlatformActor } from '../auth/request-user';
+import { SslIssuanceService } from '../domains/ssl-issuance.service';
 import { DomainsService } from './domains.service';
 
 @Controller('platform/tenants/:tenantId/domains')
 @UseGuards(AuthGuard, PermissionsGuard)
 export class DomainsController {
-  constructor(private readonly domains: DomainsService) {}
+  constructor(
+    private readonly domains: DomainsService,
+    private readonly ssl: SslIssuanceService,
+  ) {}
 
   @Get()
   @RequirePermission(PermissionKeys.PLATFORM_DOMAINS_MANAGE)
@@ -49,5 +53,15 @@ export class DomainsController {
   ) {
     SetPrimaryDomainRequestSchema.parse({ domainId });
     return this.domains.setPrimary(tenantId, actor.id, domainId);
+  }
+
+  @Post(':domainId/ssl/issue')
+  @RequirePermission(PermissionKeys.PLATFORM_DOMAINS_SSL)
+  issueSsl(
+    @Param('tenantId') tenantId: string,
+    @Param('domainId') domainId: string,
+    @CurrentUser() actor: PlatformActor,
+  ) {
+    return this.ssl.issue(tenantId, domainId, actor.id);
   }
 }

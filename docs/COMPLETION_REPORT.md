@@ -6,34 +6,31 @@
 
 ## Verdict
 
-Core master domains and the polish slice are wired E2E: family fees/attendance/notices, honest SMTP mail adapter, CBT autosave/take UI, ledger list, staff MFA + login rate limits, settings inheritance chain, oversight org membership binding, school offline IndexedDB + SW, and optional Docker Compose `apps` profile. Remaining external polish: live payment providers, production secret vault, multi-node rate-limit Redis.
+Core master domains plus live Paystack fee checkout/payroll payouts (ECMS branding defaults), custom-domain SSL issuance, platform impersonation into school staff sessions, and family payment verify polish are wired E2E. Remaining external polish: production secret vault, multi-node rate-limit Redis, broader ops modules.
 
 ## Evidence
 
 | Check | Result |
 |-------|--------|
-| API unit/isolation tests | **53/53 PASS** (tenant provision applies **V001–V010**) |
-| Control schema | **V001–V006** (oversight members) |
-| Tenant schema | **V001–V010** |
-| Portal builds | school / family / government / ngo |
+| Control schema | **V001–V008** (SSL metadata + impersonation sessions) |
+| Tenant schema | **V001–V011** (payment intents + payroll payouts) |
+| Payment provider | Paystack via ECMS default / env keys; no fake success (INV-12) |
+| SSL | `DOMAIN_SSL_MODE=local` openssl or `acme` certbot |
+| Impersonation | Audited platform session → real `staff_sessions` token |
 
-## Polish delivered this pass
+## Delivered this pass
 
-1. Family child **fees**, **attendance**, **notices** APIs + family UI  
-2. **SMTP mail adapter** — queued when unset; sent/failed from delivery (INV-15, no fake success)  
-3. CBT **autosave** + school take UI; family notice publish  
-4. Accounting **journal list** + Operations ledger  
-5. Staff **TOTP MFA** enroll/confirm/verify + login **rate limit**  
-6. Settings **inheritance chain** API + scoped update UI  
-7. **Oversight org members** binding; reports scoped to member orgs  
-8. School **IndexedDB offline queue** + service worker  
-9. Compose **`--profile apps`** for API/worker containers  
+1. **Paystack** fee checkout + verify (school + family) using ECMS branding keys  
+2. **Payroll payouts** via Paystack transfer API (honest failure when unconfigured)  
+3. **SSL issuance** for verified custom domains (landlord UI + control V008)  
+4. **Impersonation mode** — landlord starts support session; school opens with banner  
+5. **Family polish** — money/date formatting, exam %, Paystack return verify  
 
 ## Still external / optional
 
 | Area | Notes |
 |------|--------|
-| Live payment / payout provider | Still correctly denied without provider (INV-12) |
 | Production secret vault | Dev AES-GCM file store |
 | Multi-node rate limits | In-process Map; Redis later |
 | Broader ops modules | Hostel/transport/clinic |
+| ACME in production | Needs public DNS + certbot |

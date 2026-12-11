@@ -44,6 +44,18 @@ export class TenantStudentsController {
     );
   }
 
+  @Get('students/:studentId')
+  @RequirePermission(PermissionKeys.STUDENTS_RECORDS_VIEW)
+  getStudent(@CurrentStaff() actor: StaffActor, @Param('studentId') studentId: string) {
+    return this.students.getStudent(getRequestTenant()!.tenantId, actor.grants, studentId);
+  }
+
+  @Get('students/:studentId/enrollments')
+  @RequirePermission(PermissionKeys.STUDENTS_RECORDS_VIEW)
+  listEnrollments(@CurrentStaff() actor: StaffActor, @Param('studentId') studentId: string) {
+    return this.students.listEnrollments(getRequestTenant()!.tenantId, actor.grants, studentId);
+  }
+
   @Post('students/:studentId/enrollments')
   @RequirePermission(PermissionKeys.STUDENTS_RECORDS_MANAGE)
   enroll(

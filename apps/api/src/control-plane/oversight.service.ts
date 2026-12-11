@@ -23,10 +23,19 @@ export class OversightService {
     const ds = await this.controlDb.getDataSource();
     const rows = await ds.query(
       `
-      SELECT id, org_type, code, name, jurisdiction_code, programme_code, active
+      SELECT
+        id,
+        org_type,
+        code,
+        name,
+        jurisdiction_code,
+        programme_code,
+        active,
+        parent_organisation_id,
+        hierarchy_rank
       FROM oversight_organisations
       WHERE ($1::text IS NULL OR org_type = $1)
-      ORDER BY name
+      ORDER BY hierarchy_rank ASC, name ASC
       `,
       [orgType ?? null],
     );
@@ -37,6 +46,8 @@ export class OversightService {
       name: row.name,
       jurisdictionCode: row.jurisdiction_code,
       programmeCode: row.programme_code,
+      parentOrganisationId: row.parent_organisation_id ?? null,
+      hierarchyRank: Number(row.hierarchy_rank ?? 100),
       active: Boolean(row.active),
     }));
   }
@@ -108,23 +119,102 @@ export class OversightService {
 
   async myOrganisations(actorId: string) {
     const ds = await this.controlDb.getDataSource();
+    // Membership org plus every descendant (State manages UBEC → ZSUBEB → LGEA).
     const rows = await ds.query(
       `
-      SELECT o.id, o.org_type, o.code, o.name, o.jurisdiction_code, o.programme_code
-      FROM oversight_organisations o
-      INNER JOIN oversight_org_members m ON m.organisation_id = o.id
-      WHERE m.platform_user_id = $1 AND o.active
-      ORDER BY o.name
+      WITH RECURSIVE bound AS (
+        SELECT o.id
+        FROM oversight_organisations o
+        INNER JOIN oversight_org_members m ON m.organisation_id = o.id
+        WHERE m.platform_user_id = $1 AND o.active
+      ),
+      tree AS (
+        SELECT
+          o.id,
+          o.org_type,
+          o.code,
+          o.name,
+          o.jurisdiction_code,
+          o.programme_code,
+          o.parent_organisation_id,
+          o.hierarchy_rank,
+          TRUE AS direct_member
+        FROM oversight_organisations o
+        INNER JOIN bound b ON b.id = o.id
+        UNION
+        SELECT
+          child.id,
+          child.org_type,
+          child.code,
+          child.name,
+          child.jurisdiction_code,
+          child.programme_code,
+          child.parent_organisation_id,
+          child.hierarchy_rank,
+          FALSE AS direct_member
+        FROM oversight_organisations child
+        INNER JOIN tree parent ON child.parent_organisation_id = parent.id
+        WHERE child.active
+      )
+      SELECT DISTINCT ON (id)
+        id,
+        org_type,
+        code,
+        name,
+        jurisdiction_code,
+        programme_code,
+        parent_organisation_id,
+        hierarchy_rank,
+        direct_member
+      FROM tree
+      ORDER BY id, direct_member DESC
       `,
       [actorId],
     );
-    return rows.map((row: Record<string, unknown>) => ({
-      id: row.id,
-      orgType: row.org_type,
-      code: row.code,
-      name: row.name,
-      jurisdictionCode: row.jurisdiction_code,
-      programmeCode: row.programme_code,
-    }));
+    return rows
+      .map((row: Record<string, unknown>) => ({
+        id: row.id,
+        orgType: row.org_type,
+        code: row.code,
+        name: row.name,
+        jurisdictionCode: row.jurisdiction_code,
+        programmeCode: row.programme_code,
+        parentOrganisationId: row.parent_organisation_id ?? null,
+        hierarchyRank: Number(row.hierarchy_rank ?? 100),
+        directMember: Boolean(row.direct_member),
+      }))
+      .sort(
+        (a: { hierarchyRank: number; name: string }, b: { hierarchyRank: number; name: string }) =>
+          a.hierarchyRank - b.hierarchyRank || a.name.localeCompare(b.name),
+      );
+  }
+
+  /** Organisation ids the actor belongs to, plus all descendants. */
+  async resolveManagedOrganisationIds(actorId: string, orgType?: 'government' | 'ngo') {
+    const ds = await this.controlDb.getDataSource();
+    const rows = await ds.query(
+      `
+      WITH RECURSIVE bound AS (
+        SELECT o.id
+        FROM oversight_organisations o
+        INNER JOIN oversight_org_members m ON m.organisation_id = o.id
+        WHERE m.platform_user_id = $1
+          AND o.active
+          AND ($2::text IS NULL OR o.org_type = $2)
+      ),
+      tree AS (
+        SELECT id FROM bound
+        UNION
+        SELECT child.id
+        FROM oversight_organisations child
+        INNER JOIN tree parent ON child.parent_organisation_id = parent.id
+        WHERE child.active
+          AND ($2::text IS NULL OR child.org_type = $2)
+      )
+      SELECT id FROM tree
+      `,
+      [actorId, orgType ?? null],
+    );
+    return rows.map((row: { id: string }) => String(row.id));
   }
 }

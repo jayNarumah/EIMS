@@ -12,6 +12,6 @@ import { FamilyService } from './family.service';
   imports: [TenancyModule, EntitlementsModule, TenantAuthModule, AuditModule],
   controllers: [FamilyController],
   providers: [FamilyAuthService, FamilyService, FamilyAuthGuard],
-  exports: [FamilyAuthService, FamilyService],
+  exports: [FamilyAuthService, FamilyService, FamilyAuthGuard],
 })
 export class FamilyModule {}

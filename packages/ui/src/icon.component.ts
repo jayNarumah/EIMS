@@ -19,6 +19,11 @@ import { Component, Input } from '@angular/core';
           <path d="M12 3.5v1.8M12 18.7v1.8M3.5 12h1.8M18.7 12h1.8M6.1 6.1l1.2 1.2M16.7 16.7l1.2 1.2M17.9 6.1l-1.2 1.2M7.3 16.7l-1.2 1.2" />
         </svg>
       }
+      @case ('moon') {
+        <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18.5 14.2A7.2 7.2 0 0 1 9.8 5.5 7.4 7.4 0 1 0 18.5 14.2z" />
+        </svg>
+      }
       @case ('people') {
         <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="8" r="3" />
@@ -59,6 +64,55 @@ import { Component, Input } from '@angular/core';
           <path d="m15.4 15.4 4.1 4.1" />
         </svg>
       }
+      @case ('mail') {
+        <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.5" y="5.5" width="17" height="13" rx="2" />
+          <path d="m4.2 7.2 7.8 5.4 7.8-5.4" />
+        </svg>
+      }
+      @case ('lock') {
+        <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+          <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+        </svg>
+      }
+      @case ('eye') {
+        <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.8 12s3.4-6 9.2-6 9.2 6 9.2 6-3.4 6-9.2 6-9.2-6-9.2-6z" />
+          <circle cx="12" cy="12" r="2.4" />
+        </svg>
+      }
+      @case ('eye-off') {
+        <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m4 4 16 16" />
+          <path d="M9.9 9.9A2.9 2.9 0 0 0 12 14.9c.5 0 1-.1 1.4-.4" />
+          <path d="M7.1 7.3C4.5 8.8 2.8 12 2.8 12s3.4 6 9.2 6c1.7 0 3.2-.4 4.5-1" />
+          <path d="M14.1 5.4C13.4 5.1 12.7 5 12 5c-5.8 0-9.2 6-9.2 6a17 17 0 0 0 2.2 2.8" />
+          <path d="M16.8 16.5A9.7 9.7 0 0 0 21.2 12s-1.4-2.5-3.7-4.2" />
+        </svg>
+      }
+      @case ('chart') {
+        <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19.5V5" />
+          <path d="M4 19.5h16" />
+          <path d="M8.5 15.5v-4" />
+          <path d="M12.5 15.5V8" />
+          <path d="M16.5 15.5v-6.5" />
+        </svg>
+      }
+      @case ('monitor') {
+        <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="12" rx="2" />
+          <path d="M8 20h8M12 16.5V20" />
+        </svg>
+      }
+      @case ('bell') {
+        <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6.5 17.5h11" />
+          <path d="M7.2 17.5V11a4.8 4.8 0 1 1 9.6 0v6.5" />
+          <path d="M10.2 17.5a1.8 1.8 0 0 0 3.6 0" />
+        </svg>
+      }
     }
   `,
   styles: [
@@ -75,11 +129,19 @@ export class IconComponent {
   @Input({ required: true }) name!:
     | 'building'
     | 'sun'
+    | 'moon'
     | 'people'
     | 'book'
     | 'bubble'
     | 'heart'
     | 'card'
     | 'home'
-    | 'search';
+    | 'search'
+    | 'mail'
+    | 'lock'
+    | 'eye'
+    | 'eye-off'
+    | 'chart'
+    | 'monitor'
+    | 'bell';
 }

@@ -18,6 +18,7 @@ import { HrModule } from './hr/hr.module';
 import { LearningModule } from './learning/learning.module';
 import { OfflineModule } from './offline/offline.module';
 import { OrganizationModule } from './organization/organization.module';
+import { PaymentsModule } from './payments/payments.module';
 import { ReportingModule } from './reporting/reporting.module';
 import { SecurityModule } from './security/security.module';
 import { SettingsModule } from './settings/settings.module';
@@ -51,6 +52,7 @@ import { SeedModule } from './seed/seed.module';
     LearningModule,
     CommunicationsModule,
     OfflineModule,
+    PaymentsModule,
     ReportingModule,
     SecurityModule,
     SettingsModule,

@@ -1,15 +1,35 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
-import { LoginRequestSchema, MfaVerifyRequestSchema } from '@plentywise/contracts';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  LoginRequestSchema,
+  MfaVerifyRequestSchema,
+  PasskeyLoginOptionsRequestSchema,
+  PasskeyLoginVerifyRequestSchema,
+  PasskeyRegisterVerifyRequestSchema,
+} from '@plentywise/contracts';
 import { z } from 'zod';
 import type { Request } from 'express';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
 import { CurrentStaff } from './current-staff.decorator';
 import { StaffAuthGuard, getStaffActor } from './staff-auth.guard';
 import { StaffAuthService, type StaffActor } from './staff-auth.service';
+import { StaffPasskeyService } from './staff-passkey.service';
 
 @Controller('tenant/auth')
 export class TenantAuthController {
-  constructor(private readonly auth: StaffAuthService) {}
+  constructor(
+    private readonly auth: StaffAuthService,
+    private readonly passkeys: StaffPasskeyService,
+  ) {}
 
   @Post('login')
   async login(@Body() body: unknown, @Req() req: Request) {
@@ -23,6 +43,59 @@ export class TenantAuthController {
       ip: req.ip,
       userAgent: req.headers['user-agent'],
     });
+  }
+
+  @Post('passkey/register/options')
+  @UseGuards(StaffAuthGuard)
+  beginPasskeyRegister(@CurrentStaff() actor: StaffActor) {
+    return this.passkeys.beginRegistration(getRequestTenant()!.tenantId, actor);
+  }
+
+  @Post('passkey/register/verify')
+  @UseGuards(StaffAuthGuard)
+  finishPasskeyRegister(
+    @CurrentStaff() actor: StaffActor,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ) {
+    const input = PasskeyRegisterVerifyRequestSchema.parse(body);
+    return this.passkeys.finishRegistration(
+      getRequestTenant()!.tenantId,
+      actor,
+      input.response,
+      input.nickname,
+      typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+    );
+  }
+
+  @Post('passkey/login/options')
+  beginPasskeyLogin(@Body() body: unknown, @Req() req: Request) {
+    const tenant = getRequestTenant()!;
+    const input = PasskeyLoginOptionsRequestSchema.parse(body ?? {});
+    return this.passkeys.beginAuthentication(tenant.tenantId, input.email, req.ip);
+  }
+
+  @Post('passkey/login/verify')
+  finishPasskeyLogin(@Body() body: unknown, @Req() req: Request) {
+    const tenant = getRequestTenant()!;
+    const input = PasskeyLoginVerifyRequestSchema.parse(body);
+    return this.passkeys.finishAuthentication(tenant.tenantId, input.response, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+      origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+    });
+  }
+
+  @Get('passkey/credentials')
+  @UseGuards(StaffAuthGuard)
+  listPasskeys(@CurrentStaff() actor: StaffActor) {
+    return this.passkeys.list(getRequestTenant()!.tenantId, actor);
+  }
+
+  @Delete('passkey/credentials/:id')
+  @UseGuards(StaffAuthGuard)
+  removePasskey(@CurrentStaff() actor: StaffActor, @Param('id', ParseUUIDPipe) id: string) {
+    return this.passkeys.remove(getRequestTenant()!.tenantId, actor, id);
   }
 
   @Post('mfa/verify')

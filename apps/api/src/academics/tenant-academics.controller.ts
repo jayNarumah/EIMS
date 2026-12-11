@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
 import {
   CreateAcademicClassGroupRequestSchema,
@@ -7,6 +7,9 @@ import {
   CreateAcademicSessionRequestSchema,
   CreateAcademicSubjectRequestSchema,
   CreateAcademicTermRequestSchema,
+  PromoteSessionEnrollmentsRequestSchema,
+  UpdateAcademicClassGroupSuccessorRequestSchema,
+  UpdateAcademicSessionSuccessorRequestSchema,
 } from '@plentywise/contracts';
 import { RequirePermission } from '../auth/permissions.decorator';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
@@ -32,6 +35,30 @@ export class TenantAcademicsController {
   createSession(@Body() body: unknown) {
     const input = CreateAcademicSessionRequestSchema.parse(body);
     return this.academics.createSession(getRequestTenant()!.tenantId, input);
+  }
+
+  @Put('sessions/:id/successor')
+  @RequirePermission(PermissionKeys.ACADEMICS_STRUCTURE_MANAGE)
+  updateSessionSuccessor(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = UpdateAcademicSessionSuccessorRequestSchema.parse(body);
+    return this.academics.updateSessionSuccessor(getRequestTenant()!.tenantId, id, input);
+  }
+
+  @Post('sessions/:id/promote')
+  @RequirePermission(PermissionKeys.ACADEMICS_PROMOTION_MANAGE)
+  promoteSession(
+    @CurrentStaff() actor: StaffActor,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    const input = PromoteSessionEnrollmentsRequestSchema.parse(body);
+    return this.academics.promoteSessionEnrollments(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      id,
+      input,
+    );
   }
 
   @Get('terms')
@@ -71,6 +98,13 @@ export class TenantAcademicsController {
   createClassGroup(@Body() body: unknown) {
     const input = CreateAcademicClassGroupRequestSchema.parse(body);
     return this.academics.createClassGroup(getRequestTenant()!.tenantId, input);
+  }
+
+  @Put('class-groups/:id/successor')
+  @RequirePermission(PermissionKeys.ACADEMICS_STRUCTURE_MANAGE)
+  updateClassGroupSuccessor(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = UpdateAcademicClassGroupSuccessorRequestSchema.parse(body);
+    return this.academics.updateClassGroupSuccessor(getRequestTenant()!.tenantId, id, input);
   }
 
   @Get('subjects')

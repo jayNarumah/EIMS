@@ -425,22 +425,41 @@ export class OperationsService {
     }));
   }
 
-  async listAttendanceEvents(tenantId: string, grants: GrantTuple[], branchId?: string) {
+  async listAttendanceEvents(
+    tenantId: string,
+    grants: GrantTuple[],
+    branchId?: string,
+    filters?: { subjectId?: string; subjectType?: string },
+  ) {
     await this.entitlements.assertModuleEnabled(tenantId, 'modules.attendance');
     const scope = this.listScope(grants, PermissionKeys.ATTENDANCE_RECORDS_VIEW, branchId);
     if (scope !== 'all' && scope.length === 0) {
       throw new ForbiddenException('Branch access denied');
     }
     const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.subjectId) {
+      params.push(filters.subjectId);
+      where.push(`subject_id = $${params.length}`);
+    }
+    if (filters?.subjectType) {
+      params.push(filters.subjectType);
+      where.push(`subject_type = $${params.length}`);
+    }
     const rows = await ds.query(
       `
       SELECT id, branch_id, subject_type, subject_id, event_type, occurred_at, within_geofence
       FROM attendance_events
-      ${scope === 'all' ? '' : 'WHERE branch_id = ANY($1::uuid[])'}
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY occurred_at DESC
       LIMIT 100
       `,
-      scope === 'all' ? [] : [scope],
+      params,
     );
     return rows.map((row: Record<string, unknown>) => this.mapAttendance(row));
   }

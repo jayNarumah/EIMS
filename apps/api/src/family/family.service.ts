@@ -279,6 +279,32 @@ export class FamilyService {
     }));
   }
 
+  async listChildExamResults(tenantId: string, familyUserId: string, studentId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    await this.assertLinkedStudent(tenantId, familyUserId, studentId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT r.id, r.score_marks, r.locked, r.graded_at,
+             p.title AS paper_title, p.total_marks
+      FROM exam_results r
+      INNER JOIN exam_papers p ON p.id = r.paper_id
+      WHERE r.student_id = $1
+      ORDER BY r.graded_at DESC
+      LIMIT 50
+      `,
+      [studentId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      paperTitle: row.paper_title,
+      scoreMarks: Number(row.score_marks),
+      totalMarks: Number(row.total_marks),
+      locked: Boolean(row.locked),
+      gradedAt: new Date(row.graded_at as Date).toISOString(),
+    }));
+  }
+
   async publishNotice(
     tenantId: string,
     actorId: string,

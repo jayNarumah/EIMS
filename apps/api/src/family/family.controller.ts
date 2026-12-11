@@ -83,6 +83,20 @@ export class FamilyController {
     return this.family.listNotices(getRequestTenant()!.tenantId, actor.id);
   }
 
+  @Get('family/children/:studentId/exams')
+  @UseGuards(FamilyAuthGuard)
+  childExams(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('studentId') studentId: string,
+  ) {
+    const actor = getFamilyActor(req);
+    return this.family.listChildExamResults(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      studentId,
+    );
+  }
+
   @Post('tenant/family/access')
   @UseGuards(StaffAuthGuard, StaffPermissionsGuard)
   @RequirePermission(PermissionKeys.FAMILY_ACCESS_GRANT)

@@ -18,6 +18,7 @@ import type {
   CreateEnrollmentRequest,
   CreateStudentRequest,
   EnrollmentSummary,
+  StudentDetail,
   StudentReportSummary,
   StudentSummary,
 } from '@plentywise/contracts';
@@ -69,32 +70,105 @@ export class StudentsService {
     }
 
     const ds = await this.tenantRuntime.getDataSource(tenantId);
-    const params: unknown[] = [];
-    const where: string[] = [];
+    const listParams: unknown[] = [];
+    const aliasedWhere: string[] = [];
     if (accessible !== 'all') {
-      params.push(accessible);
-      where.push(`home_branch_id = ANY($${params.length}::uuid[])`);
+      listParams.push(accessible);
+      aliasedWhere.push(`s.home_branch_id = ANY($${listParams.length}::uuid[])`);
     }
     if (filters?.branchId) {
-      params.push(filters.branchId);
-      where.push(`home_branch_id = $${params.length}`);
+      listParams.push(filters.branchId);
+      aliasedWhere.push(`s.home_branch_id = $${listParams.length}`);
     }
     if (filters?.status) {
-      params.push(filters.status);
-      where.push(`status = $${params.length}`);
+      listParams.push(filters.status);
+      aliasedWhere.push(`s.status = $${listParams.length}`);
     }
 
     const rows = await ds.query(
       `
-      SELECT id, admission_number, first_name, last_name, other_names, date_of_birth::text,
-             gender, home_branch_id, status, programme_code, created_at
-      FROM students
-      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY created_at DESC
+      SELECT s.id, s.admission_number, s.first_name, s.last_name, s.other_names, s.date_of_birth::text,
+             s.gender, s.home_branch_id, s.status, s.programme_code, s.created_at,
+             c.id AS class_id, c.name AS class_name
+      FROM students s
+      LEFT JOIN LATERAL (
+        SELECT ac.id, ac.name
+        FROM student_enrollments e
+        INNER JOIN academic_classes ac ON ac.id = e.class_id
+        WHERE e.student_id = s.id AND e.status = 'active'
+        ORDER BY e.enrolled_at DESC
+        LIMIT 1
+      ) c ON TRUE
+      ${aliasedWhere.length ? `WHERE ${aliasedWhere.join(' AND ')}` : ''}
+      ORDER BY s.created_at DESC
       `,
-      params,
+      listParams,
     );
     return rows.map((row: Record<string, unknown>) => this.toStudent(row));
+  }
+
+  async getStudent(
+    tenantId: string,
+    grants: GrantTuple[],
+    studentId: string,
+  ): Promise<StudentDetail> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT s.id, s.admission_number, s.first_name, s.last_name, s.other_names, s.date_of_birth::text,
+             s.gender, s.home_branch_id, s.status, s.programme_code, s.created_at,
+             c.id AS class_id, c.name AS class_name, c.code AS class_code
+      FROM students s
+      LEFT JOIN LATERAL (
+        SELECT ac.id, ac.name, ac.code
+        FROM student_enrollments e
+        INNER JOIN academic_classes ac ON ac.id = e.class_id
+        WHERE e.student_id = s.id AND e.status = 'active'
+        ORDER BY e.enrolled_at DESC
+        LIMIT 1
+      ) c ON TRUE
+      WHERE s.id = $1
+      `,
+      [studentId],
+    );
+    const row = rows[0];
+    if (!row) {
+      throw new NotFoundException('Student not found');
+    }
+    this.assertBranch(grants, PermissionKeys.STUDENTS_RECORDS_VIEW, String(row.home_branch_id));
+
+    const guardians = await ds.query(
+      `
+      SELECT g.id, g.full_name, g.email, g.phone, sg.relationship, sg.is_primary
+      FROM student_guardians sg
+      INNER JOIN guardians g ON g.id = sg.guardian_id
+      WHERE sg.student_id = $1
+      ORDER BY sg.is_primary DESC, g.full_name ASC
+      `,
+      [studentId],
+    );
+
+    const summary = this.toStudent(row);
+    return {
+      ...summary,
+      currentClass:
+        row.class_id && row.class_name && row.class_code
+          ? {
+              id: String(row.class_id),
+              name: String(row.class_name),
+              code: String(row.class_code),
+            }
+          : null,
+      guardians: guardians.map((g: Record<string, unknown>) => ({
+        id: String(g.id),
+        fullName: String(g.full_name),
+        email: (g.email as string | null) ?? null,
+        phone: (g.phone as string | null) ?? null,
+        relationship: String(g.relationship ?? 'guardian'),
+        isPrimary: Boolean(g.is_primary),
+      })),
+    };
   }
 
   async createStudent(
@@ -185,6 +259,56 @@ export class StudentsService {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  async listEnrollments(
+    tenantId: string,
+    grants: GrantTuple[],
+    studentId: string,
+  ): Promise<
+    Array<
+      EnrollmentSummary & {
+        className: string;
+        classCode: string;
+        sessionName: string;
+        branchName: string;
+      }
+    >
+  > {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const students = await ds.query(
+      `SELECT id, home_branch_id FROM students WHERE id = $1`,
+      [studentId],
+    );
+    const student = students[0];
+    if (!student) {
+      throw new NotFoundException('Student not found');
+    }
+    this.assertBranch(grants, PermissionKeys.STUDENTS_RECORDS_VIEW, student.home_branch_id);
+
+    const rows = await ds.query(
+      `
+      SELECT e.id, e.student_id, e.class_id, e.session_id, e.branch_id, e.status,
+             e.programme_code, e.enrolled_at,
+             c.name AS class_name, c.code AS class_code,
+             s.name AS session_name, b.name AS branch_name
+      FROM student_enrollments e
+      INNER JOIN academic_classes c ON c.id = e.class_id
+      INNER JOIN academic_sessions s ON s.id = e.session_id
+      INNER JOIN branches b ON b.id = e.branch_id
+      WHERE e.student_id = $1
+      ORDER BY e.enrolled_at DESC
+      `,
+      [studentId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      ...this.toEnrollment(row),
+      className: String(row.class_name),
+      classCode: String(row.class_code),
+      sessionName: String(row.session_name),
+      branchName: String(row.branch_name),
+    }));
   }
 
   async enrollStudent(
@@ -765,6 +889,8 @@ export class StudentsService {
       homeBranchId: row.home_branch_id as string,
       status: row.status as StudentSummary['status'],
       programmeCode: (row.programme_code as string | null) ?? null,
+      className: (row.class_name as string | null) ?? null,
+      classId: (row.class_id as string | null) ?? null,
       createdAt: new Date(row.created_at as Date).toISOString(),
     };
   }

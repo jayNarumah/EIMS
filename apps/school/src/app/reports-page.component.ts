@@ -1,8 +1,8 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { PageHeaderComponent } from '@plentywise/ui';
+import { IconComponent, ModalComponent, PageHeaderComponent } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
 
@@ -56,52 +56,126 @@ interface ScheduleSummary {
 @Component({
   selector: 'pw-reports-page',
   standalone: true,
-  imports: [ReactiveFormsModule, PageHeaderComponent, DatePipe],
+  imports: [ReactiveFormsModule, PageHeaderComponent, DatePipe, IconComponent, ModalComponent],
   template: `
     <pw-page-header
-      brand="Reports"
-      title="Institution reports"
-      subtitle="Authorized filters, charts, drill-down, CSV export, and scheduled delivery against live tenant data."
-    />
+      [crumbs]="reportCrumbs()"
+      [title]="selected()?.title || 'Reports'"
+      [subtitle]="
+        selected()
+          ? selected()!.description
+          : 'Authorized filters, charts, drill-down, CSV export, and scheduled delivery against live tenant data.'
+      "
+      (crumbAction)="clearReport()"
+    >
+      @if (auth.hasPermission('reports.schedule.manage')) {
+        <button type="button" class="pw-button pw-button-primary" (click)="openScheduleModal()">
+          Schedule delivery
+        </button>
+      }
+    </pw-page-header>
 
     @if (error()) {
       <p class="pw-banner" role="alert">{{ error() }}</p>
     }
 
-    <section class="pw-group pw-glass">
-      <header class="pw-group-head">
-        <h2>Catalog</h2>
-      </header>
-      <ul class="pw-list">
-        @for (item of catalog(); track item.key) {
-          <li class="pw-row">
-            <div class="pw-row-copy">
-              <strong>{{ item.title }}</strong>
-              <span>{{ item.category }} · {{ item.description }}</span>
-            </div>
-            <button type="button" class="pw-button pw-button-secondary" (click)="selectReport(item)">
-              Open
-            </button>
-          </li>
-        } @empty {
-          <li class="pw-row">
-            <div class="pw-row-copy">
-              <strong>No reports available</strong>
-              <span>Check entitlements and permissions.</span>
-            </div>
-          </li>
-        }
-      </ul>
+    <section class="pw-metrics" aria-label="Report summary">
+      <article class="pw-metric" data-tone="green">
+        <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
+        <span class="pw-metric-label">Available Reports</span>
+        <strong class="pw-metric-value">{{ catalog().length }}</strong>
+        <span class="pw-metric-hint">{{ categoryOptions().length }} categories</span>
+      </article>
+      <article class="pw-metric" data-tone="mint">
+        <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
+        <span class="pw-metric-label">Matching Filters</span>
+        <strong class="pw-metric-value">{{ filteredCatalog().length }}</strong>
+        <span class="pw-metric-hint">Current search result</span>
+      </article>
+      @if (auth.hasPermission('reports.schedule.manage')) {
+        <article class="pw-metric" data-tone="gold">
+          <span class="pw-glyph" aria-hidden="true"><pw-icon name="mail" /></span>
+          <span class="pw-metric-label">Scheduled</span>
+          <strong class="pw-metric-value">{{ schedules().length }}</strong>
+          <span class="pw-metric-hint">Email deliveries</span>
+        </article>
+      }
     </section>
 
+    <div class="pw-filters">
+      <label class="pw-search pw-toolbar-grow">
+        <pw-icon name="search" />
+        <input
+          type="search"
+          [value]="query()"
+          (input)="query.set($any($event.target).value || '')"
+          placeholder="Search reports by title or description..."
+          aria-label="Search reports"
+        />
+      </label>
+      <select class="pw-filter" [value]="categoryFilter()" (change)="categoryFilter.set($any($event.target).value)">
+        <option value="all">All Categories</option>
+        @for (category of categoryOptions(); track category) {
+          <option [value]="category">{{ category }}</option>
+        }
+      </select>
+    </div>
+
+    <div class="pw-table-wrap">
+      <table class="pw-table">
+        <thead>
+          <tr>
+            <th>Report</th>
+            <th>Category</th>
+            <th>Description</th>
+            <th>Capabilities</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of filteredCatalog(); track item.key) {
+            <tr [class.is-selected]="selected()?.key === item.key">
+              <td>{{ item.title }}</td>
+              <td><span class="pw-pill">{{ item.category }}</span></td>
+              <td>{{ item.description }}</td>
+              <td>
+                {{ item.supportsComparison ? 'Comparison' : '' }}
+                {{ item.supportsComparison && item.supportsDrilldown ? ' · ' : '' }}
+                {{ item.supportsDrilldown ? 'Drill-down' : '' }}
+                @if (!item.supportsComparison && !item.supportsDrilldown) {
+                  <span class="pw-dash">—</span>
+                }
+              </td>
+              <td>
+                <div class="pw-cell-actions">
+                  <button type="button" class="pw-button pw-button-secondary" (click)="selectReport(item)">
+                    {{ selected()?.key === item.key ? 'Selected' : 'Open' }}
+                  </button>
+                </div>
+              </td>
+            </tr>
+          } @empty {
+            <tr>
+              <td colspan="5" class="pw-table-empty">
+                {{ catalog().length ? 'No reports match these filters.' : 'No reports available. Check entitlements and permissions.' }}
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
     @if (selected(); as report) {
-      <section class="pw-group pw-glass">
-        <header class="pw-group-head">
-          <h2>{{ report.title }}</h2>
+      <section class="pw-panel pw-list-panels">
+        <header class="pw-panel-head">
+          <div>
+            <h2>{{ report.title }}</h2>
+            <p>{{ report.category }} · choose a period and run against live data</p>
+          </div>
         </header>
-        <form class="pw-form" [formGroup]="filters" (ngSubmit)="run()">
-          <label>
-            Branch
+        <form class="pw-filter-bar" [formGroup]="filters" (ngSubmit)="run()">
+          <label class="pw-field">
+            <span>Branch</span>
             <select formControlName="branchId">
               <option value="">All accessible</option>
               @for (branch of branches(); track branch.id) {
@@ -109,26 +183,26 @@ interface ScheduleSummary {
               }
             </select>
           </label>
-          <label>
-            From
+          <label class="pw-field">
+            <span>From</span>
             <input type="date" formControlName="from" />
           </label>
-          <label>
-            To
+          <label class="pw-field">
+            <span>To</span>
             <input type="date" formControlName="to" />
           </label>
           @if (report.supportsComparison) {
-            <label>
-              Compare from
+            <label class="pw-field">
+              <span>Compare from</span>
               <input type="date" formControlName="compareFrom" />
             </label>
-            <label>
-              Compare to
+            <label class="pw-field">
+              <span>Compare to</span>
               <input type="date" formControlName="compareTo" />
             </label>
           }
           <div class="pw-actions">
-            <button type="submit" class="pw-button" [disabled]="loading()">Run</button>
+            <button type="submit" class="pw-button pw-button-primary" [disabled]="loading()">Run</button>
             <button type="button" class="pw-button pw-button-secondary" (click)="exportCsv()" [disabled]="loading()">
               Export CSV
             </button>
@@ -138,119 +212,185 @@ interface ScheduleSummary {
     }
 
     @if (result(); as data) {
-      <section class="pw-group pw-glass">
-        <header class="pw-group-head">
-          <h2>Result</h2>
-          <p>
-            Generated {{ data.generatedAt | date: 'medium' }} ·
-            {{ data.validated.rowCount }} rows ·
-            totals {{ data.validated.totalsMatchRows ? 'validated' : 'mismatch' }}
-          </p>
-        </header>
-        <ul class="pw-list">
-          @for (entry of totalEntries(data.totals); track entry.key) {
-            <li class="pw-row">
-              <div class="pw-row-copy">
-                <strong>{{ entry.key }}</strong>
-                <span>{{ entry.value }}</span>
-              </div>
-            </li>
-          }
-        </ul>
-        @if (data.comparison) {
-          <ul class="pw-list">
-            @for (entry of totalEntries(data.comparison.deltas); track entry.key) {
-              <li class="pw-row">
-                <div class="pw-row-copy">
-                  <strong>Δ {{ entry.key }}</strong>
-                  <span>{{ entry.value }}</span>
-                </div>
-              </li>
+      <section class="pw-table-section pw-list-panels">
+        <h2>Result</h2>
+        <p>
+          Generated {{ data.generatedAt | date: 'medium' }} ·
+          {{ data.validated.rowCount }} rows ·
+          totals {{ data.validated.totalsMatchRows ? 'validated' : 'mismatch' }}
+        </p>
+
+        @if (totalEntries(data.totals).length) {
+          <div class="pw-metrics" aria-label="Report totals">
+            @for (entry of totalEntries(data.totals); track entry.key) {
+              <article class="pw-metric" data-tone="green">
+                <span class="pw-metric-label">{{ humanize(entry.key) }}</span>
+                <strong class="pw-metric-value">{{ entry.value }}</strong>
+                @if (data.comparison; as comparison) {
+                  <span class="pw-metric-hint">
+                    Δ {{ comparison.deltas[entry.key] }} vs comparison
+                  </span>
+                }
+              </article>
             }
-          </ul>
+          </div>
         }
-        <div class="pw-chart" aria-label="Series chart">
-          @for (point of data.series; track point.key) {
-            <div class="pw-chart-row">
-              <span>{{ point.label }}</span>
-              <div class="pw-chart-track">
-                <div class="pw-chart-bar" [style.width.%]="barWidth(point.value, data.series)"></div>
-              </div>
-              <strong>{{ point.value }}</strong>
-            </div>
-          }
-        </div>
-        <ul class="pw-list">
-          @for (row of data.rows; track $index) {
-            <li class="pw-row">
-              <div class="pw-row-copy">
-                <strong>{{ rowLabel(row) }}</strong>
-                <span>{{ rowDetail(row) }}</span>
-              </div>
-              @if (selected()?.supportsDrilldown && drillKey(row)) {
-                <button type="button" class="pw-button pw-button-secondary" (click)="drill(drillKey(row)!)">
-                  Drill down
-                </button>
-              }
-            </li>
-          }
-        </ul>
-        @if (data.drilldown; as drilldown) {
-          <header class="pw-group-head">
-            <h3>Drill-down · {{ drilldown.key }}</h3>
-          </header>
-          <ul class="pw-list">
-            @for (row of drilldown.rows; track $index) {
-              <li class="pw-row">
-                <div class="pw-row-copy">
-                  <strong>{{ rowLabel(row) }}</strong>
-                  <span>{{ rowDetail(row) }}</span>
+
+        @if (data.series.length) {
+          <div class="pw-panel">
+            <header class="pw-panel-head"><h2>Series</h2></header>
+            <div class="pw-chart" aria-label="Series chart">
+              @for (point of data.series; track point.key) {
+                <div class="pw-chart-row">
+                  <span>{{ point.label }}</span>
+                  <div class="pw-chart-track">
+                    <div class="pw-chart-bar" [style.width.%]="barWidth(point.value, data.series)"></div>
+                  </div>
+                  <strong>{{ point.value }}</strong>
                 </div>
-              </li>
-            }
-          </ul>
+              }
+            </div>
+          </div>
+        }
+
+        <div class="pw-table-wrap" style="margin-top: 16px">
+          <table class="pw-table">
+            <thead>
+              <tr>
+                @for (column of columnsFor(data.rows); track column) {
+                  <th>{{ humanize(column) }}</th>
+                }
+                @if (selected()?.supportsDrilldown) {
+                  <th></th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of data.rows; track $index) {
+                <tr>
+                  @for (column of columnsFor(data.rows); track column) {
+                    <td>{{ cell(row, column) }}</td>
+                  }
+                  @if (selected()?.supportsDrilldown) {
+                    <td>
+                      @if (drillKey(row)) {
+                        <div class="pw-cell-actions">
+                          <button type="button" class="pw-button pw-button-secondary" (click)="drill(drillKey(row)!)">
+                            Drill down
+                          </button>
+                        </div>
+                      }
+                    </td>
+                  }
+                </tr>
+              } @empty {
+                <tr><td [attr.colspan]="columnsFor(data.rows).length || 1" class="pw-table-empty">No rows for this period.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (data.drilldown; as drilldown) {
+          <h2 style="margin-top: 20px">Drill-down · {{ drilldown.key }}</h2>
+          <div class="pw-table-wrap">
+            <table class="pw-table">
+              <thead>
+                <tr>
+                  @for (column of columnsFor(drilldown.rows); track column) {
+                    <th>{{ humanize(column) }}</th>
+                  }
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of drilldown.rows; track $index) {
+                  <tr>
+                    @for (column of columnsFor(drilldown.rows); track column) {
+                      <td>{{ cell(row, column) }}</td>
+                    }
+                  </tr>
+                } @empty {
+                  <tr><td [attr.colspan]="columnsFor(drilldown.rows).length || 1" class="pw-table-empty">No drill-down rows.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
         }
       </section>
     }
 
     @if (auth.hasPermission('reports.schedule.manage')) {
-      <section class="pw-group pw-glass">
-        <header class="pw-group-head">
-          <h2>Scheduled delivery</h2>
+      <section class="pw-table-section pw-list-panels">
+        <header class="pw-table-section-head">
+          <div>
+            <h2>Scheduled delivery</h2>
+            <p>{{ schedules().length }} schedules</p>
+          </div>
+          <div class="pw-cell-actions">
+            <button type="button" class="pw-button pw-button-secondary" (click)="openScheduleModal()">
+              + Schedule
+            </button>
+          </div>
         </header>
-        <form class="pw-form" [formGroup]="scheduleForm" (ngSubmit)="createSchedule()">
-          <label>
-            Report
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead>
+              <tr><th>Report</th><th>Cron</th><th>Recipients</th><th>Next run</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              @for (item of schedules(); track item.id) {
+                <tr>
+                  <td>{{ item.reportKey }}</td>
+                  <td>{{ item.cron }}</td>
+                  <td>{{ item.recipients.join(', ') }}</td>
+                  <td>{{ item.nextRunAt ? (item.nextRunAt | date: 'medium') : 'pending' }}</td>
+                  <td>
+                    <span class="pw-pill" [attr.data-tone]="item.active ? 'positive' : null">
+                      {{ item.active ? 'active' : 'paused' }}
+                    </span>
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td colspan="5" class="pw-table-empty">No schedules yet.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    <pw-modal
+      [open]="scheduleModal()"
+      title="Schedule delivery"
+      subtitle="Email a report on a cron schedule."
+      (closed)="closeScheduleModal()"
+    >
+      <form class="pw-form" [formGroup]="scheduleForm" (ngSubmit)="createSchedule()">
+        <div class="pw-inset">
+          <label class="pw-field">
+            <span>Report</span>
             <select formControlName="reportKey">
               @for (item of catalog(); track item.key) {
                 <option [value]="item.key">{{ item.title }}</option>
               }
             </select>
           </label>
-          <label>
-            Cron
+          <label class="pw-field">
+            <span>Cron</span>
             <input formControlName="cron" placeholder="0 7 * * 1" />
           </label>
-          <label>
-            Recipients (comma-separated)
+          <label class="pw-field">
+            <span>Recipients (comma-separated)</span>
             <input formControlName="recipients" placeholder="ops@school.local" />
           </label>
-          <button type="submit" class="pw-button" [disabled]="scheduleForm.invalid || loading()">
+        </div>
+        <div class="pw-modal-actions">
+          <button type="button" class="pw-button pw-button-secondary" (click)="closeScheduleModal()">Cancel</button>
+          <button type="submit" class="pw-button pw-button-primary" [disabled]="scheduleForm.invalid || loading()">
             Schedule
           </button>
-        </form>
-        <ul class="pw-list">
-          @for (item of schedules(); track item.id) {
-            <li class="pw-row">
-              <div class="pw-row-copy">
-                <strong>{{ item.reportKey }}</strong>
-                <span>{{ item.cron }} · {{ item.recipients.join(', ') }} · next {{ item.nextRunAt || 'pending' }}</span>
-              </div>
-            </li>
-          }
-        </ul>
-      </section>
-    }
+        </div>
+      </form>
+    </pw-modal>
   `,
   styles: [
     `
@@ -297,6 +437,23 @@ export class ReportsPageComponent implements OnInit {
   readonly result = signal<ReportResult | null>(null);
   readonly error = signal<string | null>(null);
   readonly loading = signal(false);
+  readonly query = signal('');
+  readonly categoryFilter = signal('all');
+
+  readonly categoryOptions = computed(() =>
+    Array.from(new Set(this.catalog().map((item) => item.category))).sort(),
+  );
+
+  readonly filteredCatalog = computed(() => {
+    const q = this.query().trim().toLowerCase();
+    const category = this.categoryFilter();
+    return this.catalog().filter((item) => {
+      if (category !== 'all' && item.category !== category) {
+        return false;
+      }
+      return !q || `${item.title} ${item.description} ${item.category}`.toLowerCase().includes(q);
+    });
+  });
 
   readonly filters = this.fb.nonNullable.group({
     branchId: [''],
@@ -332,6 +489,26 @@ export class ReportsPageComponent implements OnInit {
         next: (rows) => this.schedules.set(rows),
       });
     }
+  }
+
+  reportCrumbs() {
+    const report = this.selected();
+    if (report) {
+      return [
+        { label: 'Home', link: '/' as const },
+        { label: 'Reports', action: 'catalog' },
+        { label: report.title },
+      ];
+    }
+    return [
+      { label: 'Home', link: '/' as const },
+      { label: 'Reports' },
+    ];
+  }
+
+  clearReport() {
+    this.selected.set(null);
+    this.result.set(null);
   }
 
   selectReport(item: ReportCatalogItem) {
@@ -391,6 +568,17 @@ export class ReportsPageComponent implements OnInit {
     this.run(key);
   }
 
+  readonly scheduleModal = signal(false);
+
+  openScheduleModal() {
+    this.error.set('');
+    this.scheduleModal.set(true);
+  }
+
+  closeScheduleModal() {
+    this.scheduleModal.set(false);
+  }
+
   createSchedule() {
     if (this.scheduleForm.invalid) {
       return;
@@ -412,6 +600,7 @@ export class ReportsPageComponent implements OnInit {
         next: (created) => {
           this.schedules.update((rows) => [created, ...rows]);
           this.loading.set(false);
+          this.closeScheduleModal();
         },
         error: (err) => {
           this.error.set(err?.error?.message ?? 'Schedule failed');
@@ -427,6 +616,33 @@ export class ReportsPageComponent implements OnInit {
   barWidth(value: number, series: ReportSeriesPoint[]) {
     const max = Math.max(...series.map((point) => point.value), 1);
     return Math.max((value / max) * 100, value > 0 ? 4 : 0);
+  }
+
+  humanize(key: string) {
+    return key
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .replace(/[_-]+/g, ' ')
+      .replace(/^./, (char) => char.toUpperCase());
+  }
+
+  columnsFor(rows: Array<Record<string, unknown>>): string[] {
+    const columns: string[] = [];
+    for (const row of rows) {
+      for (const key of Object.keys(row)) {
+        if (!columns.includes(key)) {
+          columns.push(key);
+        }
+      }
+    }
+    return columns;
+  }
+
+  cell(row: Record<string, unknown>, column: string): string {
+    const value = row[column];
+    if (value === null || value === undefined || value === '') {
+      return '—';
+    }
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
   }
 
   rowLabel(row: Record<string, unknown>) {

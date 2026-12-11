@@ -187,6 +187,29 @@ export class StaffAuthService {
     return { enabled: false };
   }
 
+  /** Issue a session for an already-authenticated staff user (e.g. passkey). */
+  async createSessionForUser(
+    tenantId: string,
+    userId: string,
+    meta?: { ip?: string; userAgent?: string },
+  ): Promise<LoginResponse> {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const users: Array<{
+      id: string;
+      email: string;
+      display_name: string;
+      status: string;
+    }> = await ds.query(
+      `SELECT id, email, display_name, status FROM staff_users WHERE id = $1`,
+      [userId],
+    );
+    const user = users[0];
+    if (!user || user.status !== 'active') {
+      throw new UnauthorizedException('User not found or inactive');
+    }
+    return this.issueSession(tenantId, user.id, user.email, user.display_name, meta);
+  }
+
   private async issueSession(
     tenantId: string,
     userId: string,
@@ -373,6 +396,7 @@ export class StaffAuthService {
       email,
       displayName,
       permissions: [...new Set(grants.map((grant) => grant.permission))].sort(),
+      oversightSurfaces: [],
     };
   }
 

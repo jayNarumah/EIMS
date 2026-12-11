@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { AuthUser, LoginResponse } from '@plentywise/contracts';
 import type { GrantTuple, ScopeType } from '@plentywise/authz';
 import { ControlDataSourceService } from '../control-plane/control-data-source.service';
+import { DEMO_OVERSIGHT_ORGS, DEMO_OVERSIGHT_USERS } from '../seed/demo-fixture';
 import { PlatformAuditService } from './platform-audit.service';
 import { hashPassword, verifyPassword } from './password.util';
 import type { PlatformActor } from './request-user';
@@ -29,6 +30,7 @@ export class PlatformAuthService implements OnModuleInit {
     }
     await this.controlDb.ensureInitialized();
     await this.ensureBootstrapAdmin();
+    await this.ensureZamfaraOversightAccounts();
   }
 
   async login(email: string, password: string, meta?: { ip?: string; userAgent?: string }): Promise<LoginResponse> {
@@ -75,7 +77,7 @@ export class PlatformAuthService implements OnModuleInit {
     return {
       accessToken: token,
       expiresAt: expiresAt.toISOString(),
-      user: this.toAuthUser(user.id, user.email, user.display_name, grants),
+      user: await this.toAuthUser(user.id, user.email, user.display_name, grants),
     };
   }
 
@@ -144,7 +146,58 @@ export class PlatformAuthService implements OnModuleInit {
   }
 
   async me(actor: PlatformActor): Promise<AuthUser> {
-    return this.toAuthUser(actor.id, actor.email, actor.displayName, actor.grants);
+    return await this.toAuthUser(actor.id, actor.email, actor.displayName, actor.grants);
+  }
+
+  /** Issue a session for an already-authenticated platform user (e.g. passkey). */
+  async createSessionForUser(
+    userId: string,
+    meta?: { ip?: string; userAgent?: string },
+  ): Promise<LoginResponse> {
+    const ds = await this.controlDb.getDataSource();
+    const users: Array<{
+      id: string;
+      email: string;
+      display_name: string;
+      status: string;
+    }> = await ds.query(
+      `SELECT id, email, display_name, status FROM platform_users WHERE id = $1`,
+      [userId],
+    );
+    const user = users[0];
+    if (!user || user.status !== 'active') {
+      throw new UnauthorizedException('User not found or inactive');
+    }
+
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = this.hashToken(token);
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+    const sessions: Array<{ id: string }> = await ds.query(
+      `
+      INSERT INTO platform_sessions (user_id, token_hash, expires_at, user_agent, ip)
+      VALUES (
+        $1, $2, $3, $4,
+        CASE WHEN $5::text IS NULL OR $5::text = '' THEN NULL ELSE $5::inet END
+      )
+      RETURNING id
+      `,
+      [user.id, tokenHash, expiresAt.toISOString(), meta?.userAgent ?? null, meta?.ip ?? null],
+    );
+
+    const grants = await this.loadGrants(user.id);
+    await this.audit.record({
+      actorId: user.id,
+      action: 'platform.auth.passkey_login',
+      resourceType: 'platform_user',
+      resourceId: user.id,
+      payload: { sessionId: sessions[0].id },
+    });
+
+    return {
+      accessToken: token,
+      expiresAt: expiresAt.toISOString(),
+      user: await this.toAuthUser(user.id, user.email, user.display_name, grants),
+    };
   }
 
   private async loadGrants(userId: string): Promise<GrantTuple[]> {
@@ -177,9 +230,35 @@ export class PlatformAuthService implements OnModuleInit {
     }));
   }
 
-  private toAuthUser(id: string, email: string, displayName: string, grants: GrantTuple[]): AuthUser {
+  private async toAuthUser(
+    id: string,
+    email: string,
+    displayName: string,
+    grants: GrantTuple[],
+  ): Promise<AuthUser> {
     const permissions = [...new Set(grants.map((grant) => grant.permission))].sort();
-    return { id, email, displayName, permissions };
+    const oversightSurfaces = await this.loadOversightSurfaces(id);
+    return { id, email, displayName, permissions, oversightSurfaces };
+  }
+
+  private async loadOversightSurfaces(userId: string): Promise<Array<'government' | 'ngo'>> {
+    const ds = await this.controlDb.getDataSource();
+    const rows: Array<{ org_type: string }> = await ds.query(
+      `
+      SELECT DISTINCT o.org_type
+      FROM oversight_organisations o
+      INNER JOIN oversight_org_members m ON m.organisation_id = o.id
+      WHERE m.platform_user_id = $1 AND o.active = TRUE
+      `,
+      [userId],
+    );
+    const surfaces: Array<'government' | 'ngo'> = [];
+    for (const row of rows) {
+      if (row.org_type === 'government' || row.org_type === 'ngo') {
+        surfaces.push(row.org_type);
+      }
+    }
+    return surfaces;
   }
 
   private hashToken(token: string): string {
@@ -241,5 +320,110 @@ export class PlatformAuthService implements OnModuleInit {
       `,
       [userId, roles[0].id],
     );
+  }
+
+  /** Seed MoE / UBEC / ZSUBEB / LGEA logins (local bootstrap password). */
+  private async ensureZamfaraOversightAccounts(): Promise<void> {
+    const password = process.env.PLATFORM_BOOTSTRAP_PASSWORD;
+    if (!password || password.length < 8) {
+      return;
+    }
+
+    const ds = await this.controlDb.getDataSource();
+    for (const org of DEMO_OVERSIGHT_ORGS) {
+      await ds.query(
+        `
+        INSERT INTO oversight_organisations (
+          org_type, code, name, jurisdiction_code, programme_code, active, hierarchy_rank
+        )
+        VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, TRUE, $6::int)
+        ON CONFLICT (code) DO UPDATE SET
+          name = EXCLUDED.name,
+          jurisdiction_code = EXCLUDED.jurisdiction_code,
+          programme_code = EXCLUDED.programme_code,
+          org_type = EXCLUDED.org_type,
+          hierarchy_rank = EXCLUDED.hierarchy_rank,
+          active = TRUE
+        `,
+        [org.orgType, org.code, org.name, org.jurisdictionCode, org.programmeCode, org.hierarchyRank],
+      );
+    }
+    for (const org of DEMO_OVERSIGHT_ORGS) {
+      if (!org.parentCode) {
+        await ds.query(
+          `UPDATE oversight_organisations SET parent_organisation_id = NULL WHERE code = $1`,
+          [org.code],
+        );
+        continue;
+      }
+      await ds.query(
+        `
+        UPDATE oversight_organisations child
+        SET parent_organisation_id = parent.id
+        FROM oversight_organisations parent
+        WHERE child.code = $1 AND parent.code = $2
+        `,
+        [org.code, org.parentCode],
+      );
+    }
+
+    const roles: Array<{ id: string }> = await ds.query(
+      `SELECT id FROM platform_roles WHERE code = 'oversight_officer'`,
+    );
+    const roleId = roles[0]?.id;
+    if (!roleId) {
+      this.logger.warn('oversight_officer role missing — run control migrations');
+      return;
+    }
+
+    const passwordHash = hashPassword(password);
+    for (const account of DEMO_OVERSIGHT_USERS) {
+      const existing: Array<{ id: string }> = await ds.query(
+        `SELECT id FROM platform_users WHERE lower(email) = lower($1)`,
+        [account.email],
+      );
+      let userId = existing[0]?.id as string | undefined;
+      if (!userId) {
+        const inserted: Array<{ id: string }> = await ds.query(
+          `
+          INSERT INTO platform_users (email, display_name, password_hash, status)
+          VALUES ($1, $2, $3, 'active')
+          RETURNING id
+          `,
+          [account.email.toLowerCase(), account.displayName, passwordHash],
+        );
+        userId = inserted[0].id;
+        this.logger.log(`Bootstrapped Zamfara oversight login ${account.email}`);
+      }
+
+      await ds.query(
+        `
+        INSERT INTO platform_user_roles (user_id, role_id, scope_type, scope_id)
+        SELECT $1, $2, 'institution', NULL
+        WHERE NOT EXISTS (
+          SELECT 1
+          FROM platform_user_roles
+          WHERE user_id = $1
+            AND role_id = $2
+            AND scope_type = 'institution'
+            AND scope_id IS NULL
+        )
+        `,
+        [userId, roleId],
+      );
+
+      for (const orgCode of account.orgCodes) {
+        await ds.query(
+          `
+          INSERT INTO oversight_org_members (organisation_id, platform_user_id)
+          SELECT o.id, $2::uuid
+          FROM oversight_organisations o
+          WHERE o.code = $1 AND o.active
+          ON CONFLICT DO NOTHING
+          `,
+          [orgCode, userId],
+        );
+      }
+    }
   }
 }

@@ -9,11 +9,9 @@ Education Intelligence & Management System — greenfield monorepo (v3.1 impleme
 ```text
 apps/api          NestJS control plane + tenant API
 apps/worker       BullMQ worker shell
-apps/landlord     Platform administration portal
+apps/landlord     Platform portal (tenancy + gov/NGO oversight)
 apps/school       School staff portal
 apps/family       Family portal
-apps/government   Jurisdiction oversight portal
-apps/ngo          Programme M&E portal
 packages/*        Shared contracts, authz, tenant-context, UI
 infra/            Docker compose, Dockerfiles, restore script, secrets dir
 docs/             ADRs + IMPLEMENTATION_STATUS.md
@@ -41,14 +39,70 @@ pnpm start:landlord     # http://localhost:4300
 |---------|------------|
 | API | http://localhost:3100 |
 | Worker | http://localhost:3101 |
-| Landlord | http://localhost:4300 |
+| Platform | http://localhost:4300 |
 | School | http://localhost:4301 |
 | Family | http://localhost:4302 |
-| Government | http://localhost:4303 |
-| NGO | http://localhost:4304 |
 | Postgres | localhost:5435 |
 | Redis | localhost:6381 |
 | MinIO / Mail | Optional — compose comments note erp/ ports when registry pulls fail |
+
+## Local login credentials
+
+Defaults from `.env.example` (`PLATFORM_BOOTSTRAP_*` / `TENANT_BOOTSTRAP_PASSWORD`). Change them in `.env` for anything beyond local use.
+
+| Portal | URL | How to sign in | Email | Password |
+|--------|-----|----------------|-------|----------|
+| Platform (Zamfara) | http://localhost:4300 | Agency login → `/gov` | see table below | `ChangeMeNow!` |
+| School | http://localhost:4301 | Tenant host + staff login | `admin@{slug}.school.local` | `ChangeMeNow!` |
+| Family | http://localhost:4302 | Tenant host + family login | Granted by school (`family.access.grant`) | Set at grant time |
+
+**Education agency logins** (Platform portal · hierarchy: Federal MoE → State MoE → UBEC → ZSUBEB → LGEA → Schools)
+
+| Agency | Email | Password |
+|--------|-------|----------|
+| Federal Ministry of Education | `fmoe@education.gov.ng` | `ChangeMeNow!` |
+| Zamfara State Ministry of Education | `moe@zamfara.edu.ng` | `ChangeMeNow!` |
+| UBEC — Zamfara Desk | `ubec@zamfara.edu.ng` | `ChangeMeNow!` |
+| ZSUBEB | `zsubeb@zamfara.edu.ng` | `ChangeMeNow!` |
+| Gusau LGEA | `gusau.lgea@zamfara.edu.ng` | `ChangeMeNow!` |
+| Kaura Namoda LGEA | `kaura.lgea@zamfara.edu.ng` | `ChangeMeNow!` |
+| Talata Mafara LGEA | `talata.lgea@zamfara.edu.ng` | `ChangeMeNow!` |
+| Educate Zamfara (NGO) | `educate@zamfara.edu.ng` | `ChangeMeNow!` |
+| Platform admin (schools) | `admin@plentywise.local` | `ChangeMeNow!` |
+
+**Passkeys (WebAuthn)**
+
+1. Open the portal on `http://localhost:…` (not `127.0.0.1` — RP ID is `WEBAUTHN_RP_ID=localhost`).
+2. Sign in with password, go to **Settings**, click **Add passkey**.
+3. Next visit, use **Sign in with passkey** (school still needs the tenant hostname first).
+
+**School notes**
+
+- After you provision a tenant with slug `acme`, use host `acme.school.plentywise.local` (or the hostname shown in landlord) and email `admin@acme.school.local`.
+- School/family portals send `X-Plentywise-Tenant-Host` (or the browser host) so the API can resolve the tenant DB.
+
+**Demo dataset (optional)**
+
+Set `SEED_DEMO_DATA=true` in `.env`, restart the API, then use tenant host `gusau-model.school.plentywise.local` on School (`http://localhost:4301`) and Family (`http://localhost:4302`). Password for all rows below is `ChangeMeNow!` (`TENANT_BOOTSTRAP_PASSWORD` / `PLATFORM_BOOTSTRAP_PASSWORD`).
+
+**School staff logins** (School portal · host `gusau-model.school.plentywise.local`)
+
+| Role | Email | Campus scope |
+|------|-------|--------------|
+| Bootstrap admin | `admin@gusau-model.school.local` | Institution |
+| Principal | `principal@gusau-model.school.local` | Institution |
+| Gusau campus admin | `gusau.admin@gusau-model.school.local` | Gusau Main Campus |
+| Kaura Namoda campus admin | `kaura.admin@gusau-model.school.local` | Kaura Namoda Campus |
+| Mathematics teacher | `teacher.math@gusau-model.school.local` | Gusau Main Campus |
+
+**Family logins** (Family portal · same tenant host)
+
+| Guardian | Email | Linked students |
+|----------|-------|-----------------|
+| Alhaji Musa Abdullahi | `musa.abdullahi@example.ng` | Fatima & Yusuf Abdullahi |
+| Ngozi Okonkwo | `ngozi.okonkwo@example.ng` | Blessing Okonkwo |
+
+The seeder is idempotent and refused when `NODE_ENV=production`.
 
 ## Scripts
 
@@ -58,25 +112,17 @@ pnpm start:landlord     # http://localhost:4300
 | `pnpm test` | Unit + isolation tests |
 | `pnpm build` | Build packages and apps |
 | `pnpm infra:up` / `infra:down` | Local infrastructure |
+| `pnpm start:api` / `start:worker` / `start:platform` (alias `start:landlord`) / `start:school` / `start:family` | Run services |
 
 ## Tenant hostnames
 
 Each school gets a platform subdomain automatically: `{slug}.{TENANT_BASE_DOMAIN}` (default `school.plentywise.local`).  
-Custom domains can be added on the landlord tenant page, verified via DNS TXT, then optionally set as primary. The subdomain remains a valid alternative host.
+Custom domains can be added on the landlord tenant page, verified via DNS TXT, issued SSL (`DOMAIN_SSL_MODE=local|acme`), then optionally set as primary. The subdomain remains a valid alternative host.
 
-## Local demo data
+## Payments & support access
 
-Set `SEED_DEMO_DATA=true` in `.env` and restart the API to provision a fictional walkthrough tenant:
-
-| Item | Value |
-|------|-------|
-| School | Al-Hikmah College |
-| Host / subdomain | `alhikmah.school.plentywise.local` (`{slug}.{TENANT_BASE_DOMAIN}`) |
-| Staff admin | `admin@alhikmah.school.local` (or `principal@alhikmah.school.local`) |
-| Family portal | `musa.abdullahi@example.ng` |
-| Password | `TENANT_BOOTSTRAP_PASSWORD` / `PLATFORM_BOOTSTRAP_PASSWORD` |
-
-The seeder is idempotent and refused when `NODE_ENV=production`.
+- **Paystack** keys default to the ECMS tenant branding test keys (override via `PAYSTACK_*` in `.env`). Fee checkout and payroll payouts call the live Paystack API; success is never simulated.
+- **Impersonation:** landlord users with `platform.tenants.impersonate` can open a time-limited school staff session from the tenant detail page (audited).
 
 ## Tenant restore
 
@@ -86,5 +132,4 @@ The seeder is idempotent and refused when `NODE_ENV=production`.
 
 ## Status
 
-See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
-# EIMS
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) and [docs/COMPLETION_REPORT.md](docs/COMPLETION_REPORT.md).

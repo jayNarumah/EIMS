@@ -22,6 +22,7 @@
     "@plentywise/authz": "workspace:*",
     "@plentywise/contracts": "workspace:*",
     "@plentywise/tenant-context": "workspace:*",
+    "@simplewebauthn/server": "^14.2.0",
     "bullmq": "^5.34.5",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",

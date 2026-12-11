@@ -56,11 +56,11 @@ export class ProvisioningService {
 
     const inserted: Array<{ id: string }> = await ds.query(
       `
-      INSERT INTO tenants (slug, display_name, status, plan_code)
-      VALUES ($1, $2, 'requested', $3)
+      INSERT INTO tenants (slug, display_name, status, plan_code, school_type)
+      VALUES ($1, $2, 'requested', $3, $4)
       RETURNING id
       `,
-      [slug, input.displayName, input.planCode],
+      [slug, input.displayName, input.planCode, input.schoolType ?? 'government'],
     );
     const tenantId = inserted[0].id as string;
 

@@ -1,0 +1,999 @@
+import { DecimalPipe } from '@angular/common';
+import { Component, Input, OnInit, inject, signal } from '@angular/core';
+import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { RouterLink } from '@angular/router';
+import {
+  CountMapComponent,
+  IconComponent,
+  PageHeaderComponent,
+  SkeletonComponent,
+  type CountMapPoint,
+} from '@plentywise/ui';
+import { API_BASE } from './api-base';
+import { AuthService } from './auth.service';
+
+interface OversightOrg {
+  id: string;
+  code: string;
+  name: string;
+  jurisdictionCode: string | null;
+  programmeCode?: string | null;
+  orgType?: string;
+  parentOrganisationId?: string | null;
+  hierarchyRank?: number;
+  directMember?: boolean;
+}
+
+interface DashboardSchoolRow {
+  schoolId: string;
+  schoolSlug: string;
+  schoolName: string;
+  jurisdictionCode?: string | null;
+  schoolType?: string | null;
+  students: number;
+  staff: number;
+  branches: number;
+  classes: number;
+  enrollments?: number;
+  attendanceEvents: number;
+  attendancePresent?: number;
+  attendanceLate?: number;
+  attendanceAbsent?: number;
+  presentRate: number;
+  feeInvoicedMinor?: number;
+  feeCollectedMinor: number;
+  feeOutstandingMinor?: number;
+  examResults: number;
+  examLocked?: number;
+  lmsCourses?: number;
+  lmsAssignments?: number;
+}
+
+interface JurisdictionRollup {
+  code: string;
+  name: string;
+  schools: number;
+  students: number;
+  staff: number;
+}
+
+interface SchoolTypeRollup {
+  code: string;
+  name: string;
+  schools: number;
+  students: number;
+  staff: number;
+}
+
+interface OversightDashboard {
+  orgType: 'government' | 'ngo';
+  generatedAt: string;
+  organisations: OversightOrg[];
+  metrics: {
+    schools: number;
+    students: number;
+    staff: number;
+    branches: number;
+    classes: number;
+    enrollments: number;
+    attendanceEvents: number;
+    attendancePresent: number;
+    attendanceLate?: number;
+    attendanceAbsent?: number;
+    feeInvoicedMinor: number;
+    feeCollectedMinor: number;
+    feeOutstandingMinor?: number;
+    examResults: number;
+    examLocked?: number;
+    lmsCourses: number;
+    lmsAssignments?: number;
+    governmentSchools?: number;
+    privateSchools?: number;
+    presentRate: number;
+    lateRate?: number;
+    absentRate?: number;
+    feeCollectionRate?: number;
+    pupilTeacherRatio?: number | null;
+    avgStudentsPerSchool?: number | null;
+  };
+  bySchool: DashboardSchoolRow[];
+  byJurisdiction?: JurisdictionRollup[];
+  bySchoolType?: SchoolTypeRollup[];
+}
+
+const SCHOOL_TYPE_LABELS: Record<string, string> = {
+  government: 'Government',
+  private: 'Private',
+  faith_based: 'Faith-based',
+  community: 'Community',
+  other: 'Other',
+};
+
+/** Fallback plane anchors when a jurisdiction is outside the Zamfara LGA set. */
+const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
+  NG: { x: 78, y: 18 },
+  'NG-ZA': { x: 50, y: 52 },
+  'NG-ZA-GUS': { x: 58, y: 58 },
+  'NG-ZA-KNM': { x: 54, y: 28 },
+  'NG-ZA-TMF': { x: 28, y: 36 },
+  unknown: { x: 70, y: 72 },
+};
+
+@Component({
+  selector: 'pw-oversight-dashboard',
+  standalone: true,
+  imports: [
+    ReactiveFormsModule,
+    PageHeaderComponent,
+    IconComponent,
+    SkeletonComponent,
+    CountMapComponent,
+    RouterLink,
+    DecimalPipe,
+  ],
+  styles: [
+    `
+      .pw-oversight-kpis {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 0.85rem;
+      }
+      @media (max-width: 1200px) {
+        .pw-oversight-kpis {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 720px) {
+        .pw-oversight-kpis {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      .pw-oversight-kpis .pw-kpi {
+        min-height: 5.25rem;
+        padding: 0.95rem 1rem;
+        box-shadow: none;
+      }
+      .pw-oversight-kpis .pw-kpi-copy strong {
+        font-size: 1.45rem;
+      }
+      .pw-oversight-kpis .pw-kpi-icon {
+        width: 2.4rem;
+        height: 2.4rem;
+        border-radius: 0.65rem;
+      }
+
+      .pw-dash-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem;
+        align-items: flex-end;
+      }
+
+      .pw-scope-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.5rem 0.85rem;
+        margin: 0;
+        padding: 0.75rem 1rem;
+        border-radius: var(--pw-radius-panel, 0.75rem);
+        background: var(--pw-elevated);
+        border: 1px solid var(--pw-separator);
+      }
+      .pw-scope-meta > .label {
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--pw-tertiary);
+      }
+      .pw-scope-meta .orgs {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.35rem 0.65rem;
+        font-size: 0.8125rem;
+        color: var(--pw-secondary);
+      }
+      .pw-scope-meta .orgs strong {
+        color: var(--pw-label);
+        font-weight: 650;
+      }
+      .pw-scope-meta .orgs .meta {
+        color: var(--pw-tertiary);
+      }
+
+      .pw-map-panel,
+      .pw-schools-panel,
+      .pw-dash-insights > .pw-panel {
+        box-shadow: none;
+      }
+
+      .pw-oversight-donut {
+        width: 132px;
+        height: 132px;
+        margin: 0.35rem auto 0;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        background: conic-gradient(
+          var(--pw-accent) 0 var(--rate),
+          var(--pw-fill) var(--rate) 100%
+        );
+      }
+      .pw-oversight-donut-hole {
+        width: 84px;
+        height: 84px;
+        border-radius: 999px;
+        background: var(--pw-elevated);
+        display: grid;
+        place-items: center;
+        text-align: center;
+        font-size: 0.72rem;
+        font-weight: 500;
+        color: var(--pw-tertiary);
+      }
+      .pw-oversight-donut-hole strong {
+        display: block;
+        font-family: var(--pw-font-display);
+        font-size: 1.35rem;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: var(--pw-label);
+        line-height: 1.1;
+      }
+
+      .pw-att-split {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.5rem;
+        margin-top: 1rem;
+      }
+      .pw-att-split article {
+        padding: 0.7rem 0.65rem;
+        border-radius: 0.65rem;
+        border: 1px solid var(--pw-separator);
+        background: var(--pw-fill);
+        text-align: center;
+      }
+      .pw-att-split span {
+        display: block;
+        font-size: 0.68rem;
+        color: var(--pw-tertiary);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        font-weight: 650;
+      }
+      .pw-att-split strong {
+        display: block;
+        margin-top: 0.2rem;
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: var(--pw-label);
+        font-variant-numeric: tabular-nums;
+      }
+      .pw-att-split em {
+        font-style: normal;
+        font-size: 0.72rem;
+        color: var(--pw-secondary);
+      }
+
+      .pw-fee-stack {
+        margin-top: 0.35rem;
+        display: grid;
+        gap: 0.85rem;
+      }
+      .pw-fee-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 0.75rem;
+        font-size: 0.84rem;
+      }
+      .pw-fee-row span {
+        color: var(--pw-secondary);
+      }
+      .pw-fee-row strong {
+        color: var(--pw-label);
+        font-variant-numeric: tabular-nums;
+        font-weight: 650;
+      }
+      .pw-fee-progress {
+        display: grid;
+        gap: 0.4rem;
+      }
+      .pw-fee-progress header {
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.75rem;
+        font-weight: 550;
+        color: var(--pw-tertiary);
+      }
+      .pw-oversight-bar-track {
+        height: 0.4rem;
+        border-radius: 999px;
+        background: var(--pw-fill);
+        overflow: hidden;
+        border: 1px solid var(--pw-separator);
+      }
+      .pw-oversight-bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--pw-accent);
+      }
+
+      .pw-type-list {
+        list-style: none;
+        margin: 0.25rem 0 0;
+        padding: 0;
+        display: grid;
+      }
+      .pw-type-list li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.75rem;
+        align-items: center;
+        font-size: 0.84rem;
+        padding: 0.7rem 0;
+        border-bottom: 1px solid var(--pw-separator);
+      }
+      .pw-type-list li:last-child {
+        border-bottom: 0;
+      }
+      .pw-type-list .name {
+        color: var(--pw-label);
+        font-weight: 600;
+      }
+      .pw-type-list .detail {
+        display: block;
+        margin-top: 0.1rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--pw-tertiary);
+      }
+      .pw-type-list strong {
+        color: var(--pw-label);
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .pw-stat-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.84rem;
+      }
+      .pw-stat-table th,
+      .pw-stat-table td {
+        text-align: left;
+        padding: 0.7rem 0.55rem;
+        border-bottom: 1px solid var(--pw-separator);
+        vertical-align: middle;
+      }
+      .pw-stat-table tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      .pw-stat-table tbody tr:hover td {
+        background: var(--pw-fill);
+      }
+      .pw-stat-table th {
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--pw-tertiary);
+        border-bottom-color: color-mix(in srgb, var(--pw-separator) 70%, var(--pw-tertiary));
+      }
+      .pw-stat-table td.num,
+      .pw-stat-table th.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .pw-school-name {
+        color: var(--pw-label);
+        font-weight: 650;
+      }
+      .pw-school-slug {
+        color: var(--pw-tertiary);
+        font-size: 0.74rem;
+        margin-top: 0.1rem;
+      }
+      .pw-rate-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 3.25rem;
+        padding: 0.2rem 0.45rem;
+        border-radius: 999px;
+        font-size: 0.75rem;
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+        background: var(--pw-fill);
+        color: var(--pw-secondary);
+      }
+      .pw-rate-pill[data-tone='good'] {
+        background: var(--pw-positive-bg);
+        color: var(--pw-positive-fg);
+      }
+      .pw-rate-pill[data-tone='warn'] {
+        background: var(--pw-warning-bg);
+        color: var(--pw-warning-fg);
+      }
+      .pw-rate-pill[data-tone='bad'] {
+        background: var(--pw-danger-bg);
+        color: var(--pw-danger);
+      }
+      .pw-table-scroll {
+        overflow-x: auto;
+        margin: 0 -0.15rem;
+      }
+
+      .pw-dash-insights {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.85rem;
+        align-items: stretch;
+      }
+      .pw-dash-insights > .pw-panel {
+        height: 100%;
+        min-height: 0;
+        box-sizing: border-box;
+      }
+      @media (max-width: 960px) {
+        .pw-dash-insights {
+          grid-template-columns: 1fr;
+        }
+      }
+    `,
+  ],
+  template: `
+    <div class="pw-page">
+      <pw-page-header
+        [brand]="brand"
+        [crumbs]="breadcrumbCrumbs"
+        [title]="title"
+        [subtitle]="subtitle"
+      >
+        <div class="pw-dash-actions">
+          <form class="pw-filter-inline" [formGroup]="filters" aria-label="Report period">
+            <label class="pw-field">
+              <span>From</span>
+              <input type="date" formControlName="from" (change)="reloadDashboard()" />
+            </label>
+            <label class="pw-field">
+              <span>To</span>
+              <input type="date" formControlName="to" (change)="reloadDashboard()" />
+            </label>
+          </form>
+          <a class="pw-button pw-button-primary" [routerLink]="generateReportLink">Generate report</a>
+          @if (canExport()) {
+            <button
+              type="button"
+              class="pw-button pw-button-secondary"
+              [disabled]="exportingDashboard() || loadingDashboard() || !dashboard()"
+              (click)="exportDashboard()"
+            >
+              {{ exportingDashboard() ? 'Exporting…' : 'Export CSV' }}
+            </button>
+          }
+        </div>
+      </pw-page-header>
+
+      @if (error()) {
+        <p class="pw-banner" role="alert">{{ error() }}</p>
+      }
+
+      <div
+        class="pw-scope-meta"
+        [attr.aria-label]="audience === 'government' ? 'Managed organisations' : 'Bound programmes'"
+      >
+        <span class="label">{{ audience === 'government' ? 'Jurisdiction' : 'Programme' }}</span>
+        <div class="orgs">
+          @for (org of orgs(); track org.id; let last = $last) {
+            <strong>{{ org.name }}</strong>
+            <span class="meta">
+              {{ org.code }} ·
+              {{ audience === 'government' ? org.jurisdictionCode || '—' : org.programmeCode || '—' }}
+              @if (org.directMember === false) {
+                · managed
+              }
+            </span>
+            @if (!last) {
+              <span class="meta" aria-hidden="true">·</span>
+            }
+          } @empty {
+            <span class="meta">
+              @if (audience === 'government') {
+                No organisation bound to this account yet.
+              } @else {
+                No programme bound to this account yet.
+              }
+            </span>
+          }
+        </div>
+      </div>
+
+      @if (loadingDashboard()) {
+        <div [attr.aria-busy]="true">
+          <pw-skeleton preset="dashboard" />
+        </div>
+      } @else if (dashboard()) {
+        @if (dashboard(); as board) {
+        <section class="pw-kpi-grid pw-oversight-kpis" aria-label="Summary">
+          <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="building" /></span>
+            <div class="pw-kpi-copy">
+              <span>Schools</span>
+              <strong>{{ board.metrics.schools | number }}</strong>
+              <em>
+                {{ (board.metrics.governmentSchools || 0) | number }} gov ·
+                {{ (board.metrics.privateSchools || 0) | number }} private
+              </em>
+            </div>
+          </article>
+          <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
+            <div class="pw-kpi-copy">
+              <span>Students</span>
+              <strong>{{ board.metrics.students | number }}</strong>
+              <em>{{ board.metrics.enrollments | number }} enrolments</em>
+            </div>
+          </article>
+          <article class="pw-kpi" data-tone="amber">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
+            <div class="pw-kpi-copy">
+              <span>Staff</span>
+              <strong>{{ board.metrics.staff | number }}</strong>
+              <em>PTR {{ board.metrics.pupilTeacherRatio ?? '—' }}</em>
+            </div>
+          </article>
+          <article class="pw-kpi" data-tone="violet">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Present rate</span>
+              <strong>{{ board.metrics.presentRate }}%</strong>
+              <em>{{ board.metrics.attendanceEvents | number }} events</em>
+            </div>
+          </article>
+          <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="card" /></span>
+            <div class="pw-kpi-copy">
+              <span>Fees collected</span>
+              <strong>{{ formatMoney(board.metrics.feeCollectedMinor) }}</strong>
+              <em>{{ board.metrics.feeCollectionRate ?? feeCollectionPct(board) }}% of invoiced</em>
+            </div>
+          </article>
+          <article class="pw-kpi" data-tone="rose">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="book" /></span>
+            <div class="pw-kpi-copy">
+              <span>Exam results</span>
+              <strong>{{ board.metrics.examResults | number }}</strong>
+              <em>{{ (board.metrics.examLocked || 0) | number }} locked</em>
+            </div>
+          </article>
+        </section>
+
+        <section class="pw-panel pw-map-panel" aria-label="Jurisdiction map">
+          <header class="pw-panel-head">
+            <div>
+              <h2>{{ audience === 'government' ? 'Enrolment by LGA' : 'Enrolment by area' }}</h2>
+              <p>
+                {{
+                  audience === 'government'
+                    ? 'Student counts across local government areas in scope'
+                    : 'Student counts by linked school jurisdictions'
+                }}
+              </p>
+            </div>
+            <span class="pw-pill">{{ jurisdictionMapPoints(board).length }} regions</span>
+          </header>
+          <pw-count-map
+            [points]="jurisdictionMapPoints(board)"
+            [ariaLabel]="audience === 'government' ? 'Zamfara choropleth of student counts by LGA' : 'Map of student counts by area'"
+            tone="green"
+            countUnit="Enrolment"
+            [rankTitle]="audience === 'government' ? 'Top LGAs' : 'Top areas'"
+            [mapTitle]="audience === 'government' ? 'Zamfara State' : ''"
+            [showZeros]="true"
+            [mapVariant]="audience === 'government' ? 'zamfara' : 'plane'"
+          />
+        </section>
+
+        <div class="pw-dash-insights" aria-label="Operational detail">
+          <section class="pw-panel">
+            <header class="pw-panel-head">
+              <div>
+                <h2>Attendance</h2>
+                <p>Present, late and absent in period</p>
+              </div>
+            </header>
+            <div class="pw-oversight-donut" [style.--rate]="board.metrics.presentRate + '%'">
+              <div class="pw-oversight-donut-hole">
+                <strong>{{ board.metrics.presentRate }}%</strong>
+                Present
+              </div>
+            </div>
+            <div class="pw-att-split" aria-label="Attendance breakdown">
+              <article>
+                <span>Present</span>
+                <strong>{{ board.metrics.attendancePresent | number }}</strong>
+                <em>{{ board.metrics.presentRate }}%</em>
+              </article>
+              <article>
+                <span>Late</span>
+                <strong>{{ (board.metrics.attendanceLate || 0) | number }}</strong>
+                <em>{{ board.metrics.lateRate || 0 }}%</em>
+              </article>
+              <article>
+                <span>Absent</span>
+                <strong>{{ (board.metrics.attendanceAbsent || 0) | number }}</strong>
+                <em>{{ board.metrics.absentRate || 0 }}%</em>
+              </article>
+            </div>
+          </section>
+
+          <section class="pw-panel">
+            <header class="pw-panel-head">
+              <div>
+                <h2>Fee collection</h2>
+                <p>Invoiced, collected and outstanding</p>
+              </div>
+            </header>
+            <div class="pw-fee-stack">
+              <div class="pw-fee-row">
+                <span>Collected</span>
+                <strong>{{ formatMoney(board.metrics.feeCollectedMinor) }}</strong>
+              </div>
+              <div class="pw-fee-row">
+                <span>Invoiced</span>
+                <strong>{{ formatMoney(board.metrics.feeInvoicedMinor) }}</strong>
+              </div>
+              <div class="pw-fee-row">
+                <span>Outstanding</span>
+                <strong>{{ formatMoney(feeOutstanding(board)) }}</strong>
+              </div>
+              <div class="pw-fee-progress">
+                <header>
+                  <span>Collection rate</span>
+                  <span>{{ feeCollectionPct(board) }}%</span>
+                </header>
+                <div class="pw-oversight-bar-track">
+                  <div class="pw-oversight-bar-fill" [style.width.%]="feeCollectionPct(board)"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="pw-panel">
+            <header class="pw-panel-head">
+              <div>
+                <h2>Schools by type</h2>
+                <p>Ownership mix in scope</p>
+              </div>
+            </header>
+            @if (schoolTypeRows(board).length) {
+              <ul class="pw-type-list">
+                @for (row of schoolTypeRows(board); track row.code) {
+                  <li>
+                    <div>
+                      <span class="name">{{ row.name }}</span>
+                      <span class="detail">{{ row.schools | number }} schools · {{ row.staff | number }} staff</span>
+                    </div>
+                    <strong>{{ row.students | number }}</strong>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="pw-hint">Types appear once schools are in scope.</p>
+            }
+          </section>
+        </div>
+
+        <section class="pw-panel pw-schools-panel" aria-label="Schools in scope">
+          <header class="pw-panel-head">
+            <div>
+              <h2>Schools in scope</h2>
+              <p>Enrolment, staffing and attendance by institution</p>
+            </div>
+            <span class="pw-pill">{{ board.bySchool.length }}</span>
+          </header>
+          @if (board.bySchool.length) {
+            <div class="pw-table-scroll">
+              <table class="pw-stat-table">
+                <thead>
+                  <tr>
+                    <th>School</th>
+                    <th>Type</th>
+                    <th class="num">Students</th>
+                    <th class="num">Staff</th>
+                    <th class="num">Present</th>
+                    <th class="num">Fees collected</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of board.bySchool; track row.schoolId) {
+                    <tr>
+                      <td>
+                        <div class="pw-school-name">{{ row.schoolName }}</div>
+                        <div class="pw-school-slug">{{ row.schoolSlug }}</div>
+                      </td>
+                      <td>{{ schoolTypeLabel(row.schoolType) }}</td>
+                      <td class="num">{{ row.students | number }}</td>
+                      <td class="num">{{ row.staff | number }}</td>
+                      <td class="num">
+                        <span class="pw-rate-pill" [attr.data-tone]="presentTone(row.presentRate)">
+                          {{ row.presentRate }}%
+                        </span>
+                      </td>
+                      <td class="num">{{ formatMoney(row.feeCollectedMinor) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <div class="pw-result-empty pw-result-empty-compact">
+              <strong>No scoped schools</strong>
+              <p>Bind schools to this organisation to see jurisdiction aggregates.</p>
+            </div>
+          }
+        </section>
+        }
+      } @else if (!error()) {
+        <pw-skeleton preset="dashboard" />
+      }
+    </div>
+  `,
+})
+export class OversightDashboardComponent implements OnInit {
+  @Input({ required: true }) audience!: 'government' | 'ngo';
+  @Input({ required: true }) brand!: string;
+  @Input({ required: true }) title!: string;
+  @Input({ required: true }) subtitle!: string;
+
+  private readonly http = inject(HttpClient);
+  private readonly fb = inject(FormBuilder);
+  private readonly auth = inject(AuthService);
+
+  readonly orgs = signal<OversightOrg[]>([]);
+  readonly dashboard = signal<OversightDashboard | null>(null);
+  readonly loadingDashboard = signal(true);
+  readonly exportingDashboard = signal(false);
+  readonly error = signal<string | null>(null);
+
+  readonly filters = this.fb.nonNullable.group({
+    from: [''],
+    to: [''],
+  });
+
+  get breadcrumbCrumbs() {
+    return [
+      { label: 'Home', link: '/' },
+      { label: this.audience === 'government' ? 'Government' : 'NGO' },
+    ];
+  }
+
+  ngOnInit() {
+    this.http.get<OversightOrg[]>(`${API_BASE}/platform/oversight/me/organisations`).subscribe({
+      next: (rows) =>
+        this.orgs.set(rows.filter((row) => !row.orgType || row.orgType === this.audience)),
+      error: () => this.orgs.set([]),
+    });
+    this.reloadDashboard();
+  }
+
+  reloadDashboard() {
+    this.loadingDashboard.set(true);
+    this.http
+      .get<OversightDashboard>(`${API_BASE}/platform/reports/oversight/${this.audience}/dashboard`, {
+        params: this.queryParams(),
+      })
+      .subscribe({
+        next: (data) => {
+          this.dashboard.set(data);
+          this.loadingDashboard.set(false);
+        },
+        error: (err) => {
+          this.loadingDashboard.set(false);
+          this.error.set(err?.error?.message ?? 'Failed to load dashboard');
+        },
+      });
+  }
+
+  get generateReportLink() {
+    return this.audience === 'government' ? '/gov/reports' : '/ngo/reports';
+  }
+
+  canExport() {
+    return this.auth.hasPermission('oversight.reports.export');
+  }
+
+  exportDashboard() {
+    if (!this.canExport() || this.exportingDashboard()) {
+      return;
+    }
+    this.exportingDashboard.set(true);
+    this.http
+      .get(`${API_BASE}/platform/reports/oversight/${this.audience}/dashboard`, {
+        params: this.queryParams('csv'),
+        responseType: 'blob',
+      })
+      .subscribe({
+        next: (blob) => {
+          this.exportingDashboard.set(false);
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          const stamp = new Date().toISOString().slice(0, 10);
+          anchor.href = url;
+          anchor.download = `oversight-${this.audience}-dashboard-${stamp}.csv`;
+          anchor.click();
+          URL.revokeObjectURL(url);
+        },
+        error: (err) => {
+          this.exportingDashboard.set(false);
+          this.error.set(err?.error?.message ?? 'Dashboard export failed');
+        },
+      });
+  }
+
+  schoolTypeLabel(code?: string | null) {
+    if (!code) {
+      return 'Unclassified';
+    }
+    return SCHOOL_TYPE_LABELS[code] || code;
+  }
+
+  schoolTypeRows(board: OversightDashboard): SchoolTypeRollup[] {
+    if (board.bySchoolType?.length) {
+      return board.bySchoolType;
+    }
+    const buckets = new Map<string, SchoolTypeRollup>();
+    for (const row of board.bySchool) {
+      const code = row.schoolType || 'other';
+      const existing = buckets.get(code) ?? {
+        code,
+        name: this.schoolTypeLabel(code),
+        schools: 0,
+        students: 0,
+        staff: 0,
+      };
+      existing.schools += 1;
+      existing.students += row.students;
+      existing.staff += row.staff;
+      buckets.set(code, existing);
+    }
+    return [...buckets.values()].sort((a, b) => b.schools - a.schools || b.students - a.students);
+  }
+
+  jurisdictionMapPoints(board: OversightDashboard): CountMapPoint[] {
+    const rollup = new Map<string, JurisdictionRollup>();
+    const seed =
+      board.byJurisdiction?.length
+        ? board.byJurisdiction
+        : this.fallbackJurisdictionRollup(board.bySchool);
+    for (const row of seed) {
+      rollup.set(row.code, { ...row });
+    }
+
+    for (const org of board.organisations ?? this.orgs()) {
+      const code = org.jurisdictionCode;
+      if (!code || code === 'NG') {
+        continue;
+      }
+      if (!rollup.has(code)) {
+        rollup.set(code, {
+          code,
+          name: this.jurisdictionLabel(code, org.name),
+          schools: 0,
+          students: 0,
+          staff: 0,
+        });
+      }
+    }
+
+    return [...rollup.values()]
+      .sort((a, b) => b.students - a.students || a.name.localeCompare(b.name))
+      .map((row, index) => {
+        const anchor = JURISDICTION_MAP_ANCHORS[row.code] ?? {
+          x: 28 + ((index * 17) % 55),
+          y: 30 + ((index * 13) % 45),
+        };
+        return {
+          id: row.code,
+          label: row.name,
+          count: row.students,
+          x: anchor.x,
+          y: anchor.y,
+          pinLabel: this.jurisdictionPinLabel(row.code, row.name),
+          detail: `${row.schools} school${row.schools === 1 ? '' : 's'} · ${row.staff} staff`,
+        };
+      });
+  }
+
+  private jurisdictionLabel(code: string, fallback: string) {
+    const labels: Record<string, string> = {
+      'NG-ZA': 'Zamfara State',
+      'NG-ZA-GUS': 'Gusau LGA',
+      'NG-ZA-KNM': 'Kaura Namoda LGA',
+      'NG-ZA-TMF': 'Talata Mafara LGA',
+    };
+    return labels[code] || fallback;
+  }
+
+  private jurisdictionPinLabel(code: string, name: string) {
+    const pins: Record<string, string> = {
+      'NG-ZA': 'Zamfara',
+      'NG-ZA-GUS': 'Gusau',
+      'NG-ZA-KNM': 'Kaura',
+      'NG-ZA-TMF': 'Talata',
+    };
+    return pins[code] || name.split(/\s+/)[0];
+  }
+
+  private fallbackJurisdictionRollup(schools: DashboardSchoolRow[]): JurisdictionRollup[] {
+    const buckets = new Map<string, JurisdictionRollup>();
+    for (const school of schools) {
+      const code = school.jurisdictionCode || 'unknown';
+      const existing = buckets.get(code) ?? {
+        code,
+        name: code === 'unknown' ? 'Unassigned' : code,
+        schools: 0,
+        students: 0,
+        staff: 0,
+      };
+      existing.schools += 1;
+      existing.students += school.students;
+      existing.staff += school.staff;
+      buckets.set(code, existing);
+    }
+    return [...buckets.values()].sort((a, b) => b.students - a.students);
+  }
+
+  feeCollectionPct(board: OversightDashboard) {
+    if (!board.metrics.feeInvoicedMinor) {
+      return 0;
+    }
+    return Math.round((board.metrics.feeCollectedMinor / board.metrics.feeInvoicedMinor) * 1000) / 10;
+  }
+
+  feeOutstanding(board: OversightDashboard) {
+    return (
+      board.metrics.feeOutstandingMinor ??
+      Math.max(board.metrics.feeInvoicedMinor - board.metrics.feeCollectedMinor, 0)
+    );
+  }
+
+  presentTone(rate: number): 'good' | 'warn' | 'bad' | null {
+    if (rate >= 85) {
+      return 'good';
+    }
+    if (rate >= 70) {
+      return 'warn';
+    }
+    if (rate > 0) {
+      return 'bad';
+    }
+    return null;
+  }
+
+  formatMoney(amountMinor: number) {
+    return new Intl.NumberFormat('en-NG', {
+      style: 'currency',
+      currency: 'NGN',
+      maximumFractionDigits: 0,
+    }).format(amountMinor / 100);
+  }
+
+  private queryParams(format: 'json' | 'csv' = 'json') {
+    const value = this.filters.getRawValue();
+    let params = new HttpParams().set('format', format);
+    if (value.from) {
+      params = params.set('from', value.from);
+    }
+    if (value.to) {
+      params = params.set('to', value.to);
+    }
+    return params;
+  }
+}

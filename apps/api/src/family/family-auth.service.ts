@@ -68,6 +68,7 @@ export class FamilyAuthService {
         email: user.email,
         displayName: user.display_name,
         permissions: ['family.children.view'],
+        oversightSurfaces: [],
       },
     };
   }
@@ -132,6 +133,7 @@ export class FamilyAuthService {
       email: actor.email,
       displayName: actor.displayName,
       permissions: ['family.children.view'],
+      oversightSurfaces: [],
     };
   }
 

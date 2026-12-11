@@ -1,5 +1,5 @@
 import { shouldRunDemoSeed } from './seed-gate';
-import { DEMO_OVERSIGHT_ORGS, DEMO_TENANT } from './demo-fixture';
+import { DEMO_OVERSIGHT_ORGS, DEMO_OVERSIGHT_USERS, DEMO_TENANT } from './demo-fixture';
 
 describe('shouldRunDemoSeed', () => {
   it('never runs in production', () => {
@@ -34,9 +34,30 @@ describe('shouldRunDemoSeed', () => {
 });
 
 describe('demo fixtures', () => {
-  it('uses realistic alhikmah / oversight codes', () => {
-    expect(DEMO_TENANT.slug).toBe('alhikmah');
-    expect(DEMO_OVERSIGHT_ORGS.map((o) => o.code)).toEqual(['kd-subeb', 'educate-north']);
-    expect(DEMO_OVERSIGHT_ORGS[0].name).toContain('Kaduna');
+  it('scopes demo data to Zamfara oversight hierarchy', () => {
+    expect(DEMO_TENANT.slug).toBe('gusau-model');
+    expect(DEMO_TENANT.jurisdictionCode).toBe('NG-ZA');
+    expect(DEMO_OVERSIGHT_ORGS.map((o) => o.code)).toEqual([
+      'fmoe',
+      'moe-zamfara',
+      'ubec-zamfara',
+      'zsubeb',
+      'lgea-gusau',
+      'lgea-kaura-namoda',
+      'lgea-talata-mafara',
+      'educate-zamfara',
+    ]);
+    expect(DEMO_OVERSIGHT_ORGS.find((o) => o.code === 'moe-zamfara')?.name).toContain(
+      'Ministry of Education',
+    );
+    expect(DEMO_OVERSIGHT_ORGS.find((o) => o.code === 'ubec-zamfara')?.parentCode).toBe(
+      'moe-zamfara',
+    );
+    expect(DEMO_OVERSIGHT_ORGS.find((o) => o.code === 'zsubeb')?.parentCode).toBe('ubec-zamfara');
+    expect(DEMO_OVERSIGHT_ORGS.find((o) => o.code === 'lgea-gusau')?.parentCode).toBe('zsubeb');
+    expect(DEMO_OVERSIGHT_USERS.map((u) => u.agency)).toContain('Federal MoE');
+    expect(DEMO_OVERSIGHT_USERS.map((u) => u.agency)).toContain('State MoE');
+    expect(DEMO_OVERSIGHT_USERS.map((u) => u.agency)).toContain('UBEC');
+    expect(DEMO_OVERSIGHT_USERS.map((u) => u.agency)).toContain('ZSUBEB');
   });
 });

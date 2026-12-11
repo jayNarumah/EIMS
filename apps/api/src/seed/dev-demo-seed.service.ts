@@ -8,7 +8,7 @@ import {
   DEMO_BRANCHES,
   DEMO_CLASSES,
   DEMO_CLASS_GROUPS,
-  DEMO_FAMILY_USER,
+  DEMO_FAMILY_USERS,
   DEMO_FEE_STRUCTURES,
   DEMO_INVENTORY,
   DEMO_INVOICES,
@@ -60,6 +60,7 @@ export class DevDemoSeedService implements OnModuleInit {
     const ds = await this.controlDb.getDataSource();
     for (const org of DEMO_OVERSIGHT_ORGS) {
       for (const legacy of org.legacyCodes) {
+        // Rename legacy codes only when the target code is free (idempotent re-seed).
         await ds.query(
           `
           UPDATE oversight_organisations
@@ -68,31 +69,69 @@ export class DevDemoSeedService implements OnModuleInit {
               jurisdiction_code = $4,
               programme_code = $5,
               org_type = $6,
+              hierarchy_rank = $7,
               active = TRUE
           WHERE code = $1
+            AND NOT EXISTS (
+              SELECT 1 FROM oversight_organisations existing WHERE existing.code = $2
+            )
           `,
-          [legacy, org.code, org.name, org.jurisdictionCode, org.programmeCode, org.orgType],
+          [
+            legacy,
+            org.code,
+            org.name,
+            org.jurisdictionCode,
+            org.programmeCode,
+            org.orgType,
+            org.hierarchyRank,
+          ],
         );
       }
       await ds.query(
         `
-        INSERT INTO oversight_organisations (org_type, code, name, jurisdiction_code, programme_code, active)
-        VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, TRUE)
+        INSERT INTO oversight_organisations (
+          org_type, code, name, jurisdiction_code, programme_code, active, hierarchy_rank
+        )
+        VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, TRUE, $6::int)
         ON CONFLICT (code) DO UPDATE SET
           name = EXCLUDED.name,
           jurisdiction_code = EXCLUDED.jurisdiction_code,
           programme_code = EXCLUDED.programme_code,
           org_type = EXCLUDED.org_type,
+          hierarchy_rank = EXCLUDED.hierarchy_rank,
           active = TRUE
         `,
-        [org.orgType, org.code, org.name, org.jurisdictionCode, org.programmeCode],
+        [org.orgType, org.code, org.name, org.jurisdictionCode, org.programmeCode, org.hierarchyRank],
+      );
+    }
+
+    for (const org of DEMO_OVERSIGHT_ORGS) {
+      if (!org.parentCode) {
+        await ds.query(
+          `UPDATE oversight_organisations SET parent_organisation_id = NULL WHERE code = $1`,
+          [org.code],
+        );
+        continue;
+      }
+      await ds.query(
+        `
+        UPDATE oversight_organisations child
+        SET parent_organisation_id = parent.id
+        FROM oversight_organisations parent
+        WHERE child.code = $1 AND parent.code = $2
+        `,
+        [org.code, org.parentCode],
       );
     }
   }
 
   private async linkOversightScopes(tenantId: string): Promise<void> {
     const ds = await this.controlDb.getDataSource();
-    for (const org of DEMO_OVERSIGHT_ORGS) {
+    // Demo school sits in Gusau — bind at LGEA (+ NGO). Parents inherit via hierarchy.
+    const codes = DEMO_OVERSIGHT_ORGS.filter((org) => org.scopesSchools)
+      .map((org) => org.code)
+      .filter((code) => code === 'lgea-gusau' || code === 'educate-zamfara');
+    for (const code of codes) {
       await ds.query(
         `
         INSERT INTO oversight_org_tenant_scopes (organisation_id, tenant_id)
@@ -101,9 +140,19 @@ export class DevDemoSeedService implements OnModuleInit {
         WHERE o.code = $1
         ON CONFLICT DO NOTHING
         `,
-        [org.code, tenantId],
+        [code, tenantId],
       );
     }
+    await ds.query(
+      `
+      DELETE FROM oversight_org_tenant_scopes s
+      USING oversight_organisations o
+      WHERE s.organisation_id = o.id
+        AND s.tenant_id = $1::uuid
+        AND o.code IN ('fmoe', 'moe-zamfara', 'ubec-zamfara', 'zsubeb')
+      `,
+      [tenantId],
+    );
   }
 
   private async ensureDemoTenant(): Promise<{ id: string; slug: string }> {
@@ -115,8 +164,21 @@ export class DevDemoSeedService implements OnModuleInit {
     if (existing[0]) {
       if (existing[0].status !== 'active') {
         this.logger.warn(
-          `Demo tenant ${DEMO_TENANT.slug} exists with status ${existing[0].status}; seeding operational data if DB is ready`,
+          `Demo tenant ${DEMO_TENANT.slug} exists with status ${existing[0].status}; retrying provision`,
         );
+        const recovered = await this.provisioning.retryTenant(existing[0].id);
+        return { id: recovered.id, slug: recovered.slug };
+      }
+      const registry: Array<{ id: string }> = await ds.query(
+        `SELECT id::text AS id FROM tenant_database_registry WHERE tenant_id = $1::uuid`,
+        [existing[0].id],
+      );
+      if (!registry[0]) {
+        this.logger.warn(
+          `Demo tenant ${DEMO_TENANT.slug} is active without a DB registry; retrying provision`,
+        );
+        const recovered = await this.provisioning.retryTenant(existing[0].id);
+        return { id: recovered.id, slug: recovered.slug };
       }
       return { id: existing[0].id, slug: existing[0].slug };
     }
@@ -125,6 +187,7 @@ export class DevDemoSeedService implements OnModuleInit {
       slug: DEMO_TENANT.slug,
       displayName: DEMO_TENANT.displayName,
       planCode: DEMO_TENANT.planCode,
+      schoolType: DEMO_TENANT.schoolType,
     });
     return { id: created.id, slug: created.slug };
   }
@@ -132,6 +195,8 @@ export class DevDemoSeedService implements OnModuleInit {
   private async seedTenant(tenantId: string): Promise<void> {
     const ds = await this.tenantRuntime.getDataSource(tenantId);
     await this.ensureJurisdictionSetting(ds);
+    await this.ensureSchoolTypeSetting(ds);
+    await this.ensureControlSchoolType(tenantId);
     const branchIds = await this.ensureBranches(ds);
     const sessionId = await this.ensureSession(ds);
     await this.ensureTerms(ds, sessionId);
@@ -153,6 +218,58 @@ export class DevDemoSeedService implements OnModuleInit {
     await this.ensureInvoices(ds, branchIds, students);
     await this.ensureGeofences(ds, branchIds);
     await this.ensureInventory(ds, branchIds);
+  }
+
+  private async ensureControlSchoolType(tenantId: string): Promise<void> {
+    const control = await this.controlDb.getDataSource();
+    try {
+      await control.query(
+        `
+        UPDATE tenants
+        SET school_type = $2, updated_at = NOW()
+        WHERE id = $1::uuid
+          AND (school_type IS DISTINCT FROM $2)
+        `,
+        [tenantId, DEMO_TENANT.schoolType],
+      );
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (!/school_type/.test(text)) {
+        throw error;
+      }
+      // Control migration V013 not applied yet.
+    }
+  }
+
+  private async ensureSchoolTypeSetting(ds: DataSource): Promise<void> {
+    try {
+      await ds.query(
+        `
+        INSERT INTO settings (key, scope_type, value_json, value_type)
+        SELECT 'organization.school_type', 'tenant', to_jsonb($1::text), 'string'
+        WHERE NOT EXISTS (
+          SELECT 1 FROM settings
+          WHERE key = 'organization.school_type' AND scope_type = 'tenant' AND is_active
+        )
+        `,
+        [DEMO_TENANT.schoolType],
+      );
+      await ds.query(
+        `
+        UPDATE settings
+        SET value_json = to_jsonb($1::text), updated_at = NOW()
+        WHERE key = 'organization.school_type'
+          AND scope_type = 'tenant'
+          AND is_active
+        `,
+        [DEMO_TENANT.schoolType],
+      );
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (!/organization\.school_type|settings/.test(text)) {
+        throw error;
+      }
+    }
   }
 
   private async ensureJurisdictionSetting(ds: DataSource): Promise<void> {
@@ -183,11 +300,52 @@ export class DevDemoSeedService implements OnModuleInit {
   private async ensureBranches(ds: DataSource): Promise<Map<string, string>> {
     const map = new Map<string, string>();
     for (const branch of DEMO_BRANCHES) {
+      for (const legacy of 'legacyCodes' in branch ? branch.legacyCodes : []) {
+        await ds.query(
+          `
+          UPDATE branches
+          SET code = $2,
+              name = $3,
+              address_line = $4,
+              city = $5,
+              state_code = $6,
+              updated_at = NOW()
+          WHERE code = $1
+            AND NOT EXISTS (SELECT 1 FROM branches WHERE code = $2)
+          `,
+          [
+            legacy,
+            branch.code,
+            branch.name,
+            branch.addressLine,
+            branch.city,
+            branch.stateCode,
+          ],
+        );
+      }
       const existing: Array<{ id: string }> = await ds.query(
         `SELECT id::text AS id FROM branches WHERE code = $1`,
         [branch.code],
       );
       if (existing[0]) {
+        await ds.query(
+          `
+          UPDATE branches
+          SET name = $2,
+              address_line = $3,
+              city = $4,
+              state_code = $5,
+              updated_at = NOW()
+          WHERE id = $1
+          `,
+          [
+            existing[0].id,
+            branch.name,
+            branch.addressLine,
+            branch.city,
+            branch.stateCode,
+          ],
+        );
         map.set(branch.code, existing[0].id);
         continue;
       }
@@ -297,6 +455,35 @@ export class DevDemoSeedService implements OnModuleInit {
       );
       map.set(key, inserted[0].id);
     }
+    for (const group of DEMO_CLASS_GROUPS) {
+      if (!group.successorCode) {
+        continue;
+      }
+      const fromKey = `${group.sectionCode}:${group.code}`;
+      const toKey = `${group.sectionCode}:${group.successorCode}`;
+      const fromId = map.get(fromKey);
+      const toId = map.get(toKey);
+      if (!fromId || !toId) {
+        continue;
+      }
+      try {
+        await ds.query(
+          `
+          UPDATE academic_class_groups
+          SET successor_group_id = $2::uuid, updated_at = NOW()
+          WHERE id = $1::uuid
+            AND (successor_group_id IS DISTINCT FROM $2::uuid)
+          `,
+          [fromId, toId],
+        );
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (!/successor_group_id/.test(text)) {
+          throw error;
+        }
+        // Tenant migration V013 not applied yet — skip successor wiring.
+      }
+    }
     return map;
   }
 
@@ -392,6 +579,31 @@ export class DevDemoSeedService implements OnModuleInit {
     const passwordHash = hashPassword(this.demoPassword());
     for (const staff of DEMO_STAFF) {
       const homeBranchId = branchIds.get(staff.homeBranchCode) ?? null;
+      for (const legacy of staff.legacyEmails ?? []) {
+        await ds.query(
+          `
+          UPDATE staff_users
+          SET email = $2,
+              display_name = $3,
+              employee_code = $4,
+              phone = COALESCE(phone, $5),
+              home_branch_id = COALESCE(home_branch_id, $6),
+              updated_at = NOW()
+          WHERE lower(email) = lower($1)
+            AND NOT EXISTS (
+              SELECT 1 FROM staff_users WHERE lower(email) = lower($2)
+            )
+          `,
+          [
+            legacy,
+            staff.email.toLowerCase(),
+            staff.displayName,
+            staff.employeeCode,
+            staff.phone,
+            homeBranchId,
+          ],
+        );
+      }
       const existing: Array<{ id: string }> = await ds.query(
         `SELECT id::text AS id FROM staff_users WHERE lower(email) = lower($1)`,
         [staff.email],
@@ -426,10 +638,11 @@ export class DevDemoSeedService implements OnModuleInit {
               employee_code = COALESCE(employee_code, $3),
               phone = COALESCE(phone, $4),
               home_branch_id = COALESCE(home_branch_id, $5),
+              password_hash = $6,
               updated_at = NOW()
           WHERE id = $1
           `,
-          [userId, staff.displayName, staff.employeeCode, staff.phone, homeBranchId],
+          [userId, staff.displayName, staff.employeeCode, staff.phone, homeBranchId, passwordHash],
         );
       }
 
@@ -466,6 +679,18 @@ export class DevDemoSeedService implements OnModuleInit {
     sessionId: string,
   ): Promise<Map<string, { id: string; guardianId: string | null }>> {
     const map = new Map<string, { id: string; guardianId: string | null }>();
+    await ds.query(
+      `
+      UPDATE students
+      SET admission_number = replace(admission_number, 'AHC/', 'MPSG/'),
+          updated_at = NOW()
+      WHERE admission_number LIKE 'AHC/%'
+        AND NOT EXISTS (
+          SELECT 1 FROM students s2
+          WHERE s2.admission_number = replace(students.admission_number, 'AHC/', 'MPSG/')
+        )
+      `,
+    );
     for (const student of DEMO_STUDENTS) {
       const branchId = branchIds.get(student.homeBranchCode);
       const classId = classIds.get(student.classCode);
@@ -567,38 +792,49 @@ export class DevDemoSeedService implements OnModuleInit {
     students: Map<string, { id: string; guardianId: string | null }>,
   ): Promise<void> {
     const passwordHash = hashPassword(this.demoPassword());
-    const existing: Array<{ id: string }> = await ds.query(
-      `SELECT id::text AS id FROM family_users WHERE lower(email) = lower($1)`,
-      [DEMO_FAMILY_USER.email],
-    );
-    let familyUserId = existing[0]?.id;
-    if (!familyUserId) {
-      const inserted: Array<{ id: string }> = await ds.query(
-        `
-        INSERT INTO family_users (email, display_name, password_hash, status)
-        VALUES ($1, $2, $3, 'active')
-        RETURNING id::text AS id
-        `,
-        [DEMO_FAMILY_USER.email.toLowerCase(), DEMO_FAMILY_USER.displayName, passwordHash],
+    for (const family of DEMO_FAMILY_USERS) {
+      const existing: Array<{ id: string }> = await ds.query(
+        `SELECT id::text AS id FROM family_users WHERE lower(email) = lower($1)`,
+        [family.email],
       );
-      familyUserId = inserted[0].id;
-    }
-
-    for (const admission of DEMO_FAMILY_USER.linkedAdmissionNumbers) {
-      const student = students.get(admission);
-      if (!student) {
-        continue;
+      let familyUserId = existing[0]?.id;
+      if (!familyUserId) {
+        const inserted: Array<{ id: string }> = await ds.query(
+          `
+          INSERT INTO family_users (email, display_name, password_hash, status)
+          VALUES ($1, $2, $3, 'active')
+          RETURNING id::text AS id
+          `,
+          [family.email.toLowerCase(), family.displayName, passwordHash],
+        );
+        familyUserId = inserted[0].id;
+      } else {
+        await ds.query(
+          `
+          UPDATE family_users
+          SET display_name = $2, password_hash = $3, updated_at = NOW()
+          WHERE id = $1
+          `,
+          [familyUserId, family.displayName, passwordHash],
+        );
       }
-      await ds.query(
-        `
-        INSERT INTO family_student_links (
-          family_user_id, student_id, guardian_id, relationship, verified_at
-        )
-        VALUES ($1, $2, $3, 'father', NOW())
-        ON CONFLICT (family_user_id, student_id) DO NOTHING
-        `,
-        [familyUserId, student.id, student.guardianId],
-      );
+
+      for (const admission of family.linkedAdmissionNumbers) {
+        const student = students.get(admission);
+        if (!student) {
+          continue;
+        }
+        await ds.query(
+          `
+          INSERT INTO family_student_links (
+            family_user_id, student_id, guardian_id, relationship, verified_at
+          )
+          VALUES ($1, $2, $3, $4, NOW())
+          ON CONFLICT (family_user_id, student_id) DO NOTHING
+          `,
+          [familyUserId, student.id, student.guardianId, family.relationship],
+        );
+      }
     }
   }
 

@@ -30,11 +30,14 @@ export class TenantOperationsController {
   listAttendance(
     @CurrentStaff() actor: StaffActor,
     @Query('branchId') branchId?: string,
+    @Query('subjectId') subjectId?: string,
+    @Query('subjectType') subjectType?: string,
   ) {
     return this.operations.listAttendanceEvents(
       getRequestTenant()!.tenantId,
       actor.grants,
       branchId,
+      { subjectId, subjectType },
     );
   }
 

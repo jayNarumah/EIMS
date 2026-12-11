@@ -308,6 +308,97 @@ export class LearningService {
     };
   }
 
+  async listExamResults(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters?: { branchId?: string; paperId?: string; studentId?: string },
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const scope = this.scope(grants, PermissionKeys.EXAMS_RESULTS_VIEW, filters?.branchId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`p.branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.branchId) {
+      params.push(filters.branchId);
+      where.push(`p.branch_id = $${params.length}`);
+    }
+    if (filters?.paperId) {
+      params.push(filters.paperId);
+      where.push(`r.paper_id = $${params.length}`);
+    }
+    if (filters?.studentId) {
+      params.push(filters.studentId);
+      where.push(`r.student_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT r.id, r.paper_id, r.student_id, r.score_marks, r.locked, r.graded_at,
+             p.title AS paper_title, p.total_marks, p.branch_id,
+             s.admission_number, s.first_name, s.last_name
+      FROM exam_results r
+      INNER JOIN exam_papers p ON p.id = r.paper_id
+      INNER JOIN students s ON s.id = r.student_id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY r.graded_at DESC
+      LIMIT 200
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      paperId: row.paper_id,
+      paperTitle: row.paper_title,
+      studentId: row.student_id,
+      admissionNumber: row.admission_number,
+      studentName: `${row.first_name} ${row.last_name}`,
+      branchId: row.branch_id,
+      scoreMarks: Number(row.score_marks),
+      totalMarks: Number(row.total_marks),
+      locked: Boolean(row.locked),
+      gradedAt: new Date(row.graded_at as Date).toISOString(),
+    }));
+  }
+
+  async listCbtSessions(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.cbt');
+    const scope = this.scope(grants, PermissionKeys.CBT_SESSIONS_VIEW, branchId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT s.id, s.paper_id, s.branch_id, s.opens_at, s.closes_at, s.server_deadline_at, s.status,
+             p.title AS paper_title
+      FROM cbt_sessions s
+      INNER JOIN exam_papers p ON p.id = s.paper_id
+      ${scope === 'all' ? '' : 'WHERE s.branch_id = ANY($1::uuid[])'}
+      ORDER BY s.opens_at DESC
+      LIMIT 200
+      `,
+      scope === 'all' ? [] : [scope],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      paperId: row.paper_id,
+      paperTitle: row.paper_title,
+      branchId: row.branch_id,
+      opensAt: new Date(row.opens_at as Date).toISOString(),
+      closesAt: new Date(row.closes_at as Date).toISOString(),
+      serverDeadlineAt: new Date(row.server_deadline_at as Date).toISOString(),
+      durationMinutes: Math.max(
+        1,
+        Math.round(
+          (new Date(row.server_deadline_at as Date).getTime() -
+            new Date(row.opens_at as Date).getTime()) /
+            60_000,
+        ),
+      ),
+      status: row.status,
+    }));
+  }
+
   async createCbtSession(
     tenantId: string,
     actorId: string,
@@ -588,6 +679,52 @@ export class LearningService {
       status: rows[0].status,
       createdAt: new Date(rows[0].created_at).toISOString(),
     };
+  }
+
+  async listAssignments(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters?: { branchId?: string; courseId?: string },
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.lms');
+    const scope = this.scope(grants, PermissionKeys.LMS_COURSES_VIEW, filters?.branchId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`c.branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.branchId) {
+      params.push(filters.branchId);
+      where.push(`c.branch_id = $${params.length}`);
+    }
+    if (filters?.courseId) {
+      params.push(filters.courseId);
+      where.push(`a.course_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT a.id, a.course_id, a.title, a.due_at, a.created_at,
+             c.code AS course_code, c.title AS course_title, c.branch_id
+      FROM lms_assignments a
+      INNER JOIN lms_courses c ON c.id = a.course_id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY a.created_at DESC
+      LIMIT 200
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      courseId: row.course_id,
+      courseCode: row.course_code,
+      courseTitle: row.course_title,
+      branchId: row.branch_id,
+      title: row.title,
+      dueAt: row.due_at ? new Date(row.due_at as Date).toISOString() : null,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
   }
 
   async createAssignment(

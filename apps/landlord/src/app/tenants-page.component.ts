@@ -3,7 +3,14 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
-import { IconComponent, PageHeaderComponent } from '@plentywise/ui';
+import {
+  IconComponent,
+  LocationsMapComponent,
+  ModalComponent,
+  PageHeaderComponent,
+  SkeletonComponent,
+  type LocationMapPin,
+} from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
 
@@ -14,158 +21,285 @@ interface TenantSummary {
   status: string;
   primaryHostname: string | null;
   planCode: string | null;
+  schoolType?: string;
   schemaVersion: string | null;
   createdAt: string;
 }
+
+interface SchoolMapLocation {
+  tenantId: string;
+  slug: string;
+  displayName: string;
+  schoolType?: string | null;
+  status: string;
+  city?: string | null;
+  latitude: number;
+  longitude: number;
+  detail?: string;
+}
+
+const SCHOOL_TYPE_OPTIONS = [
+  { value: 'government', label: 'Government' },
+  { value: 'private', label: 'Private' },
+  { value: 'faith_based', label: 'Faith-based' },
+  { value: 'community', label: 'Community' },
+  { value: 'other', label: 'Other' },
+] as const;
 
 type LifecycleAction = 'suspend' | 'restore' | 'archive';
 
 @Component({
   selector: 'pw-tenants-page',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, PageHeaderComponent, IconComponent, RouterLink],
+  imports: [
+    CommonModule,
+    ReactiveFormsModule,
+    PageHeaderComponent,
+    IconComponent,
+    RouterLink,
+    SkeletonComponent,
+    LocationsMapComponent,
+    ModalComponent,
+  ],
   template: `
+    <div class="pw-page">
     <pw-page-header
-      brand="Control plane"
-      title="Tenants"
+      [crumbs]="[{ label: 'Home', link: '/' }, { label: 'Schools' }]"
+      title="Schools"
       subtitle="Provision an isolated database and manage activation lifecycle for each institution."
-    />
+    >
+      @if (auth.hasPermission('platform.tenants.create')) {
+        <button type="button" class="pw-button pw-button-primary" (click)="openProvision()">
+          + Provision school
+        </button>
+      }
+    </pw-page-header>
 
     @if (error()) {
       <p class="pw-banner" role="alert">{{ error() }}</p>
     }
 
-    <div class="pw-columns">
-      @if (auth.hasPermission('platform.tenants.create')) {
-        <section class="pw-group pw-glass">
-          <header class="pw-group-head">
-            <h2>New institution</h2>
-          </header>
-          <form class="pw-form" [formGroup]="form" (ngSubmit)="create()">
-            <div class="pw-inset">
-              <label class="pw-field">
-                <span>Slug</span>
-                <input formControlName="slug" autocomplete="off" spellcheck="false" placeholder="alhikmah" />
-                @if (form.controls.slug.dirty && form.controls.slug.hasError('pattern')) {
-                  <span class="pw-field-error">Use lowercase letters, numbers, and hyphens.</span>
-                }
-              </label>
-              <label class="pw-field">
-                <span>Display name</span>
-                <input formControlName="displayName" autocomplete="organization" placeholder="Al-Hikmah Schools" />
-              </label>
-              <label class="pw-field">
-                <span>Plan</span>
-                <span class="pw-select">
-                  <select formControlName="planCode">
-                    <option value="starter">Starter</option>
-                    <option value="professional">Professional</option>
-                    <option value="enterprise">Enterprise</option>
-                    <option value="pay_once">Pay once</option>
-                  </select>
-                </span>
-              </label>
-            </div>
-            <p class="pw-hint">
-              Subdomain
-              <strong>{{ subdomainFor(form.controls.slug.value) }}</strong>
-              is assigned automatically. Custom domains can be added later on the tenant page.
-            </p>
-            <button class="pw-button pw-button-primary pw-button-block" type="submit" [disabled]="form.invalid || creating()">
-              {{ creating() ? 'Provisioning…' : 'Provision' }}
-            </button>
-          </form>
-        </section>
+    @if (!loading() && tenants().length) {
+      <section class="pw-metrics" aria-label="Schools summary">
+        <article class="pw-metric" data-tone="green">
+          <span class="pw-glyph" aria-hidden="true"><pw-icon name="building" /></span>
+          <span class="pw-metric-label">Total Schools</span>
+          <strong class="pw-metric-value">{{ tenants().length }}</strong>
+          <span class="pw-metric-hint">{{ mapPins().length }} on the map</span>
+        </article>
+        <article class="pw-metric" data-tone="mint">
+          <span class="pw-glyph" aria-hidden="true"><pw-icon name="heart" /></span>
+          <span class="pw-metric-label">Active</span>
+          <strong class="pw-metric-value">{{ countByStatus('active') }}</strong>
+          <span class="pw-metric-hint">Serving traffic</span>
+        </article>
+        <article class="pw-metric" data-tone="gold">
+          <span class="pw-glyph" aria-hidden="true"><pw-icon name="lock" /></span>
+          <span class="pw-metric-label">Suspended</span>
+          <strong class="pw-metric-value">{{ countByStatus('suspended') }}</strong>
+          <span class="pw-metric-hint">{{ countByStatus('archived') }} archived</span>
+        </article>
+        <article class="pw-metric" data-tone="blue">
+          <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
+          <span class="pw-metric-label">Matching Filters</span>
+          <strong class="pw-metric-value">{{ visible().length }}</strong>
+          <span class="pw-metric-hint">Current search result</span>
+        </article>
+      </section>
+    }
+
+    <section class="pw-group pw-glass" [attr.aria-busy]="loading()">
+      <header class="pw-group-head">
+        <h2>Schools map</h2>
+        <p>{{ mapPins().length }} located</p>
+      </header>
+      @if (loading()) {
+        <pw-skeleton preset="list" [rows]="3" />
+      } @else {
+        <pw-locations-map
+          [pins]="mapPins()"
+          badgeTitle="Schools"
+          ariaLabel="Map of provisioned schools"
+          [height]="360"
+          [zoom]="9"
+        />
       }
+    </section>
 
-      <section class="pw-group pw-glass" [attr.aria-busy]="loading()">
-        <header class="pw-group-head">
-          <h2>Directory</h2>
-          @if (!loading()) {
-            <p>{{ directoryCount() }}</p>
-          }
-        </header>
+    <div class="pw-filters">
+      <label class="pw-search pw-toolbar-grow">
+        <pw-icon name="search" />
+        <input
+          type="search"
+          placeholder="Search schools by name, slug, or hostname..."
+          [value]="query()"
+          (input)="onQuery($event)"
+          aria-label="Search schools"
+        />
+      </label>
+      <select class="pw-filter" [value]="statusFilter()" (change)="statusFilter.set($any($event.target).value)" aria-label="Filter by status">
+        <option value="all">All Status</option>
+        @for (status of statusOptions(); track status) {
+          <option [value]="status">{{ statusLabel(status) }}</option>
+        }
+      </select>
+      <select class="pw-filter" [value]="typeFilter()" (change)="typeFilter.set($any($event.target).value)" aria-label="Filter by type">
+        <option value="all">All Types</option>
+        @for (option of schoolTypeOptions; track option.value) {
+          <option [value]="option.value">{{ option.label }}</option>
+        }
+      </select>
+      <select class="pw-filter" [value]="planFilter()" (change)="planFilter.set($any($event.target).value)" aria-label="Filter by plan">
+        <option value="all">All Plans</option>
+        @for (plan of planOptions(); track plan) {
+          <option [value]="plan">{{ planLabel(plan) }}</option>
+        }
+      </select>
+    </div>
 
-        @if (loading()) {
-          <div class="pw-skeletons" aria-hidden="true">
-            <div class="pw-skeleton"></div>
-            <div class="pw-skeleton"></div>
-            <div class="pw-skeleton"></div>
-          </div>
-        } @else if (error() && !tenants().length) {
-          <div class="pw-empty">
-            <span class="pw-glyph"><pw-icon name="building" /></span>
-            <strong>Directory unavailable</strong>
-            <p>The tenant list could not be loaded.</p>
-            <button type="button" class="pw-button pw-button-secondary" (click)="reload()">Try again</button>
-          </div>
-        } @else if (!tenants().length) {
-          <div class="pw-empty">
-            <span class="pw-glyph"><pw-icon name="building" /></span>
-            <strong>No institutions yet</strong>
-            <p>Provision a tenant to give a school its own database and subdomain.</p>
-          </div>
-        } @else {
-          <label class="pw-search">
-            <pw-icon name="search" />
-            <input
-              type="search"
-              placeholder="Search"
-              [value]="query()"
-              (input)="onQuery($event)"
-              aria-label="Search tenants"
-            />
-          </label>
-          @if (!visible().length) {
-            <div class="pw-empty">
-              <strong>No matches</strong>
-              <p>Try another name, slug, or hostname.</p>
-            </div>
-          } @else {
-            <ul class="pw-list">
+    <section [attr.aria-busy]="loading()">
+      @if (loading()) {
+        <pw-skeleton preset="list" [rows]="5" />
+      } @else if (error() && !tenants().length) {
+        <div class="pw-empty">
+          <span class="pw-glyph"><pw-icon name="building" /></span>
+          <strong>Directory unavailable</strong>
+          <p>The school list could not be loaded.</p>
+          <button type="button" class="pw-button pw-button-secondary" (click)="reload()">Try again</button>
+        </div>
+      } @else {
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead>
+              <tr>
+                <th>School</th>
+                <th>Hostname</th>
+                <th>Type</th>
+                <th>Plan</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
               @for (tenant of visible(); track tenant.id) {
-                <li class="pw-row" [attr.title]="rowTitle(tenant)">
-                  <span class="pw-avatar" aria-hidden="true">{{ initials(tenant.displayName) }}</span>
-                  <div class="pw-row-copy">
-                    <strong><a [routerLink]="['/tenants', tenant.id]">{{ tenant.displayName }}</a></strong>
-                    <span>{{ tenant.primaryHostname || tenant.slug }} · {{ tenant.status }}</span>
-                    @if (auth.hasPermission('platform.tenants.lifecycle')) {
-                      <div class="lifecycle-actions">
+                <tr [attr.title]="rowTitle(tenant)">
+                  <td>
+                    <div class="pw-cell-stack">
+                      <strong><a class="school-link" [routerLink]="['/schools', tenant.id]">{{ tenant.displayName }}</a></strong>
+                      <span>{{ tenant.slug }}</span>
+                    </div>
+                  </td>
+                  <td>{{ tenant.primaryHostname || '—' }}</td>
+                  <td>{{ schoolTypeLabel(tenant.schoolType) }}</td>
+                  <td>{{ planLabel(tenant.planCode) || '—' }}</td>
+                  <td><span class="pw-pill" [attr.data-tone]="tone(tenant.status)">{{ statusLabel(tenant.status) }}</span></td>
+                  <td>
+                    <div class="pw-cell-actions">
+                      @if (auth.hasPermission('platform.tenants.lifecycle')) {
                         @for (action of actionsFor(tenant.status); track action) {
                           <button
                             type="button"
-                            class="pw-button pw-button-secondary"
+                            class="pw-button pw-button-secondary row-action"
                             [disabled]="busyId() === tenant.id"
                             (click)="lifecycle(tenant, action)"
                           >
                             {{ labelFor(action) }}
                           </button>
                         }
-                      </div>
-                    }
-                  </div>
-                  <span class="pw-pill" [attr.data-tone]="tone(tenant.status)">{{ statusLabel(tenant.status) }}</span>
-                </li>
+                      }
+                      <a class="pw-button pw-button-secondary row-action" [routerLink]="['/schools', tenant.id]">Open</a>
+                    </div>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="6" class="pw-table-empty">
+                    {{ tenants().length ? 'No schools match these filters.' : 'No schools yet. Provision a school to give it its own database and subdomain.' }}
+                  </td>
+                </tr>
               }
-            </ul>
-          }
-        }
-      </section>
+            </tbody>
+          </table>
+        </div>
+        <div class="pw-pagination">
+          <span>Showing {{ visible().length }} of {{ tenants().length }} {{ tenants().length === 1 ? 'school' : 'schools' }}</span>
+        </div>
+      }
+    </section>
     </div>
+
+    <pw-modal
+      [open]="provisionOpen()"
+      title="Provision school"
+      subtitle="Creates a dedicated operational database and an automatic subdomain."
+      (closed)="closeProvision()"
+    >
+      <form class="pw-form" [formGroup]="form" (ngSubmit)="create()">
+        @if (error() && provisionOpen()) {
+          <p class="pw-banner" role="alert">{{ error() }}</p>
+        }
+        <div class="pw-inset">
+          <label class="pw-field">
+            <span>Slug</span>
+            <input formControlName="slug" autocomplete="off" spellcheck="false" placeholder="alhikmah" />
+            @if (form.controls.slug.dirty && form.controls.slug.hasError('pattern')) {
+              <span class="pw-field-error">Use lowercase letters, numbers, and hyphens.</span>
+            }
+          </label>
+          <label class="pw-field">
+            <span>Display name</span>
+            <input formControlName="displayName" autocomplete="organization" placeholder="Al-Hikmah Schools" />
+          </label>
+          <label class="pw-field">
+            <span>Plan</span>
+            <span class="pw-select">
+              <select formControlName="planCode">
+                <option value="starter">Starter</option>
+                <option value="professional">Professional</option>
+                <option value="enterprise">Enterprise</option>
+                <option value="pay_once">Pay once</option>
+              </select>
+            </span>
+          </label>
+          <label class="pw-field">
+            <span>School type</span>
+            <span class="pw-select">
+              <select formControlName="schoolType">
+                @for (option of schoolTypeOptions; track option.value) {
+                  <option [value]="option.value">{{ option.label }}</option>
+                }
+              </select>
+            </span>
+          </label>
+        </div>
+        <p class="pw-hint">
+          Subdomain
+          <strong>{{ subdomainFor(form.controls.slug.value) }}</strong>
+          is assigned automatically. Custom domains can be added later on the school page.
+        </p>
+        <div class="pw-modal-actions">
+          <button type="button" class="pw-button pw-button-secondary" (click)="closeProvision()">Cancel</button>
+          <button class="pw-button pw-button-primary" type="submit" [disabled]="form.invalid || creating()">
+            {{ creating() ? 'Provisioning…' : 'Provision' }}
+          </button>
+        </div>
+      </form>
+    </pw-modal>
   `,
   styles: [
     `
-      .lifecycle-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.35rem;
-        margin-top: 0.45rem;
-      }
-      .lifecycle-actions .pw-button {
+      .row-action {
         height: 30px;
         margin-top: 0;
         padding: 0 10px;
         font-size: 12px;
+      }
+      .school-link {
+        color: inherit;
+        text-decoration: none;
+      }
+      .school-link:hover {
+        color: var(--pw-accent-deep);
       }
     `,
   ],
@@ -176,39 +310,78 @@ export class TenantsPageComponent implements OnInit {
   readonly auth = inject(AuthService);
 
   readonly tenants = signal<TenantSummary[]>([]);
+  readonly mapLocations = signal<SchoolMapLocation[]>([]);
   readonly loading = signal(true);
   readonly creating = signal(false);
   readonly busyId = signal<string | null>(null);
   readonly error = signal('');
   readonly query = signal('');
+  readonly statusFilter = signal('all');
+  readonly typeFilter = signal('all');
+  readonly planFilter = signal('all');
+  readonly provisionOpen = signal(false);
+
+  readonly mapPins = computed((): LocationMapPin[] =>
+    this.mapLocations().map((row) => ({
+      id: row.tenantId,
+      label: row.displayName,
+      latitude: row.latitude,
+      longitude: row.longitude,
+      detail:
+        row.detail ||
+        [this.schoolTypeLabel(row.schoolType), row.city, row.status].filter(Boolean).join(' · '),
+    })),
+  );
+
+  readonly statusOptions = computed(() =>
+    Array.from(new Set(this.tenants().map((tenant) => tenant.status).filter(Boolean))).sort(),
+  );
+
+  readonly planOptions = computed(() =>
+    Array.from(
+      new Set(this.tenants().map((tenant) => tenant.planCode).filter((code): code is string => !!code)),
+    ).sort(),
+  );
 
   readonly visible = computed(() => {
     const q = this.query().trim().toLowerCase();
-    const rows = this.tenants();
-    if (!q) {
-      return rows;
-    }
-    return rows.filter((tenant) =>
-      [tenant.displayName, tenant.slug, tenant.primaryHostname, tenant.status, tenant.planCode]
+    const status = this.statusFilter();
+    const type = this.typeFilter();
+    const plan = this.planFilter();
+    return this.tenants().filter((tenant) => {
+      if (status !== 'all' && tenant.status !== status) {
+        return false;
+      }
+      if (type !== 'all' && (tenant.schoolType || 'government') !== type) {
+        return false;
+      }
+      if (plan !== 'all' && tenant.planCode !== plan) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return [
+        tenant.displayName,
+        tenant.slug,
+        tenant.primaryHostname,
+        tenant.status,
+        tenant.planCode,
+        tenant.schoolType,
+        this.schoolTypeLabel(tenant.schoolType),
+      ]
         .filter((value) => !!value)
-        .some((value) => String(value).toLowerCase().includes(q)),
-    );
+        .some((value) => String(value).toLowerCase().includes(q));
+    });
   });
 
-  readonly directoryCount = computed(() => {
-    const total = this.tenants().length;
-    const shown = this.visible().length;
-    const noun = total === 1 ? 'institution' : 'institutions';
-    if (this.query().trim() && shown !== total) {
-      return `${shown} of ${total}`;
-    }
-    return `${total} ${noun}`;
-  });
+  readonly schoolTypeOptions = SCHOOL_TYPE_OPTIONS;
 
   readonly form = this.fb.nonNullable.group({
     slug: ['', [Validators.required, Validators.pattern(/^[a-z0-9-]+$/)]],
     displayName: ['', Validators.required],
     planCode: ['starter', Validators.required],
+    schoolType: ['government', Validators.required],
   });
 
   ngOnInit() {
@@ -218,6 +391,18 @@ export class TenantsPageComponent implements OnInit {
   subdomainFor(slug: string) {
     const value = slug.trim().toLowerCase() || 'slug';
     return `${value}.school.plentywise.local`;
+  }
+
+  countByStatus(status: string) {
+    return this.tenants().filter((tenant) => tenant.status === status).length;
+  }
+
+  openProvision() {
+    this.provisionOpen.set(true);
+  }
+
+  closeProvision() {
+    this.provisionOpen.set(false);
   }
 
   onQuery(event: Event) {
@@ -274,10 +459,16 @@ export class TenantsPageComponent implements OnInit {
     }
   }
 
+  schoolTypeLabel(code?: string | null) {
+    const match = SCHOOL_TYPE_OPTIONS.find((option) => option.value === code);
+    return match?.label ?? (code ? code : 'Government');
+  }
+
   rowTitle(tenant: TenantSummary) {
     const plan = this.planLabel(tenant.planCode);
+    const type = this.schoolTypeLabel(tenant.schoolType);
     const schema = tenant.schemaVersion ? `Schema ${tenant.schemaVersion}` : 'Schema pending';
-    const detail = plan ? `${plan} · ${schema}` : schema;
+    const detail = plan ? `${type} · ${plan} · ${schema}` : `${type} · ${schema}`;
     return `${tenant.displayName} · ${detail}`;
   }
 
@@ -315,8 +506,12 @@ export class TenantsPageComponent implements OnInit {
       },
       error: (err) => {
         this.loading.set(false);
-        this.error.set(err?.error?.message ?? err?.message ?? 'Failed to load tenants');
+        this.error.set(err?.error?.message ?? err?.message ?? 'Failed to load schools');
       },
+    });
+    this.http.get<SchoolMapLocation[]>(`${API_BASE}/platform/tenants/map-locations`).subscribe({
+      next: (rows) => this.mapLocations.set(rows),
+      error: () => this.mapLocations.set([]),
     });
   }
 
@@ -328,7 +523,8 @@ export class TenantsPageComponent implements OnInit {
     this.http.post<TenantSummary>(`${API_BASE}/platform/tenants`, this.form.getRawValue()).subscribe({
       next: () => {
         this.creating.set(false);
-        this.form.reset({ planCode: 'starter' });
+        this.form.reset({ planCode: 'starter', schoolType: 'government' });
+        this.provisionOpen.set(false);
         this.reload();
       },
       error: (err) => {
@@ -352,7 +548,7 @@ export class TenantsPageComponent implements OnInit {
         },
         error: (err) => {
           this.busyId.set(null);
-          this.error.set(err?.error?.message ?? err?.message ?? `Failed to ${action} tenant`);
+          this.error.set(err?.error?.message ?? err?.message ?? `Failed to ${action} school`);
         },
       });
   }

@@ -14,7 +14,7 @@ This document is the master checklist referenced by workspace rules and `docs/FU
 | INV-03 | Permission-driven RBAC; staff may hold multiple scoped roles; never authorize by role name alone. |
 | INV-04 | Branch isolation on every applicable operation; multi-branch only with explicit grants. |
 | INV-05 | Configurable policies live in typed, versioned Settings (not hardcoded). |
-| INV-06 | Separate portals: landlord, school, family, government, NGO. |
+| INV-06 | Separate portals: Platform (landlord + gov/NGO oversight surfaces), school, family. |
 | INV-07 | Islamiyyah is optional; when disabled, hide UI and deny APIs; preserve history. |
 | INV-08 | Attendance geofencing is configurable; capture location only for authorized attendance events. |
 | INV-09 | Exam timers are server-authoritative; never expose correct answers during active exams. |
@@ -28,11 +28,9 @@ This document is the master checklist referenced by workspace rules and `docs/FU
 
 ## Portals
 
-1. **Landlord** — platform administration, tenancy, licensing, billing, support, monitoring.
+1. **Platform** (`apps/landlord`) — Zamfara education portal: tenancy admin plus jurisdiction-scoped oversight for Federal/State Ministry of Education, UBEC / ZSUBEB / LGEAs (`/gov`) and programme NGO surfaces (`/ngo`).
 2. **School** — staff/admin operations for a single institution (multi-branch capable).
 3. **Family** — parents and students (verified relationships only).
-4. **Government** — UBEC / SUBEB / LGEA oversight (jurisdiction-scoped).
-5. **NGO** — programme M&E (agreement-scoped).
 
 ## Functional domains (summary)
 

@@ -28,7 +28,8 @@ export class DomainsService {
     const ds = await this.controlDb.getDataSource();
     const rows = await ds.query(
       `
-      SELECT id, hostname, kind, is_primary, verified_at, verification_token, verification_method, last_checked_at
+      SELECT id, hostname, kind, is_primary, verified_at, verification_token, verification_method,
+             last_checked_at, ssl_status, ssl_issued_at, ssl_expires_at, ssl_provider, ssl_error
       FROM tenant_domains
       WHERE tenant_id = $1
       ORDER BY kind ASC, is_primary DESC, hostname ASC
@@ -247,6 +248,15 @@ export class DomainsService {
       lastCheckedAt: row.last_checked_at
         ? new Date(row.last_checked_at as Date).toISOString()
         : null,
+      sslStatus: (String(row.ssl_status ?? 'none') as DomainSummary['sslStatus']),
+      sslIssuedAt: row.ssl_issued_at
+        ? new Date(row.ssl_issued_at as Date).toISOString()
+        : null,
+      sslExpiresAt: row.ssl_expires_at
+        ? new Date(row.ssl_expires_at as Date).toISOString()
+        : null,
+      sslProvider: row.ssl_provider ? String(row.ssl_provider) : null,
+      sslError: row.ssl_error ? String(row.ssl_error) : null,
     };
   }
 }

@@ -1,0 +1,12 @@
+<svg preserveAspectRatio="xMidYMid meet" overflow="visible" style="display: block;" width="53.5" height="48.5" viewBox="0 0 53.5 48.5" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Border">
+<rect x="0.5" y="0.5" width="52.5" height="47.5" rx="23.75" stroke="#F1F5F9"/>
+<path id="Icon" d="M26.75 35.5L18 30.75V23.25L13 20.5L26.75 13L40.5 20.5V30.5H38V21.875L35.5 23.25V30.75L26.75 35.5V35.5M26.75 25.125L35.3125 20.5L26.75 15.875L18.1875 20.5L26.75 25.125V25.125M26.75 32.6562L33 29.2812V24.5625L26.75 28L20.5 24.5625V29.2812L26.75 32.6562V32.6562M26.75 25.125V25.125V25.125V25.125V25.125V25.125M26.75 27.9375V27.9375V27.9375V27.9375V27.9375V27.9375V27.9375V27.9375V27.9375V27.9375M26.75 27.9375V27.9375V27.9375V27.9375V27.9375V27.9375V27.9375V27.9375V27.9375V27.9375" fill="url(#paint0_linear_0_7)"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_7" x1="26.75" y1="13" x2="26.75" y2="35.5" gradientUnits="userSpaceOnUse">
+<stop stop-color="#2DB785"/>
+<stop offset="1" stop-color="#14513B"/>
+</linearGradient>
+</defs>
+</svg>

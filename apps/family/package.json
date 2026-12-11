@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "start": "ng serve --port 4302",
+    "start": "ng serve --host 0.0.0.0 --port 4302",
     "build": "ng build",
     "lint": "ng build",
     "test": "node -e \"console.log('family: shell smoke ok')\"",

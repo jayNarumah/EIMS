@@ -11,11 +11,11 @@ User requirement: new sibling monorepo (not evolve `erp/` in place). Spec sugges
 
 Create `/Users/mac/Documents/projects/Personal/plentywise` with pnpm workspaces:
 
-- `apps/api`, `apps/worker`, `apps/landlord`, `apps/school`, `apps/family`
+- `apps/api`, `apps/worker`, `apps/landlord` (Platform portal), `apps/school`, `apps/family`
 - `packages/contracts`, `packages/authz`, `packages/tenant-context`, `packages/ui`
 - `infra/` for compose/CI scripts; `docs/` for ADRs and IMPLEMENTATION_STATUS
 
-Government and NGO apps are deferred stubs until Phase 7.
+Government and NGO are jurisdiction/programme-scoped surfaces inside the Platform portal (`/gov`, `/ngo`), not separate apps.
 
 ## Consequences
 

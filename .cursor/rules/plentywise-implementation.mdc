@@ -16,7 +16,7 @@ alwaysApply: true
 - Never hardcode sections, class groups or class names.
 - Manage configurable business policies through Settings.
 - Islamiyyah must remain optional.
-- School, family, landlord, government and NGO portals must remain separated.
+- Platform, school and family portals must remain separated; government and NGO stay jurisdiction/programme-scoped surfaces inside Platform.
 - All tenant-facing emails must use tenant branding.
 - Attendance must support configurable geofencing.
 - Exam timers must be server-authoritative.
@@ -33,3 +33,4 @@ alwaysApply: true
 - Never perform destructive database operations without approval.
 - Run builds and tests before marking requirements complete.
 - Document blockers and unfinished work truthfully.
+- The UI and the labelsimage.png most not look AI generated

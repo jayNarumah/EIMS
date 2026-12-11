@@ -13,6 +13,7 @@ interface TenantRow {
   display_name: string;
   status: string;
   plan_code: string | null;
+  school_type: string;
   created_at: Date;
   hostname: string | null;
   db_name: string | null;
@@ -26,7 +27,8 @@ export class LandlordRegistryService {
   async listTenants(): Promise<TenantSummary[]> {
     const ds = await this.controlDb.getDataSource();
     const rows: TenantRow[] = await ds.query(`
-      SELECT t.id, t.slug, t.display_name, t.status, t.plan_code, t.created_at,
+      SELECT t.id, t.slug, t.display_name, t.status, t.plan_code,
+             COALESCE(t.school_type, 'government') AS school_type, t.created_at,
              d.hostname, r.db_name, r.schema_version
       FROM tenants t
       LEFT JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_primary = TRUE
@@ -40,7 +42,8 @@ export class LandlordRegistryService {
     const ds = await this.controlDb.getDataSource();
     const rows: TenantRow[] = await ds.query(
       `
-      SELECT t.id, t.slug, t.display_name, t.status, t.plan_code, t.created_at,
+      SELECT t.id, t.slug, t.display_name, t.status, t.plan_code,
+             COALESCE(t.school_type, 'government') AS school_type, t.created_at,
              d.hostname, r.db_name, r.schema_version
       FROM tenants t
       LEFT JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_primary = TRUE
@@ -50,6 +53,27 @@ export class LandlordRegistryService {
       [id],
     );
     return rows[0] ? this.toSummary(rows[0]) : null;
+  }
+
+  async updateSchoolType(id: string, schoolType: TenantSummary['schoolType']): Promise<TenantSummary> {
+    const ds = await this.controlDb.getDataSource();
+    const rows: TenantRow[] = await ds.query(
+      `
+      UPDATE tenants
+      SET school_type = $2, updated_at = NOW()
+      WHERE id = $1
+      RETURNING id, slug, display_name, status, plan_code, school_type, created_at
+      `,
+      [id, schoolType],
+    );
+    if (!rows[0]) {
+      throw new Error(`Tenant ${id} not found`);
+    }
+    const refreshed = await this.getTenant(id);
+    if (!refreshed) {
+      throw new Error(`Tenant ${id} not found after school type update`);
+    }
+    return refreshed;
   }
 
   async resolveByHostname(hostname: string): Promise<ResolvedTenant> {
@@ -95,6 +119,7 @@ export class LandlordRegistryService {
       status: row.status as TenantSummary['status'],
       primaryHostname: row.hostname,
       planCode: row.plan_code,
+      schoolType: (row.school_type || 'government') as TenantSummary['schoolType'],
       schemaVersion: row.schema_version,
       createdAt: new Date(row.created_at).toISOString(),
     };

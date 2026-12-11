@@ -86,6 +86,21 @@ export class TenantLearningController {
     );
   }
 
+  @Get('exams/results')
+  @RequirePermission(PermissionKeys.EXAMS_RESULTS_VIEW)
+  listResults(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+    @Query('paperId') paperId?: string,
+    @Query('studentId') studentId?: string,
+  ) {
+    return this.learning.listExamResults(getRequestTenant()!.tenantId, actor.grants, {
+      branchId,
+      paperId,
+      studentId,
+    });
+  }
+
   @Post('exams/results')
   @RequirePermission(PermissionKeys.EXAMS_RESULTS_MANAGE)
   recordResult(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
@@ -95,6 +110,15 @@ export class TenantLearningController {
       actor.grants,
       RecordExamResultRequestSchema.parse(body),
     );
+  }
+
+  @Get('cbt/sessions')
+  @RequirePermission(PermissionKeys.CBT_SESSIONS_VIEW)
+  listCbt(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.learning.listCbtSessions(getRequestTenant()!.tenantId, actor.grants, branchId);
   }
 
   @Post('cbt/sessions')
@@ -167,6 +191,19 @@ export class TenantLearningController {
       actor.grants,
       CreateLmsCourseRequestSchema.parse(body),
     );
+  }
+
+  @Get('lms/assignments')
+  @RequirePermission(PermissionKeys.LMS_COURSES_VIEW)
+  listAssignments(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+    @Query('courseId') courseId?: string,
+  ) {
+    return this.learning.listAssignments(getRequestTenant()!.tenantId, actor.grants, {
+      branchId,
+      courseId,
+    });
   }
 
   @Post('lms/assignments')

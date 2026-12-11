@@ -17,6 +17,9 @@ interface BranchRow {
   city: string | null;
   state_code: string | null;
   created_at: Date;
+  latitude?: string | number | null;
+  longitude?: string | number | null;
+  geofence_radius_meters?: string | number | null;
 }
 
 @Injectable()
@@ -42,24 +45,43 @@ export class BranchService {
       }
     }
 
-    const rows: BranchRow[] =
-      accessible === 'all'
-        ? await ds.query(
-            `
-            SELECT id, code, name, status, address_line, city, state_code, created_at
-            FROM branches
-            ORDER BY created_at ASC
-            `,
-          )
-        : await ds.query(
-            `
-            SELECT id, code, name, status, address_line, city, state_code, created_at
-            FROM branches
-            WHERE id = ANY($1::uuid[])
-            ORDER BY created_at ASC
-            `,
-            [accessible],
-          );
+    const withGeo = `
+      SELECT b.id, b.code, b.name, b.status, b.address_line, b.city, b.state_code, b.created_at,
+             g.latitude, g.longitude, g.radius_meters AS geofence_radius_meters
+      FROM branches b
+      LEFT JOIN LATERAL (
+        SELECT latitude, longitude, radius_meters
+        FROM attendance_geofence_zones z
+        WHERE z.branch_id = b.id
+        ORDER BY z.created_at ASC
+        LIMIT 1
+      ) g ON TRUE
+    `;
+    const plain = `
+      SELECT id, code, name, status, address_line, city, state_code, created_at
+      FROM branches
+    `;
+
+    let rows: BranchRow[];
+    try {
+      rows =
+        accessible === 'all'
+          ? await ds.query(`${withGeo} ORDER BY b.created_at ASC`)
+          : await ds.query(`${withGeo} WHERE b.id = ANY($1::uuid[]) ORDER BY b.created_at ASC`, [
+              accessible,
+            ]);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (!/attendance_geofence_zones|latitude|longitude|radius_meters/i.test(text)) {
+        throw error;
+      }
+      rows =
+        accessible === 'all'
+          ? await ds.query(`${plain} ORDER BY created_at ASC`)
+          : await ds.query(`${plain} WHERE id = ANY($1::uuid[]) ORDER BY created_at ASC`, [
+              accessible,
+            ]);
+    }
     return rows.map((row) => this.toSummary(row));
   }
 
@@ -104,14 +126,34 @@ export class BranchService {
 
   async get(tenantId: string, branchId: string): Promise<BranchSummary> {
     const ds = await this.tenantRuntime.getDataSource(tenantId);
-    const rows: BranchRow[] = await ds.query(
-      `
-      SELECT id, code, name, status, address_line, city, state_code, created_at
-      FROM branches
-      WHERE id = $1
-      `,
-      [branchId],
-    );
+    let rows: BranchRow[];
+    try {
+      rows = await ds.query(
+        `
+        SELECT b.id, b.code, b.name, b.status, b.address_line, b.city, b.state_code, b.created_at,
+               g.latitude, g.longitude, g.radius_meters AS geofence_radius_meters
+        FROM branches b
+        LEFT JOIN LATERAL (
+          SELECT latitude, longitude, radius_meters
+          FROM attendance_geofence_zones z
+          WHERE z.branch_id = b.id
+          ORDER BY z.created_at ASC
+          LIMIT 1
+        ) g ON TRUE
+        WHERE b.id = $1
+        `,
+        [branchId],
+      );
+    } catch {
+      rows = await ds.query(
+        `
+        SELECT id, code, name, status, address_line, city, state_code, created_at
+        FROM branches
+        WHERE id = $1
+        `,
+        [branchId],
+      );
+    }
     if (!rows[0]) {
       throw new NotFoundException('Branch not found');
     }
@@ -119,6 +161,12 @@ export class BranchService {
   }
 
   private toSummary(row: BranchRow): BranchSummary {
+    const latitude = row.latitude == null || row.latitude === '' ? null : Number(row.latitude);
+    const longitude = row.longitude == null || row.longitude === '' ? null : Number(row.longitude);
+    const radius =
+      row.geofence_radius_meters == null || row.geofence_radius_meters === ''
+        ? null
+        : Number(row.geofence_radius_meters);
     return {
       id: row.id,
       code: row.code,
@@ -127,6 +175,9 @@ export class BranchService {
       addressLine: row.address_line,
       city: row.city,
       stateCode: row.state_code,
+      latitude: Number.isFinite(latitude) ? latitude : null,
+      longitude: Number.isFinite(longitude) ? longitude : null,
+      geofenceRadiusMeters: Number.isFinite(radius) ? radius : null,
       createdAt: new Date(row.created_at).toISOString(),
     };
   }

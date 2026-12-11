@@ -33,6 +33,24 @@ export const TenantStatusSchema = z.enum([
 ]);
 export type TenantStatus = z.infer<typeof TenantStatusSchema>;
 
+/** Ownership / registration category for a school tenant. */
+export const SchoolTypeSchema = z.enum([
+  'government',
+  'private',
+  'faith_based',
+  'community',
+  'other',
+]);
+export type SchoolType = z.infer<typeof SchoolTypeSchema>;
+
+export const SCHOOL_TYPE_LABELS: Record<SchoolType, string> = {
+  government: 'Government',
+  private: 'Private',
+  faith_based: 'Faith-based',
+  community: 'Community',
+  other: 'Other',
+};
+
 export const CreateTenantRequestSchema = z.object({
   slug: z
     .string()
@@ -43,8 +61,15 @@ export const CreateTenantRequestSchema = z.object({
   /** Optional. When omitted, platform assigns `{slug}.{TENANT_BASE_DOMAIN}`. */
   primaryHostname: z.string().min(3).max(255).optional(),
   planCode: z.string().min(1).max(64).optional().default('starter'),
+  schoolType: SchoolTypeSchema.optional().default('government'),
 });
-export type CreateTenantRequest = z.infer<typeof CreateTenantRequestSchema>;
+/** Input shape — `schoolType` may be omitted (defaults to government on parse). */
+export type CreateTenantRequest = z.input<typeof CreateTenantRequestSchema>;
+
+export const UpdateTenantSchoolTypeRequestSchema = z.object({
+  schoolType: SchoolTypeSchema,
+});
+export type UpdateTenantSchoolTypeRequest = z.infer<typeof UpdateTenantSchoolTypeRequestSchema>;
 
 export const TenantSummarySchema = z.object({
   id: z.string().uuid(),
@@ -53,6 +78,7 @@ export const TenantSummarySchema = z.object({
   status: TenantStatusSchema,
   primaryHostname: z.string().nullable(),
   planCode: z.string().nullable(),
+  schoolType: SchoolTypeSchema,
   schemaVersion: z.string().nullable(),
   createdAt: z.string().datetime(),
 });
@@ -78,6 +104,8 @@ export const AuthUserSchema = z.object({
   email: z.string().email(),
   displayName: z.string(),
   permissions: z.array(z.string()),
+  /** Platform oversight desks this user may open (membership-scoped). */
+  oversightSurfaces: z.array(z.enum(['government', 'ngo'])).default([]),
 });
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 
@@ -89,6 +117,32 @@ export const LoginResponseSchema = z.object({
   mfaToken: z.string().min(20).optional(),
 });
 export type LoginResponse = z.infer<typeof LoginResponseSchema>;
+
+export const PasskeyCredentialSummarySchema = z.object({
+  id: z.string().uuid(),
+  nickname: z.string().nullable(),
+  deviceType: z.string().nullable(),
+  backedUp: z.boolean(),
+  createdAt: z.string().datetime(),
+  lastUsedAt: z.string().datetime().nullable(),
+});
+export type PasskeyCredentialSummary = z.infer<typeof PasskeyCredentialSummarySchema>;
+
+export const PasskeyRegisterVerifyRequestSchema = z.object({
+  response: z.record(z.unknown()),
+  nickname: z.string().max(80).optional(),
+});
+export type PasskeyRegisterVerifyRequest = z.infer<typeof PasskeyRegisterVerifyRequestSchema>;
+
+export const PasskeyLoginOptionsRequestSchema = z.object({
+  email: z.string().email().max(320).optional(),
+});
+export type PasskeyLoginOptionsRequest = z.infer<typeof PasskeyLoginOptionsRequestSchema>;
+
+export const PasskeyLoginVerifyRequestSchema = z.object({
+  response: z.record(z.unknown()),
+});
+export type PasskeyLoginVerifyRequest = z.infer<typeof PasskeyLoginVerifyRequestSchema>;
 
 export const SettingValueSchema = z.object({
   id: z.string().uuid(),
@@ -136,9 +190,29 @@ export const BranchSummarySchema = z.object({
   addressLine: z.string().nullable(),
   city: z.string().nullable(),
   stateCode: z.string().nullable(),
+  /** From the branch’s primary attendance geofence when configured. */
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
+  geofenceRadiusMeters: z.number().int().positive().nullable().optional(),
   createdAt: z.string().datetime(),
 });
 export type BranchSummary = z.infer<typeof BranchSummarySchema>;
+
+/** Platform map pin for a school tenant (campus centroid). */
+export const SchoolMapLocationSchema = z.object({
+  tenantId: z.string().uuid(),
+  slug: z.string(),
+  displayName: z.string(),
+  schoolType: z.string().nullable().optional(),
+  status: z.string(),
+  branchId: z.string().uuid().nullable().optional(),
+  branchName: z.string().nullable().optional(),
+  city: z.string().nullable().optional(),
+  latitude: z.number(),
+  longitude: z.number(),
+  detail: z.string().optional(),
+});
+export type SchoolMapLocation = z.infer<typeof SchoolMapLocationSchema>;
 
 export const TenantEntitlementsSchema = z.object({
   tenantId: z.string().uuid(),
@@ -172,9 +246,17 @@ export const AcademicSessionSummarySchema = z.object({
   startsOn: z.string(),
   endsOn: z.string(),
   status: AcademicLifecycleStatusSchema,
+  successorSessionId: z.string().uuid().nullable().optional(),
   createdAt: z.string().datetime(),
 });
 export type AcademicSessionSummary = z.infer<typeof AcademicSessionSummarySchema>;
+
+export const UpdateAcademicSessionSuccessorRequestSchema = z.object({
+  successorSessionId: z.string().uuid().nullable(),
+});
+export type UpdateAcademicSessionSuccessorRequest = z.infer<
+  typeof UpdateAcademicSessionSuccessorRequestSchema
+>;
 
 export const CreateAcademicTermRequestSchema = z.object({
   sessionId: z.string().uuid(),
@@ -252,6 +334,7 @@ export const CreateAcademicClassGroupRequestSchema = z.object({
     .regex(/^[a-z0-9-]+$/, 'code must be lowercase alphanumeric with hyphens'),
   name: z.string().min(2).max(255),
   sortOrder: z.number().int().optional().default(0),
+  successorGroupId: z.string().uuid().optional().nullable(),
 });
 export type CreateAcademicClassGroupRequest = z.infer<typeof CreateAcademicClassGroupRequestSchema>;
 
@@ -262,9 +345,48 @@ export const AcademicClassGroupSummarySchema = z.object({
   name: z.string(),
   sortOrder: z.number().int(),
   status: z.enum(['active', 'inactive', 'archived']),
+  successorGroupId: z.string().uuid().nullable().optional(),
   createdAt: z.string().datetime(),
 });
 export type AcademicClassGroupSummary = z.infer<typeof AcademicClassGroupSummarySchema>;
+
+export const UpdateAcademicClassGroupSuccessorRequestSchema = z.object({
+  successorGroupId: z.string().uuid().nullable(),
+});
+export type UpdateAcademicClassGroupSuccessorRequest = z.infer<
+  typeof UpdateAcademicClassGroupSuccessorRequestSchema
+>;
+
+export const PromoteSessionEnrollmentsRequestSchema = z.object({
+  toSessionId: z.string().uuid(),
+  branchId: z.string().uuid().optional(),
+  dryRun: z.boolean().optional().default(false),
+});
+export type PromoteSessionEnrollmentsRequest = z.infer<
+  typeof PromoteSessionEnrollmentsRequestSchema
+>;
+
+export const PromoteSessionEnrollmentsResultSchema = z.object({
+  fromSessionId: z.string().uuid(),
+  toSessionId: z.string().uuid(),
+  dryRun: z.boolean(),
+  promoted: z.number().int().nonnegative(),
+  graduated: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  classesCreated: z.number().int().nonnegative(),
+  details: z.array(
+    z.object({
+      studentId: z.string().uuid(),
+      outcome: z.enum(['promoted', 'graduated', 'skipped']),
+      reason: z.string().optional(),
+      fromClassId: z.string().uuid().optional(),
+      toClassId: z.string().uuid().nullable().optional(),
+    }),
+  ),
+});
+export type PromoteSessionEnrollmentsResult = z.infer<
+  typeof PromoteSessionEnrollmentsResultSchema
+>;
 
 export const CreateAcademicSubjectRequestSchema = z.object({
   code: z
@@ -360,9 +482,33 @@ export const StudentSummarySchema = z.object({
   homeBranchId: z.string().uuid(),
   status: StudentStatusSchema,
   programmeCode: z.string().nullable(),
+  className: z.string().nullable().optional(),
+  classId: z.string().uuid().nullable().optional(),
   createdAt: z.string().datetime(),
 });
 export type StudentSummary = z.infer<typeof StudentSummarySchema>;
+
+export const StudentGuardianSchema = z.object({
+  id: z.string().uuid(),
+  fullName: z.string(),
+  email: z.string().nullable(),
+  phone: z.string().nullable(),
+  relationship: z.string(),
+  isPrimary: z.boolean(),
+});
+export type StudentGuardian = z.infer<typeof StudentGuardianSchema>;
+
+export const StudentDetailSchema = StudentSummarySchema.extend({
+  currentClass: z
+    .object({
+      id: z.string().uuid(),
+      name: z.string(),
+      code: z.string(),
+    })
+    .nullable(),
+  guardians: z.array(StudentGuardianSchema),
+});
+export type StudentDetail = z.infer<typeof StudentDetailSchema>;
 
 export const CreateEnrollmentRequestSchema = z.object({
   classId: z.string().uuid(),
@@ -560,6 +706,11 @@ export const DomainSummarySchema = z.object({
   dnsRecordName: z.string().nullable(),
   dnsRecordValue: z.string().nullable(),
   lastCheckedAt: z.string().datetime().nullable(),
+  sslStatus: z.enum(['none', 'pending', 'issued', 'failed', 'expired']).optional().default('none'),
+  sslIssuedAt: z.string().datetime().nullable().optional(),
+  sslExpiresAt: z.string().datetime().nullable().optional(),
+  sslProvider: z.string().nullable().optional(),
+  sslError: z.string().nullable().optional(),
 });
 export type DomainSummary = z.infer<typeof DomainSummarySchema>;
 
@@ -620,6 +771,29 @@ export const BindOversightMemberRequestSchema = z.object({
 });
 export type BindOversightMemberRequest = z.infer<typeof BindOversightMemberRequestSchema>;
 
+export const InitiateFeeCheckoutRequestSchema = z.object({
+  invoiceId: z.string().uuid(),
+  payerEmail: z.string().email().max(320),
+  callbackUrl: z.string().url().optional(),
+});
+export type InitiateFeeCheckoutRequest = z.infer<typeof InitiateFeeCheckoutRequestSchema>;
+
+export const VerifyFeeCheckoutRequestSchema = z.object({
+  reference: z.string().min(8).max(128),
+});
+export type VerifyFeeCheckoutRequest = z.infer<typeof VerifyFeeCheckoutRequestSchema>;
+
+export const ExecutePayrollPayoutRequestSchema = z.object({
+  runId: z.string().uuid(),
+});
+export type ExecutePayrollPayoutRequest = z.infer<typeof ExecutePayrollPayoutRequestSchema>;
+
+export const ImpersonateTenantRequestSchema = z.object({
+  reason: z.string().min(5).max(500),
+  staffEmail: z.string().email().max(320).optional(),
+});
+export type ImpersonateTenantRequest = z.infer<typeof ImpersonateTenantRequestSchema>;
+
 export const ReportAudienceSchema = z.enum([
   'landlord',
   'school',
@@ -630,6 +804,45 @@ export type ReportAudience = z.infer<typeof ReportAudienceSchema>;
 
 export const ReportFormatSchema = z.enum(['json', 'csv']);
 export type ReportFormat = z.infer<typeof ReportFormatSchema>;
+
+export const ReportGroupBySchema = z.enum([
+  'day',
+  'week',
+  'month',
+  'branch',
+  'status',
+  'plan',
+  'section',
+  'jurisdiction',
+  'schoolType',
+  'school',
+]);
+export type ReportGroupBy = z.infer<typeof ReportGroupBySchema>;
+
+/** Privacy-preserving aggregate metrics available on oversight custom/composite reports. */
+export const OversightReportMetricSchema = z.enum([
+  'schools',
+  'students',
+  'staff',
+  'branches',
+  'classes',
+  'enrollments',
+  'attendanceEvents',
+  'attendancePresent',
+  'attendanceLate',
+  'attendanceAbsent',
+  'presentRate',
+  'feeInvoicedMinor',
+  'feeCollectedMinor',
+  'feeOutstandingMinor',
+  'feeCollectionRate',
+  'examResults',
+  'examLocked',
+  'lmsCourses',
+  'lmsAssignments',
+  'pupilTeacherRatio',
+]);
+export type OversightReportMetric = z.infer<typeof OversightReportMetricSchema>;
 
 export const ReportQuerySchema = z.object({
   branchId: z.string().uuid().optional(),
@@ -649,8 +862,16 @@ export const ReportQuerySchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
-  groupBy: z.enum(['day', 'week', 'month', 'branch', 'status', 'plan', 'section']).optional(),
+  groupBy: ReportGroupBySchema.optional(),
   drilldownKey: z.string().max(128).optional(),
+  /** Comma-separated jurisdiction codes (e.g. NG-ZA-GUS,NG-ZA-KNM). */
+  jurisdictionCode: z.string().max(512).optional(),
+  /** Comma-separated school types (government,private,…). */
+  schoolType: z.string().max(128).optional(),
+  /** Comma-separated oversight metric keys for composite reports. */
+  metrics: z.string().max(512).optional(),
+  /** Metric used for the primary chart series on composite reports. */
+  seriesMetric: OversightReportMetricSchema.optional(),
   format: ReportFormatSchema.optional().default('json'),
 });
 export type ReportQuery = z.infer<typeof ReportQuerySchema>;
