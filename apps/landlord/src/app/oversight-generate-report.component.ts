@@ -49,6 +49,8 @@ const METRIC_OPTIONS: Array<{ key: string; label: string; group: string }> = [
   { key: 'schools', label: 'Schools', group: 'Coverage' },
   { key: 'students', label: 'Students', group: 'Coverage' },
   { key: 'staff', label: 'Staff', group: 'Coverage' },
+  { key: 'studentsWithDisability', label: 'Students with disability', group: 'Inclusion' },
+  { key: 'staffWithDisability', label: 'Staff with disability', group: 'Inclusion' },
   { key: 'branches', label: 'Branches', group: 'Structure' },
   { key: 'classes', label: 'Classes', group: 'Structure' },
   { key: 'enrollments', label: 'Enrollments', group: 'Structure' },
@@ -57,9 +59,6 @@ const METRIC_OPTIONS: Array<{ key: string; label: string; group: string }> = [
   { key: 'attendanceLate', label: 'Late', group: 'Attendance' },
   { key: 'attendanceAbsent', label: 'Absent', group: 'Attendance' },
   { key: 'presentRate', label: 'Present rate %', group: 'Attendance' },
-  { key: 'feeInvoicedMinor', label: 'Fees invoiced (minor)', group: 'Finance' },
-  { key: 'feeCollectedMinor', label: 'Fees collected (minor)', group: 'Finance' },
-  { key: 'feeOutstandingMinor', label: 'Fees outstanding (minor)', group: 'Finance' },
   { key: 'feeCollectionRate', label: 'Collection rate %', group: 'Finance' },
   { key: 'examResults', label: 'Exam results', group: 'Learning' },
   { key: 'examLocked', label: 'Locked results', group: 'Learning' },
@@ -406,16 +405,19 @@ const JURISDICTION_FALLBACK: JurisdictionOption[] = [
   `,
   styles: [
     `
+      .pw-gen .pw-group {
+        box-shadow: none;
+      }
       .pw-gen-actions {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.5rem;
+        gap: 0.55rem;
         align-items: center;
       }
       .pw-gen-layout {
         display: grid;
-        grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
-        gap: 16px;
+        grid-template-columns: minmax(15rem, 18.5rem) minmax(0, 1fr);
+        gap: 0.85rem;
         align-items: start;
       }
       @media (max-width: 960px) {
@@ -425,39 +427,45 @@ const JURISDICTION_FALLBACK: JurisdictionOption[] = [
       }
       .pw-gen-catalog {
         position: sticky;
-        top: 12px;
+        top: 0.75rem;
       }
       .pw-gen-template-list {
         display: grid;
-        gap: 8px;
-        max-height: min(70vh, 640px);
+        gap: 0.45rem;
+        max-height: min(70vh, 40rem);
         overflow: auto;
-        padding-right: 4px;
+        padding-right: 0.15rem;
       }
       .pw-gen-template {
         width: 100%;
         text-align: left;
         display: grid;
-        gap: 4px;
-        padding: 12px 14px;
-        border-radius: 14px;
-        border: 1px solid var(--pw-separator, #e2e8f0);
-        background: color-mix(in srgb, var(--pw-surface, #fff) 92%, #e8f0ea);
+        gap: 0.2rem;
+        padding: 0.8rem 0.9rem;
+        border-radius: var(--pw-radius-control, 0.625rem);
+        border: 1px solid var(--pw-separator);
+        background: var(--pw-elevated);
         color: inherit;
         cursor: pointer;
+        transition: border-color 160ms ease, background 160ms ease;
       }
       .pw-gen-template strong {
-        font-size: 0.95rem;
+        font-size: 0.9rem;
+        font-weight: 650;
+        color: var(--pw-label);
       }
       .pw-gen-template span {
-        font-size: 0.78rem;
-        color: var(--pw-secondary);
-        line-height: 1.35;
+        font-size: 0.75rem;
+        color: var(--pw-tertiary);
+        line-height: 1.4;
+      }
+      .pw-gen-template:hover {
+        border-color: color-mix(in srgb, var(--pw-accent) 28%, var(--pw-separator));
       }
       .pw-gen-template.is-active {
-        border-color: color-mix(in srgb, var(--pw-accent, #155c36) 55%, #9bb5a1);
-        background: color-mix(in srgb, var(--pw-accent, #155c36) 10%, #fff);
-        box-shadow: inset 3px 0 0 var(--pw-accent, #155c36);
+        border-color: color-mix(in srgb, var(--pw-accent) 45%, var(--pw-separator));
+        background: color-mix(in srgb, var(--pw-accent) 8%, var(--pw-elevated));
+        box-shadow: inset 3px 0 0 var(--pw-accent);
       }
       .pw-gen-form {
         display: grid;
@@ -465,126 +473,151 @@ const JURISDICTION_FALLBACK: JurisdictionOption[] = [
       }
       .pw-gen-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-        gap: 12px;
+        grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+        gap: 0.75rem;
       }
       .pw-gen-presets {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: 0.45rem;
       }
       .pw-gen-fieldset {
         margin: 0;
-        padding: 12px 14px;
-        border-radius: 14px;
-        border: 1px solid var(--pw-separator, #e2e8f0);
+        padding: 0.85rem 1rem;
+        border-radius: var(--pw-radius-panel, 0.75rem);
+        border: 1px solid var(--pw-separator);
+        background: var(--pw-fill);
       }
       .pw-gen-fieldset legend {
-        padding: 0 6px;
-        font-size: 0.85rem;
-        font-weight: 650;
+        padding: 0 0.4rem;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--pw-tertiary);
       }
       .pw-gen-chips {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: 0.45rem;
       }
       .pw-gen-chip {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 6px 10px;
-        border-radius: 999px;
-        background: color-mix(in srgb, var(--pw-surface, #fff) 88%, #dfe8e2);
-        border: 1px solid var(--pw-separator, #e2e8f0);
-        font-size: 0.82rem;
+        gap: 0.4rem;
+        padding: 0.4rem 0.65rem;
+        border-radius: var(--pw-radius-control, 0.625rem);
+        background: var(--pw-elevated);
+        border: 1px solid var(--pw-separator);
+        font-size: 0.8rem;
+        color: var(--pw-label);
         cursor: pointer;
+      }
+      .pw-gen-chip:has(input:checked) {
+        border-color: color-mix(in srgb, var(--pw-accent) 40%, var(--pw-separator));
+        background: color-mix(in srgb, var(--pw-accent) 8%, var(--pw-elevated));
       }
       .pw-gen-metric-groups {
         display: grid;
-        gap: 12px;
+        gap: 0.85rem;
       }
       .pw-gen-metric-group {
         display: grid;
-        gap: 8px;
+        gap: 0.5rem;
       }
       .pw-gen-metric-group strong {
-        font-size: 0.8rem;
-        color: var(--pw-secondary);
+        font-size: 0.72rem;
+        color: var(--pw-tertiary);
         text-transform: uppercase;
         letter-spacing: 0.04em;
       }
       .pw-gen-kpis {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-        gap: 10px;
-        margin-bottom: 16px;
+        grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+        gap: 0.65rem;
+        margin-bottom: 1rem;
         align-items: stretch;
       }
       .pw-gen-kpi {
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 0.25rem;
         height: 100%;
-        min-height: 5.5rem;
-        padding: 12px 14px;
-        border-radius: 14px;
-        background: color-mix(in srgb, var(--pw-surface, #fff) 90%, #e7efe9);
-        border: 1px solid var(--pw-separator, #e2e8f0);
+        min-height: 5rem;
+        padding: 0.85rem 0.95rem;
+        border-radius: var(--pw-radius-panel, 0.75rem);
+        background: var(--pw-elevated);
+        border: 1px solid var(--pw-separator);
         box-sizing: border-box;
+      }
+      .pw-gen-kpi span {
+        font-size: 0.72rem;
+        font-weight: 550;
+        color: var(--pw-tertiary);
       }
       .pw-gen-kpi strong {
         margin-top: auto;
-      }
-      .pw-gen-kpi span {
-        font-size: 0.75rem;
-        color: var(--pw-secondary);
-      }
-      .pw-gen-kpi strong {
-        font-size: 1.25rem;
+        font-family: var(--pw-font-display);
+        font-size: 1.35rem;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        font-variant-numeric: tabular-nums;
+        color: var(--pw-label);
       }
       .pw-gen-kpi em {
         font-style: normal;
-        font-size: 0.78rem;
+        font-size: 0.75rem;
+        font-weight: 550;
       }
       .pw-gen-kpi em[data-tone='positive'] {
-        color: #166534;
+        color: var(--pw-positive-fg);
       }
       .pw-gen-kpi em[data-tone='danger'] {
-        color: #b91c1c;
+        color: var(--pw-danger);
       }
       .pw-gen-table-wrap {
         overflow: auto;
-        border-radius: 14px;
-        border: 1px solid var(--pw-separator, #e2e8f0);
+        border-radius: var(--pw-radius-panel, 0.75rem);
+        border: 1px solid var(--pw-separator);
       }
       .pw-gen-table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 0.86rem;
+        font-size: 0.84rem;
       }
       .pw-gen-table th,
       .pw-gen-table td {
-        padding: 10px 12px;
+        padding: 0.7rem 0.8rem;
         text-align: left;
-        border-bottom: 1px solid var(--pw-separator, #e2e8f0);
+        border-bottom: 1px solid var(--pw-separator);
         white-space: nowrap;
       }
+      .pw-gen-table tbody tr:last-child td {
+        border-bottom: 0;
+      }
       .pw-gen-table th {
-        background: color-mix(in srgb, var(--pw-surface, #fff) 86%, #d9e5dc);
-        font-weight: 650;
+        background: var(--pw-fill);
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--pw-tertiary);
         position: sticky;
         top: 0;
       }
       .pw-gen-table tbody tr:hover td {
-        background: color-mix(in srgb, var(--pw-accent, #155c36) 6%, transparent);
+        background: var(--pw-fill);
       }
       .pw-search {
         display: block;
-        margin-bottom: 10px;
+        margin-bottom: 0.65rem;
       }
       .pw-search input {
         width: 100%;
+      }
+      .pw-gen-main {
+        display: grid;
+        gap: 0.85rem;
       }
     `,
   ],
@@ -611,7 +644,7 @@ export class OversightGenerateReportComponent implements OnInit {
     'staff',
     'attendanceEvents',
     'presentRate',
-    'feeCollectedMinor',
+    'feeCollectionRate',
     'examResults',
   ]);
   readonly selectedJurisdictions = signal<string[]>([]);
@@ -657,8 +690,8 @@ export class OversightGenerateReportComponent implements OnInit {
 
   get subtitle() {
     return this.audience === 'government'
-      ? 'Build jurisdiction-scoped aggregate reports with flexible metrics, filters, and CSV export. No personal student or staff records.'
-      : 'Build programme-scoped aggregate reports with flexible metrics, filters, and CSV export. Privacy-preserving totals only.';
+      ? 'Jurisdiction aggregates with flexible metrics and CSV export. Finance shows collection rate only — no absolute fee amounts or student PII.'
+      : 'Programme aggregates with flexible metrics and CSV export. Finance shows collection rate only — no absolute fee amounts or student PII.';
   }
 
   ngOnInit() {
@@ -720,7 +753,7 @@ export class OversightGenerateReportComponent implements OnInit {
       'staff',
       'attendanceEvents',
       'presentRate',
-      'feeCollectedMinor',
+      'feeCollectionRate',
       'examResults',
       'lmsCourses',
     ]);
@@ -833,9 +866,7 @@ export class OversightGenerateReportComponent implements OnInit {
       'present',
       'events',
       'presentRate',
-      'invoicedMinor',
-      'collectedMinor',
-      'outstandingMinor',
+      'feeCollectionRate',
       'examResults',
       'examLocked',
       'lmsCourses',

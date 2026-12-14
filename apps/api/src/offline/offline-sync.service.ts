@@ -4,13 +4,18 @@ import {
   hasPermissionGrant,
   type GrantTuple,
 } from '@plentywise/authz';
-import type { OfflineSyncRequest } from '@plentywise/contracts';
+import {
+  RecordAttendanceEventRequestSchema,
+  type OfflineSyncRequest,
+} from '@plentywise/contracts';
 import { TenantAuditService } from '../audit/tenant-audit.service';
 import { EntitlementService } from '../entitlements/entitlement.service';
+import { OperationsService } from '../reporting/operations.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 /**
- * INV-10: re-validate authz and reject irreversible finance offline.
+ * INV-10: re-validate authz and business rules; reject irreversible finance offline.
+ * INV-08: attendance applies through the same geofence path as online recording.
  */
 @Injectable()
 export class OfflineSyncService {
@@ -18,6 +23,7 @@ export class OfflineSyncService {
     private readonly tenantRuntime: TenantRuntimeService,
     private readonly entitlements: EntitlementService,
     private readonly audit: TenantAuditService,
+    private readonly operations: OperationsService,
   ) {}
 
   async sync(
@@ -32,6 +38,7 @@ export class OfflineSyncService {
     }
     const accepted: Array<Record<string, unknown>> = [];
     const rejected: Array<Record<string, unknown>> = [];
+
     for (const record of input.records) {
       const payload = record.payload ?? {};
       if (
@@ -47,6 +54,7 @@ export class OfflineSyncService {
         });
         continue;
       }
+
       if (record.type === 'attendance') {
         if (!hasPermissionGrant(grants, PermissionKeys.ATTENDANCE_STUDENTS_RECORD)) {
           rejected.push({
@@ -56,13 +64,77 @@ export class OfflineSyncService {
           });
           continue;
         }
-        accepted.push({
-          clientRecordId: record.clientRecordId ?? null,
-          type: record.type,
-          status: 'queued_for_attendance',
-        });
+        try {
+          const parsed = RecordAttendanceEventRequestSchema.safeParse({
+            branchId: payload.branchId,
+            subjectType: payload.subjectType,
+            subjectId: payload.subjectId,
+            eventType: payload.eventType,
+            occurredAt: payload.occurredAt,
+            latitude:
+              typeof payload.latitude === 'number'
+                ? payload.latitude
+                : payload.latitude != null
+                  ? Number(payload.latitude)
+                  : undefined,
+            longitude:
+              typeof payload.longitude === 'number'
+                ? payload.longitude
+                : payload.longitude != null
+                  ? Number(payload.longitude)
+                  : undefined,
+          });
+          if (!parsed.success) {
+            rejected.push({
+              clientRecordId: record.clientRecordId ?? null,
+              type: record.type,
+              reason: 'invalid_attendance_payload',
+              details: parsed.error.flatten(),
+            });
+            continue;
+          }
+
+          if (record.clientRecordId) {
+            const ds = await this.tenantRuntime.getDataSource(tenantId);
+            const existing = await ds.query(
+              `SELECT id FROM attendance_events WHERE client_record_id = $1 LIMIT 1`,
+              [record.clientRecordId],
+            );
+            if (existing.length) {
+              accepted.push({
+                clientRecordId: record.clientRecordId,
+                type: record.type,
+                status: 'already_applied',
+                attendanceId: existing[0].id,
+              });
+              continue;
+            }
+          }
+
+          const saved = await this.operations.recordAttendance(
+            tenantId,
+            actorId,
+            grants,
+            parsed.data,
+            record.clientRecordId ?? null,
+          );
+          accepted.push({
+            clientRecordId: record.clientRecordId ?? null,
+            type: record.type,
+            status: 'applied',
+            attendanceId: saved.id,
+            withinGeofence: saved.withinGeofence,
+          });
+        } catch (error) {
+          rejected.push({
+            clientRecordId: record.clientRecordId ?? null,
+            type: record.type,
+            reason: error instanceof Error ? error.message : 'attendance_apply_failed',
+          });
+        }
         continue;
       }
+
       if (record.type === 'note') {
         accepted.push({
           clientRecordId: record.clientRecordId ?? null,
@@ -71,6 +143,7 @@ export class OfflineSyncService {
         });
         continue;
       }
+
       rejected.push({
         clientRecordId: record.clientRecordId ?? null,
         type: record.type,

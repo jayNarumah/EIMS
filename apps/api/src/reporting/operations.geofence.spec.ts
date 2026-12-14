@@ -42,6 +42,68 @@ describe('OperationsService geofence (INV-08)', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it('rejects proxy staff attendance; self-sign must be used', async () => {
+    const tenantRuntime = { getDataSource: jest.fn() };
+    const service = new OperationsService(
+      tenantRuntime as never,
+      entitlements as never,
+      audit as never,
+    );
+
+    await expect(
+      service.recordAttendance('t1', 'actor', grants, {
+        branchId,
+        subjectType: 'staff',
+        subjectId: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+        eventType: 'check_in',
+        latitude: 9.05,
+        longitude: 7.49,
+      }),
+    ).rejects.toThrow(/self check-in/);
+    expect(tenantRuntime.getDataSource).not.toHaveBeenCalled();
+  });
+
+  it('records self check-in with live coordinates for the actor', async () => {
+    const actorId = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+    const selfGrants: GrantTuple[] = [
+      {
+        permission: PermissionKeys.ATTENDANCE_SELF_CHECKIN,
+        scopeType: 'branch',
+        scopeId: branchId,
+      },
+    ];
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([{ value_json: false }])
+      .mockResolvedValueOnce([
+        {
+          id: 'evt-self',
+          branch_id: branchId,
+          subject_type: 'staff',
+          subject_id: actorId,
+          event_type: 'check_in',
+          occurred_at: new Date(),
+          within_geofence: null,
+        },
+      ]);
+    const tenantRuntime = { getDataSource: jest.fn().mockResolvedValue({ query }) };
+    const service = new OperationsService(
+      tenantRuntime as never,
+      entitlements as never,
+      audit as never,
+    );
+
+    const result = await service.recordSelfAttendance('t1', actorId, selfGrants, 'check_in', {
+      branchId,
+      latitude: 9.0579,
+      longitude: 7.4951,
+      accuracyMeters: 12,
+    });
+    expect(result.subjectType).toBe('staff');
+    expect(result.subjectId).toBe(actorId);
+    expect(audit.record).toHaveBeenCalled();
+  });
+
   it('allows attendance when geofencing is disabled', async () => {
     const query = jest
       .fn()

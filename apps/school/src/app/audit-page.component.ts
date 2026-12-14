@@ -75,7 +75,7 @@ interface AuditRow {
         <select class="pw-filter" [value]="scopeFilter()" (change)="scopeFilter.set($any($event.target).value); page.set(1)">
           <option value="all">All Scopes</option>
           @for (scope of scopeOptions(); track scope) {
-            <option [value]="scope">{{ scope }}</option>
+            <option [value]="scope">{{ scopeLabel(scope) }}</option>
           }
         </select>
       </div>
@@ -92,7 +92,6 @@ interface AuditRow {
                   <th>Action</th>
                   <th>Scope</th>
                   <th>Resource</th>
-                  <th>Correlation</th>
                 </tr>
               </thead>
               <tbody>
@@ -100,12 +99,11 @@ interface AuditRow {
                   <tr>
                     <td>{{ row.createdAt | date: 'medium' }}</td>
                     <td>{{ row.action }}</td>
-                    <td><span class="pw-pill">{{ row.scope || 'tenant' }}</span></td>
+                    <td><span class="pw-pill">{{ scopeLabel(row.scope) }}</span></td>
                     <td>{{ row.resource || '—' }}</td>
-                    <td>{{ row.correlationId ? row.correlationId.slice(0, 8) : '—' }}</td>
                   </tr>
                 } @empty {
-                  <tr><td colspan="5" class="pw-table-empty">No audit events match these filters.</td></tr>
+                  <tr><td colspan="4" class="pw-table-empty">No audit events match these filters.</td></tr>
                 }
               </tbody>
             </table>
@@ -198,6 +196,14 @@ export class AuditPageComponent implements OnInit {
   onQueryInput(value: string) {
     this.query.set(value);
     this.page.set(1);
+  }
+
+  scopeLabel(scope?: string | null) {
+    const value = (scope || 'tenant').toLowerCase();
+    if (value === 'tenant') {
+      return 'School';
+    }
+    return value.charAt(0).toUpperCase() + value.slice(1);
   }
 
   ngOnInit() {

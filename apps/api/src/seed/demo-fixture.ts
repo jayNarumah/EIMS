@@ -205,9 +205,10 @@ export const DEMO_TERMS = [
 ] as const;
 
 export const DEMO_SECTIONS = [
-  { code: 'primary', name: 'Primary', sortOrder: 1 },
-  { code: 'jss', name: 'Junior Secondary', sortOrder: 2 },
-  { code: 'sss', name: 'Senior Secondary', sortOrder: 3 },
+  { code: 'nursery', name: 'Nursery', sortOrder: 1 },
+  { code: 'primary', name: 'Primary', sortOrder: 2 },
+  { code: 'jss', name: 'Junior Secondary', sortOrder: 3 },
+  { code: 'sss', name: 'Senior Secondary', sortOrder: 4 },
 ] as const;
 
 export const DEMO_CLASS_GROUPS = [

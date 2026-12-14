@@ -7,6 +7,8 @@ import { TenantConnectionRegistry } from '../tenancy/tenant-connection.registry'
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 import { RateLimitService } from '../common/rate-limit.service';
 import { StaffAuthService } from '../tenant-auth/staff-auth.service';
+import { TenantSettingsService } from '../settings/tenant-settings.service';
+import { PolicyPackService } from '../entitlements/policy-pack.service';
 import { MetricsService } from '../observability/metrics.service';
 import { controlDbConfigFromEnv, createDataSource } from '../database/data-source.factory';
 import { TenantResolutionError } from '@plentywise/tenant-context';
@@ -32,6 +34,7 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
     const secrets = new DevSecretStore(secretDir);
     const tenantRuntime = new TenantRuntimeService(controlDb, secrets, tenantConnections);
     const staffAuth = new StaffAuthService(tenantRuntime, new RateLimitService());
+    const policyPacks = new PolicyPackService(new TenantSettingsService(tenantRuntime));
     provisioning = new ProvisioningService(
       controlDb,
       registry,
@@ -39,6 +42,7 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
       tenantConnections,
       new MetricsService(),
       staffAuth,
+      policyPacks,
     );
     await controlDb.ensureInitialized();
   }, 60_000);
@@ -79,7 +83,7 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
     expect(b.status).toBe('active');
     expect(a.primaryHostname).toBe(`alpha-${suffix}.school.plentywise.local`);
     expect(b.primaryHostname).toBe(`beta-${suffix}.school.plentywise.local`);
-    expect(a.schemaVersion).toMatch(/^V011/);
+    expect(a.schemaVersion).toMatch(/^V027/);
     expect(await provisioning.assertTenantDbIsolated(a.id, b.id)).toBe(true);
 
     const dbA = `pw_tenant_${a.slug.replace(/-/g, '_')}`;

@@ -9,6 +9,7 @@ import { TenantAuditService } from '../audit/tenant-audit.service';
 import { EntitlementService } from '../entitlements/entitlement.service';
 import { MailAdapter } from '../mail/mail.adapter';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
+import { deliverNonEmailChannel } from './channel-adapters';
 
 /**
  * INV-15: tenant-facing messages use tenant branding from settings.
@@ -77,9 +78,26 @@ export class CommunicationsService {
       if (delivery.status === 'sent') {
         sentAt = new Date().toISOString();
       }
+    } else if (input.channel === 'sms' || input.channel === 'whatsapp' || input.channel === 'push') {
+      const delivery = deliverNonEmailChannel({
+        channel: input.channel,
+        fromName: displayName,
+        recipient: input.recipient,
+        subject: input.subject,
+        bodyText: body,
+      });
+      status = delivery.status;
+      providerRef = delivery.providerRef;
+      if (delivery.status === 'failed') {
+        errorMessage = delivery.error;
+      }
+      if (delivery.status === 'sent') {
+        sentAt = new Date().toISOString();
+      }
     } else {
-      status = 'queued';
-      providerRef = 'sms-adapter-pending';
+      status = 'failed';
+      providerRef = 'channel-unsupported';
+      errorMessage = `Unsupported communication channel: ${input.channel}`;
     }
 
     const rows = await ds.query(

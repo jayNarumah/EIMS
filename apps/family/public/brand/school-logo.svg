@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 64" role="img" aria-label="Model Primary Gusau">
+  <rect x="0" y="4" width="56" height="56" rx="12" fill="#0B3A5B"/>
+  <circle cx="28" cy="28" r="18" fill="none" stroke="#E8B84A" stroke-width="2"/>
+  <path d="M16 34 28 18l12 16h-3.2l-3.5-4.7H22.7L19.2 34H16Zm7.2-7h9.6L28 22.4 23.2 27Z" fill="#F4F7FA"/>
+  <path d="M19 37h18v2.6H19V37Zm2.5 4.2h13V43h-13v-1.8Z" fill="#E8B84A"/>
+  <text x="72" y="30" font-family="Sora, Arial, sans-serif" font-size="18" font-weight="700" fill="#0B3A5B">Model Primary</text>
+  <text x="72" y="50" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="13" font-weight="600" fill="#5B6B7C">Gusau · MPSG</text>
+</svg>

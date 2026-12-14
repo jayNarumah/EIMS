@@ -185,18 +185,15 @@ describe('Security regression suite', () => {
 
   describe('domain gates (INV-07/10/12)', () => {
     it('denies unbacked payouts', () => {
-      const gates = new DomainGatesService({} as never, {} as never);
+      const gates = new DomainGatesService({} as never);
       expect(() => gates.denyUnbackedPayout()).toThrow(ForbiddenException);
     });
 
     it('denies islamiyyah when setting disabled', async () => {
-      const entitlements = { assertModuleEnabled: jest.fn().mockResolvedValue(undefined) };
-      const tenantRuntime = {
-        getDataSource: jest.fn().mockResolvedValue({
-          query: jest.fn().mockResolvedValue([{ value_json: false }]),
-        }),
+      const entitlements = {
+        assertFeatureEnabled: jest.fn().mockRejectedValue(new ForbiddenException('disabled')),
       };
-      const gates = new DomainGatesService(entitlements as never, tenantRuntime as never);
+      const gates = new DomainGatesService(entitlements as never);
       await expect(gates.assertIslamiyyahEnabled('t1')).rejects.toBeInstanceOf(ForbiddenException);
     });
 
@@ -213,10 +210,12 @@ describe('Security regression suite', () => {
       ]);
       const tenantRuntime = { getDataSource: jest.fn().mockResolvedValue({ query }) };
       const audit = { record: jest.fn().mockResolvedValue(undefined) };
+      const operations = { recordAttendance: jest.fn() };
       const service = new OfflineSyncService(
         tenantRuntime as never,
         entitlements as never,
         audit as never,
+        operations as never,
       );
       const grants: GrantTuple[] = [
         {

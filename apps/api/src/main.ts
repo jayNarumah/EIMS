@@ -3,7 +3,10 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { abortOnError: false });
+  const app = await NestFactory.create(AppModule, {
+    abortOnError: false,
+    rawBody: true,
+  });
   app.setGlobalPrefix('api/v1');
   app.enableCors({
     origin: (process.env.CORS_ORIGINS ?? 'http://localhost:4300,http://localhost:4301,http://localhost:4302')

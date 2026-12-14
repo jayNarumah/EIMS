@@ -1,4 +1,5 @@
 import { Injectable, signal } from '@angular/core';
+import { onThemeModeChanged } from './tenant-branding';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -35,6 +36,8 @@ export class ThemeService {
     }
     document.documentElement.dataset['theme'] = mode;
     document.documentElement.style.colorScheme = mode;
+    // Dark stays on the generic platform palette; light restores school brand vars.
+    onThemeModeChanged();
   }
 
   private readInitial(): ThemeMode {

@@ -74,6 +74,34 @@ describe('AcademicService branch isolation', () => {
     expect(params[0]).toEqual(['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa']);
   });
 
+  it('updates section name, sort order and status', async () => {
+    const query = jest.fn().mockResolvedValue([
+      {
+        id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        code: 'nursery',
+        name: 'Nursery',
+        sort_order: 15,
+        status: 'inactive',
+        created_at: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    ]);
+    tenantRuntime.getDataSource.mockResolvedValue({ query });
+
+    const row = await service.updateSection('tenant-1', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', {
+      name: 'Nursery',
+      sortOrder: 15,
+      status: 'inactive',
+    });
+
+    assert.equal(row.code, 'nursery');
+    assert.equal(row.sortOrder, 15);
+    assert.equal(row.status, 'inactive');
+    expect(query).toHaveBeenCalled();
+    const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('UPDATE academic_sections');
+    expect(params).toEqual(['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Nursery', 15, 'inactive']);
+  });
+
   it('returns empty list when actor has no branch access', async () => {
     const grants: GrantTuple[] = [
       {

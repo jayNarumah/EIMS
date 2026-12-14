@@ -27,6 +27,7 @@ import type {
   PromoteSessionEnrollmentsRequest,
   PromoteSessionEnrollmentsResult,
   UpdateAcademicClassGroupSuccessorRequest,
+  UpdateAcademicSectionRequest,
   UpdateAcademicSessionSuccessorRequest,
 } from '@plentywise/contracts';
 import { TenantAuditService } from '../audit/tenant-audit.service';
@@ -289,6 +290,46 @@ export class AcademicService {
     } catch (error) {
       throw this.mapUniqueConflict(error, 'Section code already exists');
     }
+  }
+
+  async updateSection(
+    tenantId: string,
+    sectionId: string,
+    input: UpdateAcademicSectionRequest,
+  ): Promise<AcademicSectionSummary> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows: Array<{
+      id: string;
+      code: string;
+      name: string;
+      sort_order: number;
+      status: string;
+      created_at: Date;
+    }> = await ds.query(
+      `
+      UPDATE academic_sections
+      SET name = $2,
+          sort_order = $3,
+          status = $4,
+          updated_at = NOW()
+      WHERE id = $1
+      RETURNING id, code, name, sort_order, status, created_at
+      `,
+      [sectionId, input.name, input.sortOrder, input.status],
+    );
+    const row = rows[0];
+    if (!row) {
+      throw new NotFoundException('Section not found');
+    }
+    return {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      sortOrder: row.sort_order,
+      status: row.status as AcademicSectionSummary['status'],
+      createdAt: new Date(row.created_at).toISOString(),
+    };
   }
 
   async listClassGroups(
@@ -877,6 +918,322 @@ export class AcademicService {
     } catch (error) {
       throw this.mapUniqueConflict(error, 'Class code already exists for this branch and session');
     }
+  }
+
+  async listClassSubjects(
+    tenantId: string,
+    grants: GrantTuple[],
+    classId: string,
+  ): Promise<Array<{ subjectId: string; code: string; name: string }>> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const classes = await ds.query(`SELECT id, branch_id FROM academic_classes WHERE id = $1`, [
+      classId,
+    ]);
+    if (!classes.length) {
+      throw new NotFoundException('Class not found');
+    }
+    this.assertBranchAccess(
+      grants,
+      PermissionKeys.ACADEMICS_ASSIGNMENTS_VIEW,
+      String(classes[0].branch_id),
+    );
+    const rows = await ds.query(
+      `
+      SELECT s.id AS subject_id, s.code, s.name
+      FROM academic_class_subjects cs
+      INNER JOIN academic_subjects s ON s.id = cs.subject_id
+      WHERE cs.class_id = $1
+      ORDER BY s.name ASC
+      `,
+      [classId],
+    );
+    return rows.map((row: { subject_id: string; code: string; name: string }) => ({
+      subjectId: row.subject_id,
+      code: row.code,
+      name: row.name,
+    }));
+  }
+
+  async setClassSubjects(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    classId: string,
+    subjectIds: string[],
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const classes = await ds.query(
+      `SELECT id, branch_id, session_id FROM academic_classes WHERE id = $1`,
+      [classId],
+    );
+    if (!classes.length) {
+      throw new NotFoundException('Class not found');
+    }
+    this.assertBranchAccess(
+      grants,
+      PermissionKeys.ACADEMICS_ASSIGNMENTS_MANAGE,
+      String(classes[0].branch_id),
+    );
+    const uniqueIds = [...new Set(subjectIds)];
+    if (uniqueIds.length) {
+      const found = await ds.query(
+        `SELECT id FROM academic_subjects WHERE id = ANY($1::uuid[])`,
+        [uniqueIds],
+      );
+      if (found.length !== uniqueIds.length) {
+        throw new BadRequestException('One or more subjects were not found');
+      }
+    }
+    await ds.transaction(async (manager) => {
+      await manager.query(`DELETE FROM academic_class_subjects WHERE class_id = $1`, [classId]);
+      for (const subjectId of uniqueIds) {
+        await manager.query(
+          `
+          INSERT INTO academic_class_subjects (class_id, subject_id)
+          VALUES ($1, $2)
+          ON CONFLICT DO NOTHING
+          `,
+          [classId, subjectId],
+        );
+      }
+    });
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'academics.class_subjects.set',
+      resource: `class:${classId}`,
+      payload: { subjectIds: uniqueIds },
+    });
+    return this.listClassSubjects(tenantId, grants, classId);
+  }
+
+  async listStaffSubjectAssignments(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters?: { branchId?: string; classId?: string; staffUserId?: string },
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const accessible = resolveAccessibleScopeIds(
+      grants,
+      PermissionKeys.ACADEMICS_ASSIGNMENTS_VIEW,
+      'branch',
+    );
+    if (accessible !== 'all' && accessible.length === 0) {
+      return [];
+    }
+    if (filters?.branchId) {
+      this.assertBranchAccess(
+        grants,
+        PermissionKeys.ACADEMICS_ASSIGNMENTS_VIEW,
+        filters.branchId,
+      );
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (accessible !== 'all') {
+      params.push(accessible);
+      where.push(`a.branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.branchId) {
+      params.push(filters.branchId);
+      where.push(`a.branch_id = $${params.length}`);
+    }
+    if (filters?.classId) {
+      params.push(filters.classId);
+      where.push(`a.class_id = $${params.length}`);
+    }
+    if (filters?.staffUserId) {
+      params.push(filters.staffUserId);
+      where.push(`a.staff_user_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT a.id, a.branch_id, a.staff_user_id, a.class_id, a.subject_id, a.session_id, a.status,
+             a.created_at,
+             u.display_name AS staff_name, u.email AS staff_email,
+             c.name AS class_name, c.code AS class_code,
+             s.name AS subject_name, s.code AS subject_code
+      FROM academic_staff_subject_assignments a
+      INNER JOIN staff_users u ON u.id = a.staff_user_id
+      INNER JOIN academic_classes c ON c.id = a.class_id
+      INNER JOIN academic_subjects s ON s.id = a.subject_id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY c.name ASC, s.name ASC, u.display_name ASC
+      LIMIT 500
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      branchId: row.branch_id,
+      staffUserId: row.staff_user_id,
+      staffName: row.staff_name,
+      staffEmail: row.staff_email,
+      classId: row.class_id,
+      className: row.class_name,
+      classCode: row.class_code,
+      subjectId: row.subject_id,
+      subjectName: row.subject_name,
+      subjectCode: row.subject_code,
+      sessionId: row.session_id,
+      status: row.status,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
+  async upsertStaffSubjectAssignment(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: {
+      branchId: string;
+      staffUserId: string;
+      classId: string;
+      subjectId: string;
+      sessionId?: string;
+      status?: 'active' | 'inactive';
+    },
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    this.assertBranchAccess(grants, PermissionKeys.ACADEMICS_ASSIGNMENTS_MANAGE, input.branchId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const classes = await ds.query(
+      `SELECT id, branch_id, session_id FROM academic_classes WHERE id = $1`,
+      [input.classId],
+    );
+    if (!classes.length) {
+      throw new NotFoundException('Class not found');
+    }
+    if (String(classes[0].branch_id) !== input.branchId) {
+      throw new BadRequestException('Class does not belong to the selected branch');
+    }
+    const staff = await ds.query(
+      `SELECT id, home_branch_id, employment_status FROM staff_users WHERE id = $1`,
+      [input.staffUserId],
+    );
+    if (!staff.length) {
+      throw new NotFoundException('Staff member not found');
+    }
+    if (staff[0].employment_status === 'terminated') {
+      throw new BadRequestException('Cannot assign a terminated staff member');
+    }
+    const subjects = await ds.query(`SELECT id FROM academic_subjects WHERE id = $1`, [
+      input.subjectId,
+    ]);
+    if (!subjects.length) {
+      throw new NotFoundException('Subject not found');
+    }
+    const offering = await ds.query(
+      `SELECT 1 FROM academic_class_subjects WHERE class_id = $1 AND subject_id = $2`,
+      [input.classId, input.subjectId],
+    );
+    if (!offering.length) {
+      throw new BadRequestException('Subject is not offered on this class — assign subjects first');
+    }
+    const rows = await ds.query(
+      `
+      INSERT INTO academic_staff_subject_assignments (
+        branch_id, staff_user_id, class_id, subject_id, session_id, status
+      )
+      VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (staff_user_id, class_id, subject_id) DO UPDATE
+        SET status = EXCLUDED.status,
+            session_id = COALESCE(EXCLUDED.session_id, academic_staff_subject_assignments.session_id),
+            branch_id = EXCLUDED.branch_id,
+            updated_at = NOW()
+      RETURNING id, branch_id, staff_user_id, class_id, subject_id, session_id, status, created_at
+      `,
+      [
+        input.branchId,
+        input.staffUserId,
+        input.classId,
+        input.subjectId,
+        input.sessionId ?? classes[0].session_id ?? null,
+        input.status ?? 'active',
+      ],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'academics.staff_subject.assign',
+      resource: `staff_subject:${rows[0].id}`,
+      payload: {
+        staffUserId: input.staffUserId,
+        classId: input.classId,
+        subjectId: input.subjectId,
+      },
+    });
+    return {
+      id: rows[0].id,
+      branchId: rows[0].branch_id,
+      staffUserId: rows[0].staff_user_id,
+      classId: rows[0].class_id,
+      subjectId: rows[0].subject_id,
+      sessionId: rows[0].session_id,
+      status: rows[0].status,
+      createdAt: new Date(rows[0].created_at).toISOString(),
+    };
+  }
+
+  async listClassRoster(
+    tenantId: string,
+    grants: GrantTuple[],
+    classId: string,
+  ): Promise<
+    Array<{
+      enrollmentId: string;
+      studentId: string;
+      admissionNumber: string;
+      studentName: string;
+      status: string;
+      programmeCode: string | null;
+    }>
+  > {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const classes = await ds.query(`SELECT id, branch_id FROM academic_classes WHERE id = $1`, [
+      classId,
+    ]);
+    if (!classes.length) {
+      throw new NotFoundException('Class not found');
+    }
+    this.assertBranchAccess(
+      grants,
+      PermissionKeys.ACADEMICS_ASSIGNMENTS_VIEW,
+      String(classes[0].branch_id),
+    );
+    const rows = await ds.query(
+      `
+      SELECT e.id AS enrollment_id, e.student_id, e.status, e.programme_code,
+             s.admission_number, s.first_name, s.last_name
+      FROM student_enrollments e
+      INNER JOIN students s ON s.id = e.student_id
+      WHERE e.class_id = $1 AND e.status = 'active'
+      ORDER BY s.last_name ASC, s.first_name ASC
+      `,
+      [classId],
+    );
+    return rows.map(
+      (row: {
+        enrollment_id: string;
+        student_id: string;
+        admission_number: string;
+        first_name: string;
+        last_name: string;
+        status: string;
+        programme_code: string | null;
+      }) => ({
+        enrollmentId: row.enrollment_id,
+        studentId: row.student_id,
+        admissionNumber: row.admission_number,
+        studentName: `${row.first_name} ${row.last_name}`.trim(),
+        status: row.status,
+        programmeCode: row.programme_code,
+      }),
+    );
   }
 
   private assertBranchAccess(grants: GrantTuple[], permission: string, branchId: string) {

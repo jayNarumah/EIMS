@@ -77,7 +77,8 @@ export class TenantReportingController {
     if ('body' in result && 'contentType' in result) {
       res.setHeader('Content-Type', result.contentType);
       res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
-      return new StreamableFile(Buffer.from(result.body, 'utf8'));
+      const body = result.body;
+      return new StreamableFile(Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8'));
     }
     return result;
   }

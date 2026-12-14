@@ -27,6 +27,8 @@ import { TenancyModule } from './tenancy/tenancy.module';
 import { TenantHostMiddleware } from './tenancy/tenant-host.middleware';
 import { TenantAuthModule } from './tenant-auth/tenant-auth.module';
 import { SeedModule } from './seed/seed.module';
+import { DocumentsModule } from './documents/documents.module';
+import { StorageModule } from './storage/storage.module';
 
 @Module({
   imports: [
@@ -37,6 +39,7 @@ import { SeedModule } from './seed/seed.module';
         path.resolve(process.cwd(), '../../.env'),
       ],
     }),
+    StorageModule,
     DatabaseModule,
     HealthModule,
     AuthModule,
@@ -56,6 +59,7 @@ import { SeedModule } from './seed/seed.module';
     ReportingModule,
     SecurityModule,
     SettingsModule,
+    DocumentsModule,
     TenancyModule,
     AuditModule,
     MetricsModule,

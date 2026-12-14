@@ -8,8 +8,11 @@ import {
   CreateAcademicSubjectRequestSchema,
   CreateAcademicTermRequestSchema,
   PromoteSessionEnrollmentsRequestSchema,
+  SetClassSubjectsRequestSchema,
   UpdateAcademicClassGroupSuccessorRequestSchema,
+  UpdateAcademicSectionRequestSchema,
   UpdateAcademicSessionSuccessorRequestSchema,
+  UpsertStaffSubjectAssignmentRequestSchema,
 } from '@plentywise/contracts';
 import { RequirePermission } from '../auth/permissions.decorator';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
@@ -87,6 +90,13 @@ export class TenantAcademicsController {
     return this.academics.createSection(getRequestTenant()!.tenantId, input);
   }
 
+  @Put('sections/:id')
+  @RequirePermission(PermissionKeys.ACADEMICS_STRUCTURE_MANAGE)
+  updateSection(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = UpdateAcademicSectionRequestSchema.parse(body);
+    return this.academics.updateSection(getRequestTenant()!.tenantId, id, input);
+  }
+
   @Get('class-groups')
   @RequirePermission(PermissionKeys.ACADEMICS_STRUCTURE_VIEW)
   listClassGroups(@Query('sectionId') sectionId?: string) {
@@ -138,5 +148,61 @@ export class TenantAcademicsController {
   createClass(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
     const input = CreateAcademicClassRequestSchema.parse(body);
     return this.academics.createClass(getRequestTenant()!.tenantId, actor.grants, input);
+  }
+
+  @Get('classes/:id/subjects')
+  @RequirePermission(PermissionKeys.ACADEMICS_ASSIGNMENTS_VIEW)
+  listClassSubjects(@CurrentStaff() actor: StaffActor, @Param('id', ParseUUIDPipe) id: string) {
+    return this.academics.listClassSubjects(getRequestTenant()!.tenantId, actor.grants, id);
+  }
+
+  @Put('classes/:id/subjects')
+  @RequirePermission(PermissionKeys.ACADEMICS_ASSIGNMENTS_MANAGE)
+  setClassSubjects(
+    @CurrentStaff() actor: StaffActor,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    const input = SetClassSubjectsRequestSchema.parse(body);
+    return this.academics.setClassSubjects(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      id,
+      input.subjectIds,
+    );
+  }
+
+  @Get('classes/:id/roster')
+  @RequirePermission(PermissionKeys.ACADEMICS_ASSIGNMENTS_VIEW)
+  listClassRoster(@CurrentStaff() actor: StaffActor, @Param('id', ParseUUIDPipe) id: string) {
+    return this.academics.listClassRoster(getRequestTenant()!.tenantId, actor.grants, id);
+  }
+
+  @Get('teaching-assignments')
+  @RequirePermission(PermissionKeys.ACADEMICS_ASSIGNMENTS_VIEW)
+  listTeachingAssignments(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+    @Query('classId') classId?: string,
+    @Query('staffUserId') staffUserId?: string,
+  ) {
+    return this.academics.listStaffSubjectAssignments(getRequestTenant()!.tenantId, actor.grants, {
+      branchId,
+      classId,
+      staffUserId,
+    });
+  }
+
+  @Post('teaching-assignments')
+  @RequirePermission(PermissionKeys.ACADEMICS_ASSIGNMENTS_MANAGE)
+  upsertTeachingAssignment(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    const input = UpsertStaffSubjectAssignmentRequestSchema.parse(body);
+    return this.academics.upsertStaffSubjectAssignment(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      input,
+    );
   }
 }

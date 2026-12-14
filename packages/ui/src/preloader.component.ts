@@ -14,7 +14,7 @@ import { Component, Input, booleanAttribute } from '@angular/core';
       aria-busy="true"
     >
       <div class="pw-preloader-mark" aria-hidden="true">
-        <img src="/brand/plentywise-mark.svg" alt="" width="48" height="48" />
+        <img [src]="markSrc" alt="" width="48" height="48" />
         <span class="pw-preloader-ring"></span>
       </div>
       @if (label) {
@@ -25,6 +25,7 @@ import { Component, Input, booleanAttribute } from '@angular/core';
 })
 export class PreloaderComponent {
   @Input() label = 'Loading…';
+  @Input() markSrc = '/brand/plentywise-mark.svg';
   @Input({ transform: booleanAttribute }) overlay = false;
   @Input({ transform: booleanAttribute }) compact = false;
 }

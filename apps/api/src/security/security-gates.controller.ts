@@ -1,6 +1,7 @@
 import { Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
 import { RequirePermission } from '../auth/permissions.decorator';
+import { EntitlementService } from '../entitlements/entitlement.service';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
 import { CurrentStaff } from '../tenant-auth/current-staff.decorator';
 import { StaffAuthGuard } from '../tenant-auth/staff-auth.guard';
@@ -15,7 +16,15 @@ import { DomainGatesService } from './domain-gates.service';
 @Controller('tenant/security')
 @UseGuards(StaffAuthGuard, StaffPermissionsGuard)
 export class SecurityGatesController {
-  constructor(private readonly gates: DomainGatesService) {}
+  constructor(
+    private readonly gates: DomainGatesService,
+    private readonly entitlements: EntitlementService,
+  ) {}
+
+  @Get('profile')
+  async institutionProfile(@CurrentStaff() _actor: StaffActor) {
+    return this.entitlements.resolve(getRequestTenant()!.tenantId);
+  }
 
   @Get('islamiyyah/status')
   @RequirePermission(PermissionKeys.SETTINGS_VALUES_VIEW)

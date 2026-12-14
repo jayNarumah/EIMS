@@ -26,6 +26,7 @@ import { EntitlementService } from '../entitlements/entitlement.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 import { getReportDefinition, REPORT_CATALOG } from './report-catalog';
 import { reportToCsv } from './report-csv';
+import { reportToPdf } from './report-pdf';
 
 interface OversightSchoolSnapshot {
   tenantId: string;
@@ -35,6 +36,8 @@ interface OversightSchoolSnapshot {
   schoolType: string;
   students: number;
   staff: number;
+  studentsWithDisability: number;
+  staffWithDisability: number;
   branches: number;
   classes: number;
   enrollments: number;
@@ -108,7 +111,9 @@ export class ReportingService {
     reportKey: string,
     query: ReportQuery,
     actorId: string,
-  ): Promise<ReportResult | { contentType: string; body: string; filename: string }> {
+  ): Promise<
+    ReportResult | { contentType: string; body: string | Buffer; filename: string }
+  > {
     const definition = this.requireDefinition(reportKey, 'school');
     await this.assertCanRun(tenantId, grants, definition);
     const result = await this.executeSchoolReport(tenantId, grants, definition, query);
@@ -125,6 +130,14 @@ export class ReportingService {
         contentType: 'text/csv; charset=utf-8',
         body: reportToCsv(result),
         filename: `${reportKey}-${result.generatedAt.slice(0, 10)}.csv`,
+      };
+    }
+    if (query.format === 'pdf') {
+      this.assertExport(grants, definition);
+      return {
+        contentType: 'application/pdf',
+        body: await reportToPdf(result),
+        filename: `${reportKey}-${result.generatedAt.slice(0, 10)}.pdf`,
       };
     }
     return result;
@@ -198,7 +211,6 @@ export class ReportingService {
     const attendanceAbsent = snapshots.reduce((sum, row) => sum + row.attendanceAbsent, 0);
     const feeInvoicedMinor = snapshots.reduce((sum, row) => sum + row.feeInvoicedMinor, 0);
     const feeCollectedMinor = snapshots.reduce((sum, row) => sum + row.feeCollectedMinor, 0);
-    const feeOutstandingMinor = Math.max(feeInvoicedMinor - feeCollectedMinor, 0);
     const students = snapshots.reduce((sum, row) => sum + row.students, 0);
     const staff = snapshots.reduce((sum, row) => sum + row.staff, 0);
     const examResults = snapshots.reduce((sum, row) => sum + row.examResults, 0);
@@ -209,10 +221,18 @@ export class ReportingService {
     const privateSchools = snapshots.filter((row) => row.schoolType === 'private').length;
     const rate = (part: number, whole: number) =>
       whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0;
+    // Oversight stakeholders get operational rates only — no absolute fee amounts (INV-13).
+    const studentsWithDisability = snapshots.reduce(
+      (sum, row) => sum + row.studentsWithDisability,
+      0,
+    );
+    const staffWithDisability = snapshots.reduce((sum, row) => sum + row.staffWithDisability, 0);
     const metrics = {
       schools: snapshots.length,
       students,
       staff,
+      studentsWithDisability,
+      staffWithDisability,
       branches: snapshots.reduce((sum, row) => sum + row.branches, 0),
       classes: snapshots.reduce((sum, row) => sum + row.classes, 0),
       enrollments: snapshots.reduce((sum, row) => sum + row.enrollments, 0),
@@ -220,9 +240,6 @@ export class ReportingService {
       attendancePresent,
       attendanceLate,
       attendanceAbsent,
-      feeInvoicedMinor,
-      feeCollectedMinor,
-      feeOutstandingMinor,
       examResults,
       examLocked,
       lmsCourses,
@@ -247,6 +264,8 @@ export class ReportingService {
         schoolType: row.schoolType,
         students: row.students,
         staff: row.staff,
+        studentsWithDisability: row.studentsWithDisability,
+        staffWithDisability: row.staffWithDisability,
         branches: row.branches,
         classes: row.classes,
         enrollments: row.enrollments,
@@ -258,9 +277,7 @@ export class ReportingService {
           row.attendanceTotal > 0
             ? Math.round((row.attendancePresent / row.attendanceTotal) * 1000) / 10
             : 0,
-        feeInvoicedMinor: row.feeInvoicedMinor,
-        feeCollectedMinor: row.feeCollectedMinor,
-        feeOutstandingMinor: Math.max(row.feeInvoicedMinor - row.feeCollectedMinor, 0),
+        feeCollectionRate: rate(row.feeCollectedMinor, row.feeInvoicedMinor),
         examResults: row.examResults,
         examLocked: row.examLocked,
         lmsCourses: row.lmsCourses,
@@ -704,9 +721,11 @@ export class ReportingService {
                 'schools',
                 'students',
                 'staff',
+                'studentsWithDisability',
+                'staffWithDisability',
                 'attendanceEvents',
                 'presentRate',
-                'feeCollectedMinor',
+                'feeCollectionRate',
                 'examResults',
                 'lmsCourses',
               ],
@@ -820,33 +839,10 @@ export class ReportingService {
           }),
         );
       case 'government.jurisdiction.fees':
-        return this.buildOversightSimple(
-          definition,
-          query,
-          snapshots,
-          'feeCollectedMinor',
-          (row) => row.feeCollectedMinor,
-          (rows) => {
-            const feeInvoicedMinor = rows.reduce((sum, row) => sum + row.feeInvoicedMinor, 0);
-            const feeCollectedMinor = rows.reduce((sum, row) => sum + row.feeCollectedMinor, 0);
-            return {
-              schools: rows.length,
-              feeInvoicedMinor,
-              feeCollectedMinor,
-              feeOutstandingMinor: Math.max(feeInvoicedMinor - feeCollectedMinor, 0),
-            };
-          },
-          (row) => ({
-            schoolId: row.tenantId,
-            schoolSlug: row.tenantSlug,
-            schoolName: row.tenantName,
-            jurisdictionCode: row.jurisdictionCode,
-            schoolType: row.schoolType,
-            invoicedMinor: row.feeInvoicedMinor,
-            collectedMinor: row.feeCollectedMinor,
-            outstandingMinor: Math.max(row.feeInvoicedMinor - row.feeCollectedMinor, 0),
-          }),
-        );
+        return this.buildOversightComposite(definition, query, snapshots, [
+          'schools',
+          'feeCollectionRate',
+        ]);
       case 'government.jurisdiction.exams':
         return this.buildOversightSimple(
           definition,
@@ -935,10 +931,13 @@ export class ReportingService {
     raw: string | undefined,
     fallback?: OversightReportMetric[],
   ): OversightReportMetric[] {
+    // Absolute fee amounts are withheld from oversight surfaces; rate only (INV-13).
     const allowed: OversightReportMetric[] = [
       'schools',
       'students',
       'staff',
+      'studentsWithDisability',
+      'staffWithDisability',
       'branches',
       'classes',
       'enrollments',
@@ -947,9 +946,6 @@ export class ReportingService {
       'attendanceLate',
       'attendanceAbsent',
       'presentRate',
-      'feeInvoicedMinor',
-      'feeCollectedMinor',
-      'feeOutstandingMinor',
       'feeCollectionRate',
       'examResults',
       'examLocked',
@@ -974,9 +970,7 @@ export class ReportingService {
         'enrollments',
         'attendanceEvents',
         'presentRate',
-        'feeInvoicedMinor',
-        'feeCollectedMinor',
-        'feeOutstandingMinor',
+        'feeCollectionRate',
         'examResults',
         'lmsCourses',
       ] as OversightReportMetric[])
@@ -1124,6 +1118,8 @@ export class ReportingService {
       schools: snapshots.length,
       students,
       staff,
+      studentsWithDisability: snapshots.reduce((sum, row) => sum + row.studentsWithDisability, 0),
+      staffWithDisability: snapshots.reduce((sum, row) => sum + row.staffWithDisability, 0),
       branches: snapshots.reduce((sum, row) => sum + row.branches, 0),
       classes: snapshots.reduce((sum, row) => sum + row.classes, 0),
       enrollments: snapshots.reduce((sum, row) => sum + row.enrollments, 0),
@@ -1364,6 +1360,21 @@ export class ReportingService {
           ds,
           `SELECT COUNT(*)::text AS count FROM staff_users WHERE status = 'active'`,
         );
+        let studentsWithDisability = 0;
+        let staffWithDisability = 0;
+        try {
+          studentsWithDisability = await this.countSql(
+            ds,
+            `SELECT COUNT(*)::text AS count FROM students WHERE status IN ('active', 'prospect') AND has_disability = TRUE`,
+          );
+          staffWithDisability = await this.countSql(
+            ds,
+            `SELECT COUNT(*)::text AS count FROM staff_users WHERE status = 'active' AND has_disability = TRUE`,
+          );
+        } catch {
+          studentsWithDisability = 0;
+          staffWithDisability = 0;
+        }
         const branches = await this.countSql(ds, `SELECT COUNT(*)::text AS count FROM branches`);
         const classes = await this.countSql(
           ds,
@@ -1472,6 +1483,8 @@ export class ReportingService {
           schoolType,
           students,
           staff,
+          studentsWithDisability,
+          staffWithDisability,
           branches,
           classes,
           enrollments,
@@ -1589,6 +1602,27 @@ export class ReportingService {
       `SELECT status, COUNT(*)::text AS count FROM students ${whereSql} GROUP BY status`,
       params,
     )) as Array<{ status: string; count: string }>;
+    const byGender = (await ds.query(
+      `SELECT gender, COUNT(*)::text AS count FROM students ${whereSql} GROUP BY gender`,
+      params,
+    )) as Array<{ gender: string; count: string }>;
+    const disabilityWhere = where.length
+      ? `${whereSql} AND has_disability = TRUE`
+      : `WHERE has_disability = TRUE`;
+    let byDisability: Array<{ disability_category: string; count: string }> = [];
+    try {
+      byDisability = (await ds.query(
+        `
+        SELECT COALESCE(disability_category, 'unspecified') AS disability_category, COUNT(*)::text AS count
+        FROM students
+        ${disabilityWhere}
+        GROUP BY disability_category
+        `,
+        params,
+      )) as Array<{ disability_category: string; count: string }>;
+    } catch {
+      byDisability = [];
+    }
     const byBranch = (await ds.query(
       `
       SELECT b.id::text AS branch_id, b.name AS branch_name, COUNT(s.id)::text AS count
@@ -1609,15 +1643,28 @@ export class ReportingService {
       scope === 'all' ? [] : [scope],
     )) as Array<{ count: string }>;
 
-    const series: ReportSeriesPoint[] = byStatus.map((row) => ({
-      key: row.status,
-      label: row.status,
-      value: Number(row.count),
-    }));
+    const series: ReportSeriesPoint[] = [
+      ...byStatus.map((row) => ({
+        key: `status:${row.status}`,
+        label: `Status · ${row.status}`,
+        value: Number(row.count),
+      })),
+      ...byGender.map((row) => ({
+        key: `gender:${row.gender}`,
+        label: `Gender · ${row.gender}`,
+        value: Number(row.count),
+      })),
+      ...byDisability.map((row) => ({
+        key: `disability:${row.disability_category}`,
+        label: `Disability · ${row.disability_category}`,
+        value: Number(row.count),
+      })),
+    ];
     const totals = {
-      students: series.reduce((sum, point) => sum + point.value, 0),
+      students: byStatus.reduce((sum, row) => sum + Number(row.count), 0),
       openAdmissions: Number(openAdmissions[0]?.count ?? 0),
       branches: byBranch.length,
+      studentsWithDisability: byDisability.reduce((sum, row) => sum + Number(row.count), 0),
     };
     const rows = byBranch.map((row) => ({
       branchId: row.branch_id,
@@ -1780,12 +1827,62 @@ export class ReportingService {
       `,
       params,
     )) as Array<{ employment_status: string; count: string }>;
-    const series = byStatus.map((row) => ({
-      key: row.employment_status,
-      label: row.employment_status,
-      value: Number(row.count),
-    }));
-    const totals = { staff: series.reduce((sum, point) => sum + point.value, 0) };
+    const byGender = (await ds.query(
+      `SELECT gender, COUNT(*)::text AS count FROM staff_users ${whereSql} GROUP BY gender`,
+      params,
+    )) as Array<{ gender: string; count: string }>;
+    const byCategory = (await ds.query(
+      `
+      SELECT staff_category, COUNT(*)::text AS count
+      FROM staff_users
+      ${whereSql}
+      GROUP BY staff_category
+      `,
+      params,
+    )) as Array<{ staff_category: string; count: string }>;
+    const disabilityWhere = where.length
+      ? `${whereSql} AND has_disability = TRUE`
+      : `WHERE has_disability = TRUE`;
+    let byDisability: Array<{ disability_category: string; count: string }> = [];
+    try {
+      byDisability = (await ds.query(
+        `
+        SELECT COALESCE(disability_category, 'unspecified') AS disability_category, COUNT(*)::text AS count
+        FROM staff_users
+        ${disabilityWhere}
+        GROUP BY disability_category
+        `,
+        params,
+      )) as Array<{ disability_category: string; count: string }>;
+    } catch {
+      byDisability = [];
+    }
+    const series = [
+      ...byStatus.map((row) => ({
+        key: `status:${row.employment_status}`,
+        label: `Status · ${row.employment_status}`,
+        value: Number(row.count),
+      })),
+      ...byCategory.map((row) => ({
+        key: `category:${row.staff_category}`,
+        label: `Category · ${row.staff_category}`,
+        value: Number(row.count),
+      })),
+      ...byGender.map((row) => ({
+        key: `gender:${row.gender}`,
+        label: `Gender · ${row.gender}`,
+        value: Number(row.count),
+      })),
+      ...byDisability.map((row) => ({
+        key: `disability:${row.disability_category}`,
+        label: `Disability · ${row.disability_category}`,
+        value: Number(row.count),
+      })),
+    ];
+    const totals = {
+      staff: byStatus.reduce((sum, row) => sum + Number(row.count), 0),
+      staffWithDisability: byDisability.reduce((sum, row) => sum + Number(row.count), 0),
+    };
     return this.finalize(
       definition,
       query,

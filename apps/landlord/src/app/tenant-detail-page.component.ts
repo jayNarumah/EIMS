@@ -4,6 +4,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
+  ConfirmService,
   IconComponent,
   LocationsMapComponent,
   PageHeaderComponent,
@@ -26,11 +27,31 @@ interface TenantSummary {
 }
 
 const SCHOOL_TYPE_OPTIONS = [
-  { value: 'government', label: 'Government' },
-  { value: 'private', label: 'Private' },
-  { value: 'faith_based', label: 'Faith-based' },
-  { value: 'community', label: 'Community' },
-  { value: 'other', label: 'Other' },
+  {
+    value: 'government',
+    label: 'Government',
+    hint: 'Enrolment, attendance, exams and statutory fees. Boarding and public site stay off until enabled.',
+  },
+  {
+    value: 'private',
+    label: 'Private',
+    hint: 'Full campus operations, fees and learning. Islamiyyah stays optional.',
+  },
+  {
+    value: 'faith_based',
+    label: 'Faith-based',
+    hint: 'Islamiyyah and boarding on. Procurement stays off unless you need it.',
+  },
+  {
+    value: 'community',
+    label: 'Community',
+    hint: 'Directory, attendance and fees. Payroll and campus extras stay off until needed.',
+  },
+  {
+    value: 'other',
+    label: 'Other',
+    hint: 'Core school operations. Enable extras only when the campus uses them.',
+  },
 ] as const;
 
 interface TenantEntitlements {
@@ -179,7 +200,7 @@ type DetailTab = 'overview' | 'branches' | 'domains' | 'entitlements' | 'setting
         <section class="pw-panel section-gap">
           <header class="pw-panel-head">
             <h2>School type</h2>
-            <p>{{ schoolTypeLabel(school.schoolType) }}</p>
+            <p>{{ packHint(school.schoolType) }}</p>
           </header>
           @if (auth.hasPermission('platform.tenants.lifecycle')) {
             <form class="pw-form" [formGroup]="schoolTypeForm" (ngSubmit)="saveSchoolType()">
@@ -484,6 +505,7 @@ export class TenantDetailPageComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(FormBuilder);
   readonly auth = inject(AuthService);
+  private readonly confirm = inject(ConfirmService);
 
   readonly tenant = signal<TenantSummary | null>(null);
   readonly entitlements = signal<TenantEntitlements | null>(null);
@@ -612,6 +634,11 @@ export class TenantDetailPageComponent implements OnInit {
     return match?.label ?? (code ? code : 'Government');
   }
 
+  packHint(code?: string | null) {
+    const match = SCHOOL_TYPE_OPTIONS.find((option) => option.value === code);
+    return match?.hint ?? SCHOOL_TYPE_OPTIONS[0].hint;
+  }
+
   load(id: string) {
     this.http.get<TenantSummary>(`${API_BASE}/platform/tenants/${id}`).subscribe({
       next: (tenant) => {
@@ -710,9 +737,18 @@ export class TenantDetailPageComponent implements OnInit {
       });
   }
 
-  setPrimaryDomain(domainId: string) {
+  async setPrimaryDomain(domainId: string) {
     const tenant = this.tenant();
     if (!tenant) {
+      return;
+    }
+    const ok = await this.confirm.ask({
+      title: 'Set primary domain?',
+      message: 'School and family portals will resolve through this hostname as the primary address.',
+      confirmLabel: 'Set primary',
+      tone: 'warning',
+    });
+    if (!ok) {
       return;
     }
     this.busyDomain.set(true);
@@ -730,9 +766,18 @@ export class TenantDetailPageComponent implements OnInit {
       });
   }
 
-  issueSsl(domainId: string) {
+  async issueSsl(domainId: string) {
     const tenant = this.tenant();
     if (!tenant) {
+      return;
+    }
+    const ok = await this.confirm.ask({
+      title: 'Issue SSL certificate?',
+      message: 'Starts certificate issuance for this domain. Public DNS must already point here.',
+      confirmLabel: 'Issue SSL',
+      tone: 'warning',
+    });
+    if (!ok) {
       return;
     }
     this.busyDomain.set(true);
@@ -764,12 +809,21 @@ export class TenantDetailPageComponent implements OnInit {
     return `http://localhost:4301/login?${params.toString()}`;
   }
 
-  impersonate() {
+  async impersonate() {
     const tenant = this.tenant();
     if (!tenant || this.impersonateForm.invalid) {
       return;
     }
     const value = this.impersonateForm.getRawValue();
+    const ok = await this.confirm.ask({
+      title: 'Start impersonation?',
+      message: `Open an audited support session on ${tenant.displayName}. Actions will run as the selected staff account.`,
+      confirmLabel: 'Start session',
+      tone: 'warning',
+    });
+    if (!ok) {
+      return;
+    }
     this.busyImpersonate.set(true);
     this.http
       .post<Record<string, unknown>>(`${API_BASE}/platform/tenants/${tenant.id}/impersonate`, {

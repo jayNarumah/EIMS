@@ -1,13 +1,14 @@
 import { Component, computed, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { FrameComponent, IconComponent } from '@plentywise/ui';
+import { ConfirmHostComponent, ConfirmService, FrameComponent, IconComponent } from '@plentywise/ui';
 import { AuthService } from './auth.service';
 
 @Component({
   selector: 'pw-shell',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, FrameComponent, IconComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, FrameComponent, IconComponent, ConfirmHostComponent],
   template: `
+    <pw-confirm-host />
     <pw-frame product="Plentywise" [workspace]="auth.workspaceLabel()" [short]="shortNav()">
       <nav pwNav aria-label="Primary">
         @if (showNavLabel() && !shortNav()) {
@@ -124,6 +125,7 @@ import { AuthService } from './auth.service';
 })
 export class ShellComponent {
   readonly auth = inject(AuthService);
+  private readonly confirm = inject(ConfirmService);
 
   readonly navCount = computed(() => {
     let count = 0;
@@ -157,7 +159,16 @@ export class ShellComponent {
     return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase();
   }
 
-  logout() {
+  async logout() {
+    const ok = await this.confirm.ask({
+      title: 'Sign out?',
+      message: 'You will need to sign in again to continue on the platform.',
+      confirmLabel: 'Sign out',
+      tone: 'warning',
+    });
+    if (!ok) {
+      return;
+    }
     void this.auth.logout();
   }
 }

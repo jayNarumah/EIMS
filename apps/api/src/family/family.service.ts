@@ -203,25 +203,87 @@ export class FamilyService {
     const ds = await this.tenantRuntime.getDataSource(tenantId);
     const rows = await ds.query(
       `
-      SELECT id, invoice_number, description, amount_minor, currency, status,
-             issued_on::text, due_on::text
-      FROM fee_invoices
-      WHERE student_id = $1
-      ORDER BY issued_on DESC
+      SELECT i.id, i.invoice_number, i.description, i.amount_minor, i.currency, i.status,
+             i.issued_on::text, i.due_on::text, i.student_id,
+             COALESCE(i.allow_partial, TRUE) AS allow_partial,
+             COALESCE(i.min_payment_minor, 0) AS min_payment_minor,
+             COALESCE((
+               SELECT SUM(p.amount_minor) FROM fee_payments p WHERE p.invoice_id = i.id
+             ), 0) AS paid_minor
+      FROM fee_invoices i
+      WHERE i.student_id = $1
+      ORDER BY i.issued_on DESC
       LIMIT 100
       `,
       [studentId],
     );
-    return rows.map((row: Record<string, unknown>) => ({
-      id: row.id,
-      invoiceNumber: row.invoice_number,
-      description: row.description,
-      amountMinor: Number(row.amount_minor),
-      currency: row.currency,
-      status: row.status,
-      issuedOn: String(row.issued_on).slice(0, 10),
-      dueOn: row.due_on ? String(row.due_on).slice(0, 10) : null,
-    }));
+    return rows.map((row: Record<string, unknown>) => {
+      const amountMinor = Number(row.amount_minor);
+      const paidMinor = Number(row.paid_minor);
+      return {
+        id: row.id,
+        studentId: row.student_id,
+        invoiceNumber: row.invoice_number,
+        description: row.description,
+        amountMinor,
+        paidMinor,
+        outstandingMinor: Math.max(amountMinor - paidMinor, 0),
+        currency: row.currency,
+        status: row.status,
+        allowPartial: Boolean(row.allow_partial),
+        minPaymentMinor: Number(row.min_payment_minor ?? 0),
+        issuedOn: String(row.issued_on).slice(0, 10),
+        dueOn: row.due_on ? String(row.due_on).slice(0, 10) : null,
+      };
+    });
+  }
+
+  async listOpenFamilyFees(tenantId: string, familyUserId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.fees');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT i.id, i.invoice_number, i.description, i.amount_minor, i.currency, i.status,
+             i.issued_on::text, i.due_on::text, i.student_id,
+             s.first_name, s.last_name, s.admission_number,
+             COALESCE(i.allow_partial, TRUE) AS allow_partial,
+             COALESCE(i.min_payment_minor, 0) AS min_payment_minor,
+             COALESCE((
+               SELECT SUM(p.amount_minor) FROM fee_payments p WHERE p.invoice_id = i.id
+             ), 0) AS paid_minor
+      FROM fee_invoices i
+      INNER JOIN students s ON s.id = i.student_id
+      INNER JOIN family_student_links l
+        ON l.student_id = i.student_id
+       AND l.family_user_id = $1
+       AND l.verified_at IS NOT NULL
+      WHERE i.status IN ('open', 'partial')
+      ORDER BY i.due_on NULLS LAST, i.issued_on ASC
+      LIMIT 200
+      `,
+      [familyUserId],
+    );
+    return rows.map((row: Record<string, unknown>) => {
+      const amountMinor = Number(row.amount_minor);
+      const paidMinor = Number(row.paid_minor);
+      return {
+        id: row.id,
+        studentId: row.student_id,
+        studentName: `${row.first_name} ${row.last_name}`.trim(),
+        admissionNumber: row.admission_number,
+        invoiceNumber: row.invoice_number,
+        description: row.description,
+        amountMinor,
+        paidMinor,
+        outstandingMinor: Math.max(amountMinor - paidMinor, 0),
+        currency: row.currency,
+        status: row.status,
+        allowPartial: Boolean(row.allow_partial),
+        minPaymentMinor: Number(row.min_payment_minor ?? 0),
+        issuedOn: String(row.issued_on).slice(0, 10),
+        dueOn: row.due_on ? String(row.due_on).slice(0, 10) : null,
+      };
+    });
   }
 
   async listChildAttendance(tenantId: string, familyUserId: string, studentId: string) {

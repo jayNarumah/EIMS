@@ -18,26 +18,29 @@ export interface PageBreadcrumb {
       <div class="pw-page-header-main">
         @if (crumbs.length) {
           <nav class="pw-breadcrumbs" aria-label="Breadcrumb">
-            @for (crumb of crumbs; track $index; let last = $last) {
-              @if (!last) {
-                @if (crumb.action) {
-                  <button
-                    type="button"
-                    class="pw-breadcrumb-link pw-breadcrumb-action"
-                    (click)="crumbAction.emit(crumb.action)"
-                  >
-                    {{ crumb.label }}
-                  </button>
-                } @else if (crumb.link) {
-                  <a class="pw-breadcrumb-link" [routerLink]="crumb.link">{{ crumb.label }}</a>
-                } @else {
-                  <span class="pw-breadcrumb-muted">{{ crumb.label }}</span>
-                }
-                <span class="pw-breadcrumb-sep" aria-hidden="true">/</span>
-              } @else {
-                <span class="pw-breadcrumb-current" aria-current="page">{{ crumb.label }}</span>
+            <ol class="pw-breadcrumb-list">
+              @for (crumb of crumbs; track $index; let last = $last) {
+                <li class="pw-breadcrumb-item">
+                  @if (!last) {
+                    @if (crumb.action) {
+                      <button
+                        type="button"
+                        class="pw-breadcrumb-link pw-breadcrumb-action"
+                        (click)="crumbAction.emit(crumb.action)"
+                      >
+                        {{ crumb.label }}
+                      </button>
+                    } @else if (crumb.link) {
+                      <a class="pw-breadcrumb-link" [routerLink]="crumb.link">{{ crumb.label }}</a>
+                    } @else {
+                      <span class="pw-breadcrumb-muted">{{ crumb.label }}</span>
+                    }
+                  } @else {
+                    <span class="pw-breadcrumb-current" aria-current="page">{{ crumb.label }}</span>
+                  }
+                </li>
               }
-            }
+            </ol>
           </nav>
         } @else if (brand) {
           <p class="pw-eyebrow">{{ brand }}</p>

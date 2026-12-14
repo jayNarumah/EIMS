@@ -1,12 +1,17 @@
 import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
 import {
+  AutosaveCbtAttemptRequestSchema,
+  FamilyLoginRequestSchema,
   GrantFamilyAccessRequestSchema,
-  LoginRequestSchema,
   PublishFamilyNoticeRequestSchema,
+  StartCbtAttemptRequestSchema,
+  SubmitCbtAttemptRequestSchema,
+  SubmitLmsAssignmentRequestSchema,
 } from '@plentywise/contracts';
 import type { Request } from 'express';
 import { RequirePermission } from '../auth/permissions.decorator';
+import { LearningService } from '../learning/learning.service';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
 import { CurrentStaff } from '../tenant-auth/current-staff.decorator';
 import { StaffAuthGuard } from '../tenant-auth/staff-auth.guard';
@@ -21,13 +26,14 @@ export class FamilyController {
   constructor(
     private readonly familyAuth: FamilyAuthService,
     private readonly family: FamilyService,
+    private readonly learning: LearningService,
   ) {}
 
   @Post('family/auth/login')
   login(@Req() req: Request, @Body() body: unknown) {
     const tenant = getRequestTenant()!;
-    const input = LoginRequestSchema.parse(body);
-    return this.familyAuth.login(tenant.tenantId, input.email, input.password, {
+    const input = FamilyLoginRequestSchema.parse(body);
+    return this.familyAuth.login(tenant.tenantId, input, {
       ip: req.ip,
       userAgent: req.headers['user-agent'],
     });
@@ -66,6 +72,13 @@ export class FamilyController {
     return this.family.listChildFees(getRequestTenant()!.tenantId, actor.id, studentId);
   }
 
+  @Get('family/fees/open')
+  @UseGuards(FamilyAuthGuard)
+  openFees(@Req() req: Request & Record<string, unknown>) {
+    const actor = getFamilyActor(req);
+    return this.family.listOpenFamilyFees(getRequestTenant()!.tenantId, actor.id);
+  }
+
   @Get('family/children/:studentId/attendance')
   @UseGuards(FamilyAuthGuard)
   childAttendance(
@@ -94,6 +107,105 @@ export class FamilyController {
       getRequestTenant()!.tenantId,
       actor.id,
       studentId,
+    );
+  }
+
+  @Get('family/children/:studentId/report-cards')
+  @UseGuards(FamilyAuthGuard)
+  childReportCards(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('studentId') studentId: string,
+  ) {
+    const actor = getFamilyActor(req);
+    return this.learning.listFamilyReportCards(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      studentId,
+    );
+  }
+
+  @Get('family/children/:studentId/assignments')
+  @UseGuards(FamilyAuthGuard)
+  childAssignments(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('studentId') studentId: string,
+  ) {
+    const actor = getFamilyActor(req);
+    return this.learning.listFamilyAssignments(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      studentId,
+    );
+  }
+
+  @Post('family/lms/submissions')
+  @UseGuards(FamilyAuthGuard)
+  submitAssignment(@Req() req: Request & Record<string, unknown>, @Body() body: unknown) {
+    const actor = getFamilyActor(req);
+    return this.learning.submitLmsAssignment(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      null,
+      SubmitLmsAssignmentRequestSchema.parse(body),
+      { familyUserId: actor.id },
+    );
+  }
+
+  @Get('family/children/:studentId/cbt/sessions')
+  @UseGuards(FamilyAuthGuard)
+  childCbtSessions(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('studentId') studentId: string,
+  ) {
+    const actor = getFamilyActor(req);
+    return this.learning.listOpenCbtSessionsForStudent(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      studentId,
+    );
+  }
+
+  @Post('family/cbt/attempts/start')
+  @UseGuards(FamilyAuthGuard)
+  startCbt(@Req() req: Request & Record<string, unknown>, @Body() body: unknown) {
+    const actor = getFamilyActor(req);
+    return this.learning.startCbtAttemptForFamily(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      StartCbtAttemptRequestSchema.parse(body),
+    );
+  }
+
+  @Post('family/cbt/attempts/:attemptId/autosave')
+  @UseGuards(FamilyAuthGuard)
+  autosaveCbt(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('attemptId') attemptId: string,
+    @Body() body: unknown,
+  ) {
+    const actor = getFamilyActor(req);
+    const input = AutosaveCbtAttemptRequestSchema.parse(body);
+    return this.learning.autosaveCbtAttemptForFamily(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      attemptId,
+      input.answers,
+    );
+  }
+
+  @Post('family/cbt/attempts/:attemptId/submit')
+  @UseGuards(FamilyAuthGuard)
+  submitCbt(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('attemptId') attemptId: string,
+    @Body() body: unknown,
+  ) {
+    const actor = getFamilyActor(req);
+    return this.learning.submitCbtAttemptForFamily(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      attemptId,
+      SubmitCbtAttemptRequestSchema.parse(body),
     );
   }
 

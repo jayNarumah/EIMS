@@ -1,19 +1,38 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { IconComponent, LoginShellComponent, PageHeaderComponent } from '@plentywise/ui';
+import {
+  BrandingService,
+  IconComponent,
+  LoginShellComponent,
+  PageHeaderComponent,
+} from '@plentywise/ui';
 import { AuthService } from './auth.service';
+import { TenantBrandingLoader } from './tenant-branding.loader';
 
 @Component({
   selector: 'pw-login-page',
   standalone: true,
   imports: [ReactiveFormsModule, LoginShellComponent, PageHeaderComponent, IconComponent],
   template: `
-    <pw-login-shell product="Plentywise" workspace="School">
+    <pw-login-shell
+      product="Plentywise"
+      workspace="School"
+      [schoolName]="branding.branding().displayName"
+      [markSrc]="branding.branding().logoMarkUrl"
+      [logoSrc]="branding.branding().logoUrl"
+    >
       <pw-page-header
         title="Welcome back"
-        subtitle="Sign in to your Plentywise Education Portal"
+        [subtitle]="
+          branding.branding().displayName !== 'Plentywise'
+            ? 'Staff sign-in for ' + branding.branding().displayName
+            : 'Sign in with your school hostname and staff email'
+        "
       />
+      @if (error()) {
+        <p class="pw-banner" role="alert">{{ error() }}</p>
+      }
       <form class="pw-form" [formGroup]="form" (ngSubmit)="submit()">
         <div class="pw-inset">
           <label class="pw-field">
@@ -24,7 +43,8 @@ import { AuthService } from './auth.service';
                 formControlName="tenantHost"
                 autocomplete="off"
                 spellcheck="false"
-                placeholder="alhikmah.school.plentywise.local"
+                placeholder="gusau-model.school.plentywise.local"
+                (blur)="onHostBlur()"
               />
             </span>
           </label>
@@ -36,7 +56,7 @@ import { AuthService } from './auth.service';
                 formControlName="email"
                 type="email"
                 autocomplete="username"
-                placeholder="Enter your email address"
+                placeholder="staff@school.local"
               />
             </span>
           </label>
@@ -61,11 +81,8 @@ import { AuthService } from './auth.service';
             </span>
           </label>
         </div>
-        @if (error()) {
-          <p class="pw-banner" role="alert">{{ error() }}</p>
-        }
         <button class="pw-button pw-button-primary pw-button-block" type="submit" [disabled]="form.invalid || busy()">
-          {{ busy() ? 'Signing in…' : 'Sign in' }}
+          {{ busy() ? 'Signing in…' : 'Staff sign in' }}
         </button>
       </form>
       <div class="pw-login-divider"><span>or</span></div>
@@ -85,18 +102,21 @@ export class LoginPageComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(FormBuilder);
+  readonly branding = inject(BrandingService);
+  private readonly brandingLoader = inject(TenantBrandingLoader);
 
   readonly busy = signal(false);
   readonly error = signal('');
   readonly showPassword = signal(false);
 
   readonly form = this.fb.nonNullable.group({
-    tenantHost: ['', Validators.required],
+    tenantHost: ['gusau-model.school.plentywise.local', Validators.required],
     email: ['', [Validators.required, Validators.email]],
     password: ['', [Validators.required, Validators.minLength(8)]],
   });
 
   ngOnInit() {
+    void this.onHostBlur();
     const params = this.route.snapshot.queryParamMap;
     if (params.get('impersonate') !== '1') {
       return;
@@ -118,6 +138,14 @@ export class LoginPageComponent implements OnInit {
       .finally(() => this.busy.set(false));
   }
 
+  async onHostBlur() {
+    const host = this.form.controls.tenantHost.value?.trim();
+    if (!host) {
+      return;
+    }
+    await this.brandingLoader.loadForHost(host);
+  }
+
   async submit() {
     if (this.form.invalid) {
       return;
@@ -126,6 +154,7 @@ export class LoginPageComponent implements OnInit {
     this.error.set('');
     try {
       const { tenantHost, email, password } = this.form.getRawValue();
+      await this.brandingLoader.loadForHost(tenantHost);
       await this.auth.login(tenantHost, email, password);
       await this.router.navigateByUrl('/');
     } catch (err: unknown) {

@@ -8,7 +8,11 @@ import {
 import { Reflector } from '@nestjs/core';
 import { grantAllows, hasPermissionGrant, type PermissionRequirement } from '@plentywise/authz';
 import type { Request } from 'express';
-import { PERMISSIONS_KEY } from '../auth/permissions.decorator';
+import {
+  PERMISSIONS_KEY,
+  PERMISSIONS_MODE_KEY,
+  type PermissionsMode,
+} from '../auth/permissions.decorator';
 import { STAFF_ACTOR_KEY } from './staff-auth.guard';
 import type { StaffActor } from './staff-auth.service';
 
@@ -25,6 +29,11 @@ export class StaffPermissionsGuard implements CanActivate {
     if (!requirements.length) {
       return true;
     }
+    const mode =
+      this.reflector.getAllAndOverride<PermissionsMode>(PERMISSIONS_MODE_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]) ?? 'all';
     const req = context.switchToHttp().getRequest<Request & Record<string, unknown>>();
     const actor = req[STAFF_ACTOR_KEY] as StaffActor | undefined;
     if (!actor) {
@@ -32,7 +41,7 @@ export class StaffPermissionsGuard implements CanActivate {
     }
     // Coarse gate: permission present on any valid grant. Branch/section isolation
     // is enforced in services with grantAllows / resolveAccessibleScopeIds (INV-04).
-    const allowed = requirements.every((requirement) => {
+    const matches = (requirement: PermissionRequirement) => {
       if (requirement.scopeId != null) {
         return grantAllows(
           actor.grants,
@@ -42,7 +51,8 @@ export class StaffPermissionsGuard implements CanActivate {
         );
       }
       return hasPermissionGrant(actor.grants, requirement.permission);
-    });
+    };
+    const allowed = mode === 'any' ? requirements.some(matches) : requirements.every(matches);
     if (!allowed) {
       throw new ForbiddenException('Insufficient permissions');
     }

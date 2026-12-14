@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
 import {
   AdmissionTransitionRequestSchema,
   CreateAdmissionRequestSchema,
   CreateEnrollmentRequestSchema,
   CreateStudentRequestSchema,
+  TransferStudentRequestSchema,
+  UpdateStudentRequestSchema,
 } from '@plentywise/contracts';
 import { RequirePermission } from '../auth/permissions.decorator';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
@@ -44,6 +46,23 @@ export class TenantStudentsController {
     );
   }
 
+  @Put('students/:studentId')
+  @RequirePermission(PermissionKeys.STUDENTS_RECORDS_MANAGE)
+  updateStudent(
+    @CurrentStaff() actor: StaffActor,
+    @Param('studentId') studentId: string,
+    @Body() body: unknown,
+  ) {
+    const input = UpdateStudentRequestSchema.parse(body);
+    return this.students.updateStudent(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      studentId,
+      input,
+    );
+  }
+
   @Get('students/:studentId')
   @RequirePermission(PermissionKeys.STUDENTS_RECORDS_VIEW)
   getStudent(@CurrentStaff() actor: StaffActor, @Param('studentId') studentId: string) {
@@ -54,6 +73,28 @@ export class TenantStudentsController {
   @RequirePermission(PermissionKeys.STUDENTS_RECORDS_VIEW)
   listEnrollments(@CurrentStaff() actor: StaffActor, @Param('studentId') studentId: string) {
     return this.students.listEnrollments(getRequestTenant()!.tenantId, actor.grants, studentId);
+  }
+
+  @Get('students/:studentId/transfers')
+  @RequirePermission(PermissionKeys.STUDENTS_RECORDS_VIEW)
+  listTransfers(@CurrentStaff() actor: StaffActor, @Param('studentId') studentId: string) {
+    return this.students.listTransfers(getRequestTenant()!.tenantId, actor.grants, studentId);
+  }
+
+  @Post('students/:studentId/transfers')
+  @RequirePermission(PermissionKeys.STUDENTS_RECORDS_MANAGE)
+  transfer(
+    @CurrentStaff() actor: StaffActor,
+    @Param('studentId') studentId: string,
+    @Body() body: unknown,
+  ) {
+    return this.students.transferStudent(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      studentId,
+      TransferStudentRequestSchema.parse(body),
+    );
   }
 
   @Post('students/:studentId/enrollments')

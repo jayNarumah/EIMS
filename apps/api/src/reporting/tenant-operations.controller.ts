@@ -1,18 +1,33 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
 import {
   CreateExpenseClaimRequestSchema,
+  AssignFeePaymentGroupRequestSchema,
   CreateFeeInvoiceRequestSchema,
+  CreateFeePaymentGroupRequestSchema,
   CreateFeeStructureRequestSchema,
   CreateGeofenceZoneRequestSchema,
   CreateJournalEntryRequestSchema,
   CreatePayrollRunRequestSchema,
+  BulkClassAttendanceRequestSchema,
   RecordAttendanceEventRequestSchema,
   RecordFeePaymentRequestSchema,
+  SelfAttendanceRequestSchema,
   RecordInventoryMovementRequestSchema,
+  AssignTransportStudentRequestSchema,
+  AllocateHostelBedRequestSchema,
+  CreateClinicVisitRequestSchema,
+  CreateProcurementRequestSchema,
+  LoanLibraryItemRequestSchema,
+  UpsertHostelRoomRequestSchema,
+  UpsertInstitutionPaymentMethodRequestSchema,
   UpsertInventoryItemRequestSchema,
+  UpsertLibraryItemRequestSchema,
+  UpsertTransportRouteRequestSchema,
+  UpsertTransportVehicleRequestSchema,
+  UpsertWebsitePageRequestSchema,
 } from '@plentywise/contracts';
-import { RequirePermission } from '../auth/permissions.decorator';
+import { RequireAnyPermission, RequirePermission } from '../auth/permissions.decorator';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
 import { CurrentStaff } from '../tenant-auth/current-staff.decorator';
 import { StaffAuthGuard } from '../tenant-auth/staff-auth.guard';
@@ -26,7 +41,11 @@ export class TenantOperationsController {
   constructor(private readonly operations: OperationsService) {}
 
   @Get('attendance/events')
-  @RequirePermission(PermissionKeys.ATTENDANCE_RECORDS_VIEW)
+  @RequireAnyPermission(
+    PermissionKeys.ATTENDANCE_RECORDS_VIEW,
+    PermissionKeys.ATTENDANCE_SELF_CHECKIN,
+    PermissionKeys.ATTENDANCE_SELF_CHECKOUT,
+  )
   listAttendance(
     @CurrentStaff() actor: StaffActor,
     @Query('branchId') branchId?: string,
@@ -38,6 +57,7 @@ export class TenantOperationsController {
       actor.grants,
       branchId,
       { subjectId, subjectType },
+      actor.id,
     );
   }
 
@@ -53,8 +73,50 @@ export class TenantOperationsController {
     );
   }
 
+  @Post('attendance/class')
+  @RequirePermission(PermissionKeys.ATTENDANCE_STUDENTS_RECORD)
+  recordClassAttendance(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.recordClassAttendance(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      BulkClassAttendanceRequestSchema.parse(body),
+    );
+  }
+
+  @Post('attendance/self/check-in')
+  @RequirePermission(PermissionKeys.ATTENDANCE_SELF_CHECKIN)
+  selfCheckIn(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    const input = SelfAttendanceRequestSchema.parse(body);
+    return this.operations.recordSelfAttendance(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      'check_in',
+      input,
+    );
+  }
+
+  @Post('attendance/self/check-out')
+  @RequirePermission(PermissionKeys.ATTENDANCE_SELF_CHECKOUT)
+  selfCheckOut(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    const input = SelfAttendanceRequestSchema.parse(body);
+    return this.operations.recordSelfAttendance(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      'check_out',
+      input,
+    );
+  }
+
   @Get('attendance/geofences')
-  @RequirePermission(PermissionKeys.ATTENDANCE_RECORDS_VIEW)
+  @RequireAnyPermission(
+    PermissionKeys.ATTENDANCE_RECORDS_VIEW,
+    PermissionKeys.ATTENDANCE_SELF_CHECKIN,
+    PermissionKeys.ATTENDANCE_SELF_CHECKOUT,
+    PermissionKeys.ATTENDANCE_ZONES_CONFIGURE,
+  )
   listGeofences(
     @CurrentStaff() actor: StaffActor,
     @Query('branchId') branchId?: string,
@@ -136,6 +198,65 @@ export class TenantOperationsController {
       actor.id,
       actor.grants,
       CreateFeeStructureRequestSchema.parse(body),
+    );
+  }
+
+  @Get('fees/methods')
+  @RequirePermission(PermissionKeys.FEES_METHODS_VIEW)
+  listPaymentMethods(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.operations.listPaymentMethods(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('fees/methods')
+  @RequirePermission(PermissionKeys.FEES_METHODS_MANAGE)
+  upsertPaymentMethod(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.upsertPaymentMethod(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      UpsertInstitutionPaymentMethodRequestSchema.parse(body),
+    );
+  }
+
+  @Get('fees/groups')
+  @RequirePermission(PermissionKeys.FEES_STRUCTURES_VIEW)
+  listPaymentGroups(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.operations.listPaymentGroups(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('fees/groups')
+  @RequirePermission(PermissionKeys.FEES_STRUCTURES_MANAGE)
+  createPaymentGroup(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.createPaymentGroup(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateFeePaymentGroupRequestSchema.parse(body),
+    );
+  }
+
+  @Post('fees/groups/assign')
+  @RequirePermission(PermissionKeys.FEES_INVOICES_MANAGE)
+  assignPaymentGroup(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.assignPaymentGroup(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      AssignFeePaymentGroupRequestSchema.parse(body),
     );
   }
 
@@ -269,6 +390,186 @@ export class TenantOperationsController {
       actor.id,
       actor.grants,
       input,
+    );
+  }
+
+  @Get('ops/transport/vehicles')
+  @RequirePermission(PermissionKeys.OPS_TRANSPORT_VIEW)
+  listVehicles(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.operations.listTransportVehicles(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('ops/transport/vehicles')
+  @RequirePermission(PermissionKeys.OPS_TRANSPORT_MANAGE)
+  upsertVehicle(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.upsertTransportVehicle(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      UpsertTransportVehicleRequestSchema.parse(body),
+    );
+  }
+
+  @Get('ops/transport/routes')
+  @RequirePermission(PermissionKeys.OPS_TRANSPORT_VIEW)
+  listRoutes(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.operations.listTransportRoutes(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('ops/transport/routes')
+  @RequirePermission(PermissionKeys.OPS_TRANSPORT_MANAGE)
+  upsertRoute(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.upsertTransportRoute(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      UpsertTransportRouteRequestSchema.parse(body),
+    );
+  }
+
+  @Post('ops/transport/assignments')
+  @RequirePermission(PermissionKeys.OPS_TRANSPORT_MANAGE)
+  assignStudent(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.assignTransportStudent(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      AssignTransportStudentRequestSchema.parse(body),
+    );
+  }
+
+  @Get('ops/hostel/rooms')
+  @RequirePermission(PermissionKeys.OPS_HOSTEL_VIEW)
+  listHostel(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.operations.listHostelRooms(getRequestTenant()!.tenantId, actor.grants, branchId);
+  }
+
+  @Post('ops/hostel/rooms')
+  @RequirePermission(PermissionKeys.OPS_HOSTEL_MANAGE)
+  upsertHostel(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.upsertHostelRoom(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      UpsertHostelRoomRequestSchema.parse(body),
+    );
+  }
+
+  @Post('ops/hostel/allocations')
+  @RequirePermission(PermissionKeys.OPS_HOSTEL_MANAGE)
+  allocateHostel(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.allocateHostel(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      AllocateHostelBedRequestSchema.parse(body),
+    );
+  }
+
+  @Get('ops/clinic/visits')
+  @RequirePermission(PermissionKeys.OPS_CLINIC_VIEW)
+  listClinic(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.operations.listClinicVisits(getRequestTenant()!.tenantId, actor.grants, branchId);
+  }
+
+  @Post('ops/clinic/visits')
+  @RequirePermission(PermissionKeys.OPS_CLINIC_MANAGE)
+  createClinic(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.createClinicVisit(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateClinicVisitRequestSchema.parse(body),
+    );
+  }
+
+  @Get('ops/library/items')
+  @RequirePermission(PermissionKeys.OPS_LIBRARY_VIEW)
+  listLibrary(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.operations.listLibraryItems(getRequestTenant()!.tenantId, actor.grants, branchId);
+  }
+
+  @Post('ops/library/items')
+  @RequirePermission(PermissionKeys.OPS_LIBRARY_MANAGE)
+  upsertLibrary(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.upsertLibraryItem(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      UpsertLibraryItemRequestSchema.parse(body),
+    );
+  }
+
+  @Post('ops/library/loans')
+  @RequirePermission(PermissionKeys.OPS_LIBRARY_MANAGE)
+  loanLibrary(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.loanLibraryItem(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      LoanLibraryItemRequestSchema.parse(body),
+    );
+  }
+
+  @Get('ops/procurement')
+  @RequirePermission(PermissionKeys.OPS_PROCUREMENT_VIEW)
+  listProcurement(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.operations.listProcurement(getRequestTenant()!.tenantId, actor.grants, branchId);
+  }
+
+  @Post('ops/procurement')
+  @RequirePermission(PermissionKeys.OPS_PROCUREMENT_MANAGE)
+  createProcurement(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.createProcurement(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateProcurementRequestSchema.parse(body),
+    );
+  }
+
+  @Post('ops/procurement/:requestId/decision')
+  @RequirePermission(PermissionKeys.OPS_PROCUREMENT_APPROVE)
+  decideProcurement(
+    @CurrentStaff() actor: StaffActor,
+    @Param('requestId') requestId: string,
+    @Body() body: unknown,
+  ) {
+    const decision = (body as { decision?: string })?.decision;
+    if (decision !== 'approved' && decision !== 'rejected') {
+      throw new BadRequestException('decision must be approved or rejected');
+    }
+    return this.operations.approveProcurement(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      requestId,
+      decision,
+    );
+  }
+
+  @Get('ops/website/pages')
+  @RequirePermission(PermissionKeys.OPS_WEBSITE_VIEW)
+  listWebsite(@CurrentStaff() actor: StaffActor) {
+    return this.operations.listWebsitePages(getRequestTenant()!.tenantId, actor.grants);
+  }
+
+  @Post('ops/website/pages')
+  @RequirePermission(PermissionKeys.OPS_WEBSITE_MANAGE)
+  upsertWebsite(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.upsertWebsitePage(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      UpsertWebsitePageRequestSchema.parse(body),
     );
   }
 }

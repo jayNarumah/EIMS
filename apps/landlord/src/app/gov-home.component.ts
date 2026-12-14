@@ -8,9 +8,9 @@ import { OversightDashboardComponent } from './oversight-dashboard.component';
   template: `
     <pw-oversight-dashboard
       audience="government"
-      brand="UBE / ZSUBEB"
-      title="Government oversight"
-      subtitle="Jurisdiction aggregates for schools in your managed scope. No student-level personal data."
+      brand="Government"
+      title="Government Oversight"
+      subtitle="Jurisdiction Coverage, Enrolment, Attendance and Learning Signals across Bound Schools."
     />
   `,
 })

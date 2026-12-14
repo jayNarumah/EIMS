@@ -11,11 +11,9 @@ const SIDEBAR_COLLAPSED_KEY = 'pw-sidebar-collapsed';
     <div class="pw-app" [class.is-compact]="collapsed() && !short" [class.is-short]="short">
       <aside class="pw-sidebar" [attr.aria-label]="product + ' navigation'">
         <div class="pw-sidebar-brand">
-          <img class="pw-logo-mark" src="/brand/plentywise-mark.svg" alt="" width="40" height="40" />
+          <img class="pw-logo-mark" [src]="markSrc" alt="" width="40" height="40" />
           <div class="pw-sidebar-copy">
-            <strong class="pw-wordmark" aria-label="Plentywise">
-              <span class="pw-wordmark-plenty">Plenty</span><span class="pw-wordmark-wise">wise</span>
-            </strong>
+            <strong class="pw-wordmark" [attr.aria-label]="product">{{ product }}</strong>
             <span>{{ workspace }}</span>
           </div>
           @if (!short) {
@@ -68,6 +66,8 @@ const SIDEBAR_COLLAPSED_KEY = 'pw-sidebar-collapsed';
 export class FrameComponent implements OnInit {
   @Input({ required: true }) product!: string;
   @Input({ required: true }) workspace!: string;
+  /** School/tenant mark; falls back to Plentywise. */
+  @Input() markSrc = '/brand/plentywise-mark.svg';
   /** Optional initial collapsed state before local preference is read. */
   @Input() compact = false;
   /**

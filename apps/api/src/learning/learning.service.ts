@@ -12,19 +12,53 @@ import {
   type GrantTuple,
 } from '@plentywise/authz';
 import type {
+  ApproveReportCardsRequest,
+  BulkRecordExamScoresRequest,
   CreateCbtSessionRequest,
   CreateExamPaperRequest,
+  CreateExamResultPeriodRequest,
   CreateHifzRecordRequest,
   CreateLmsAssignmentRequest,
   CreateLmsCourseRequest,
+  GenerateReportCardsRequest,
+  GradeLmsSubmissionRequest,
   RecordExamResultRequest,
   StartCbtAttemptRequest,
   SubmitCbtAttemptRequest,
+  SubmitLmsAssignmentRequest,
+  TransitionExamResultsRequest,
+  UpsertAssessmentSchemeRequest,
+  UpsertExamPaperWeightingRequest,
 } from '@plentywise/contracts';
 import { TenantAuditService } from '../audit/tenant-audit.service';
 import { EntitlementService } from '../entitlements/entitlement.service';
 import { DomainGatesService } from '../security/domain-gates.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
+
+type AssessmentSchemeView = {
+  id: string | null;
+  branchId?: unknown;
+  code: string;
+  name: string;
+  passMarkPercent: number;
+  isDefault: boolean;
+  status?: unknown;
+  createdAt?: string;
+  components: Array<{
+    code: string;
+    name: string;
+    maxMarks: number;
+    weightBps: number;
+    sortOrder: number;
+  }>;
+  gradeBands: Array<{
+    label: string;
+    minPercent: number;
+    maxPercent: number;
+    remark?: string | null;
+    sortOrder?: number;
+  }>;
+};
 
 @Injectable()
 export class LearningService {
@@ -275,21 +309,43 @@ export class LearningService {
         throw new ForbiddenException('Result is locked and cannot be changed');
       }
     }
+    const workflowStatus = input.lock ? 'approved' : 'draft';
     const rows = await ds.query(
       `
-      INSERT INTO exam_results (paper_id, student_id, score_marks, locked)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO exam_results (
+        paper_id, student_id, score_marks, locked, workflow_status, entered_by,
+        approved_by, approved_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (paper_id, student_id) DO UPDATE
         SET score_marks = EXCLUDED.score_marks,
             locked = EXCLUDED.locked,
+            workflow_status = CASE
+              WHEN EXCLUDED.locked THEN 'approved'
+              WHEN exam_results.workflow_status IN ('submitted', 'approved') THEN exam_results.workflow_status
+              ELSE 'draft'
+            END,
+            entered_by = COALESCE(exam_results.entered_by, EXCLUDED.entered_by),
+            approved_by = CASE WHEN EXCLUDED.locked THEN EXCLUDED.approved_by ELSE exam_results.approved_by END,
+            approved_at = CASE WHEN EXCLUDED.locked THEN EXCLUDED.approved_at ELSE exam_results.approved_at END,
             graded_at = NOW()
         WHERE exam_results.locked = FALSE
-      RETURNING id, paper_id, student_id, score_marks, locked, graded_at
+          AND exam_results.workflow_status IN ('draft', 'rejected')
+      RETURNING id, paper_id, student_id, score_marks, locked, workflow_status, graded_at
       `,
-      [input.paperId, input.studentId, input.scoreMarks, input.lock],
+      [
+        input.paperId,
+        input.studentId,
+        input.scoreMarks,
+        input.lock,
+        workflowStatus,
+        actorId,
+        input.lock ? actorId : null,
+        input.lock ? new Date() : null,
+      ],
     );
     if (!rows.length) {
-      throw new ForbiddenException('Result is locked and cannot be changed');
+      throw new ForbiddenException('Result is locked or already submitted and cannot be changed');
     }
     await this.audit.record({
       tenantId,
@@ -304,6 +360,7 @@ export class LearningService {
       studentId: rows[0].student_id,
       scoreMarks: Number(rows[0].score_marks),
       locked: Boolean(rows[0].locked),
+      workflowStatus: rows[0].workflow_status,
       gradedAt: new Date(rows[0].graded_at).toISOString(),
     };
   }
@@ -336,8 +393,10 @@ export class LearningService {
     }
     const rows = await ds.query(
       `
-      SELECT r.id, r.paper_id, r.student_id, r.score_marks, r.locked, r.graded_at,
-             p.title AS paper_title, p.total_marks, p.branch_id,
+      SELECT r.id, r.paper_id, r.student_id, r.score_marks, r.locked, r.workflow_status,
+             r.component_scores_json, r.period_id, r.class_id, r.graded_at,
+             r.submitted_at, r.approved_at,
+             p.title AS paper_title, p.total_marks, p.branch_id, p.subject_id,
              s.admission_number, s.first_name, s.last_name
       FROM exam_results r
       INNER JOIN exam_papers p ON p.id = r.paper_id
@@ -352,14 +411,21 @@ export class LearningService {
       id: row.id,
       paperId: row.paper_id,
       paperTitle: row.paper_title,
+      subjectId: row.subject_id,
       studentId: row.student_id,
       admissionNumber: row.admission_number,
       studentName: `${row.first_name} ${row.last_name}`,
       branchId: row.branch_id,
+      periodId: row.period_id,
+      classId: row.class_id,
       scoreMarks: Number(row.score_marks),
       totalMarks: Number(row.total_marks),
+      componentScores: row.component_scores_json ?? {},
       locked: Boolean(row.locked),
+      workflowStatus: row.workflow_status ?? 'draft',
       gradedAt: new Date(row.graded_at as Date).toISOString(),
+      submittedAt: row.submitted_at ? new Date(row.submitted_at as Date).toISOString() : null,
+      approvedAt: row.approved_at ? new Date(row.approved_at as Date).toISOString() : null,
     }));
   }
 
@@ -764,6 +830,1354 @@ export class LearningService {
       dueAt: rows[0].due_at ? new Date(rows[0].due_at).toISOString() : null,
       createdAt: new Date(rows[0].created_at).toISOString(),
     };
+  }
+
+  async createResultPeriod(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateExamResultPeriodRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    this.assertBranch(grants, PermissionKeys.EXAMS_REPORT_CARDS_MANAGE, input.branchId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      INSERT INTO exam_result_periods (
+        branch_id, academic_session_id, term_id, scheme_id, code, name, starts_on, ends_on, status
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8::date, 'open')
+      RETURNING id, branch_id, academic_session_id, term_id, scheme_id, code, name,
+                starts_on::text, ends_on::text, status, created_at
+      `,
+      [
+        input.branchId,
+        input.academicSessionId ?? null,
+        input.termId ?? null,
+        input.schemeId ?? null,
+        input.code.trim().toLowerCase(),
+        input.name.trim(),
+        input.startsOn ?? null,
+        input.endsOn ?? null,
+      ],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'exams.period.create',
+      resource: `exam_period:${rows[0].id}`,
+      payload: { code: input.code },
+    });
+    return this.mapPeriod(rows[0]);
+  }
+
+  async listResultPeriods(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const scope = this.scope(grants, PermissionKeys.EXAMS_REPORT_CARDS_VIEW, branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      return [];
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (branchId) {
+      params.push(branchId);
+      where.push(`branch_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT id, branch_id, academic_session_id, term_id, scheme_id, code, name,
+             starts_on::text, ends_on::text, status, created_at
+      FROM exam_result_periods
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY created_at DESC
+      LIMIT 100
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => this.mapPeriod(row));
+  }
+
+  async upsertPaperWeighting(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: UpsertExamPaperWeightingRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const periods = await ds.query(`SELECT id, branch_id FROM exam_result_periods WHERE id = $1`, [
+      input.periodId,
+    ]);
+    if (!periods.length) {
+      throw new NotFoundException('Result period not found');
+    }
+    this.assertBranch(grants, PermissionKeys.EXAMS_REPORT_CARDS_MANAGE, String(periods[0].branch_id));
+    const papers = await ds.query(`SELECT id, subject_id FROM exam_papers WHERE id = $1`, [
+      input.paperId,
+    ]);
+    if (!papers.length) {
+      throw new NotFoundException('Exam paper not found');
+    }
+    const rows = await ds.query(
+      `
+      INSERT INTO exam_subject_weightings (period_id, paper_id, subject_id, weight_bps)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (period_id, paper_id) WHERE paper_id IS NOT NULL
+      DO UPDATE SET weight_bps = EXCLUDED.weight_bps, subject_id = EXCLUDED.subject_id
+      RETURNING id, period_id, paper_id, subject_id, weight_bps
+      `,
+      [input.periodId, input.paperId, papers[0].subject_id, input.weightBps],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'exams.weighting.upsert',
+      resource: `exam_weighting:${rows[0].id}`,
+      payload: { periodId: input.periodId, paperId: input.paperId, weightBps: input.weightBps },
+    });
+    return {
+      id: rows[0].id,
+      periodId: rows[0].period_id,
+      paperId: rows[0].paper_id,
+      subjectId: rows[0].subject_id,
+      weightBps: Number(rows[0].weight_bps),
+    };
+  }
+
+  async generateReportCards(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: GenerateReportCardsRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const periods = await ds.query(
+      `SELECT id, branch_id, name, code, scheme_id FROM exam_result_periods WHERE id = $1`,
+      [input.periodId],
+    );
+    if (!periods.length) {
+      throw new NotFoundException('Result period not found');
+    }
+    const branchId = String(periods[0].branch_id);
+    this.assertBranch(grants, PermissionKeys.EXAMS_REPORT_CARDS_MANAGE, branchId);
+    const scheme = await this.resolveScheme(ds, periods[0].scheme_id, branchId);
+
+    const weightings = await ds.query(
+      `
+      SELECT w.paper_id, w.weight_bps, p.title, p.total_marks, p.subject_id
+      FROM exam_subject_weightings w
+      INNER JOIN exam_papers p ON p.id = w.paper_id
+      WHERE w.period_id = $1
+      `,
+      [input.periodId],
+    );
+    const papers =
+      weightings.length > 0
+        ? weightings
+        : await ds.query(
+            `
+            SELECT id AS paper_id, 10000 AS weight_bps, title, total_marks, subject_id
+            FROM exam_papers
+            WHERE branch_id = $1 AND status IN ('published', 'locked')
+            ORDER BY created_at ASC
+            LIMIT 40
+            `,
+            [branchId],
+          );
+    if (!papers.length) {
+      throw new BadRequestException('No exam papers available for this period');
+    }
+
+    const studentFilter = input.studentIds?.length
+      ? input.studentIds
+      : (
+          await ds.query(
+            `
+            SELECT DISTINCT r.student_id
+            FROM exam_results r
+            INNER JOIN exam_papers p ON p.id = r.paper_id
+            WHERE p.branch_id = $1
+              AND (r.locked = TRUE OR r.workflow_status = 'approved')
+            LIMIT 200
+            `,
+            [branchId],
+          )
+        ).map((row: { student_id: string }) => String(row.student_id));
+    if (!studentFilter.length) {
+      throw new BadRequestException('No approved exam results found for report cards');
+    }
+
+    const issued: Array<Record<string, unknown>> = [];
+    for (const studentId of studentFilter) {
+      const studentRows = await ds.query(
+        `
+        SELECT id, first_name, last_name, admission_number
+        FROM students WHERE id = $1
+        `,
+        [studentId],
+      );
+      if (!studentRows.length) {
+        continue;
+      }
+      const lines: Array<Record<string, unknown>> = [];
+      let weightedSum = 0;
+      let weightTotal = 0;
+      for (const paper of papers) {
+        const resultRows = await ds.query(
+          `
+          SELECT score_marks, locked, workflow_status, component_scores_json
+          FROM exam_results
+          WHERE paper_id = $1 AND student_id = $2
+          `,
+          [paper.paper_id, studentId],
+        );
+        if (
+          !resultRows.length ||
+          !(resultRows[0].locked || resultRows[0].workflow_status === 'approved')
+        ) {
+          continue;
+        }
+        const totalMarks = Number(paper.total_marks) || 1;
+        const score = Number(resultRows[0].score_marks);
+        const percent = (score / totalMarks) * 100;
+        const weight = Number(paper.weight_bps) || 10000;
+        weightedSum += percent * weight;
+        weightTotal += weight;
+        lines.push({
+          paperId: paper.paper_id,
+          title: paper.title,
+          scoreMarks: score,
+          totalMarks,
+          percent: Math.round(percent * 100) / 100,
+          weightBps: weight,
+          components: resultRows[0].component_scores_json ?? {},
+        });
+      }
+      if (!lines.length || weightTotal <= 0) {
+        continue;
+      }
+      const average = Math.round((weightedSum / weightTotal) * 100) / 100;
+      const grade = this.gradeFromScheme(scheme, average);
+      const studentName = `${studentRows[0].first_name} ${studentRows[0].last_name}`.trim();
+      const html = [
+        `<article class="pw-result-sheet">`,
+        `<header><p class="pw-result-kicker">${this.escapeHtml(String(periods[0].code))}</p>`,
+        `<h1>${this.escapeHtml(String(periods[0].name))}</h1>`,
+        `<p class="pw-result-student">${this.escapeHtml(studentName)}`,
+        `<span>${this.escapeHtml(String(studentRows[0].admission_number ?? ''))}</span></p></header>`,
+        `<div class="pw-result-summary"><strong>${average}%</strong>`,
+        `<em>${this.escapeHtml(grade.label)}</em>`,
+        grade.remark ? `<span>${this.escapeHtml(grade.remark)}</span>` : '',
+        `</div>`,
+        `<table><thead><tr><th>Subject / paper</th><th>Score</th><th>%</th></tr></thead><tbody>`,
+        ...lines.map(
+          (line) =>
+            `<tr><td>${this.escapeHtml(String(line.title))}</td><td>${line.scoreMarks}/${line.totalMarks}</td><td>${line.percent}</td></tr>`,
+        ),
+        `</tbody></table></article>`,
+      ].join('');
+      const rows = await ds.query(
+        `
+        INSERT INTO exam_report_cards (
+          period_id, branch_id, student_id, average_percent, grade_label, lines_json,
+          html_snapshot, issued_by, status
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'draft')
+        ON CONFLICT (period_id, student_id) DO UPDATE
+          SET average_percent = EXCLUDED.average_percent,
+              grade_label = EXCLUDED.grade_label,
+              lines_json = EXCLUDED.lines_json,
+              html_snapshot = EXCLUDED.html_snapshot,
+              issued_at = NOW(),
+              issued_by = EXCLUDED.issued_by,
+              status = 'draft',
+              approved_by = NULL,
+              approved_at = NULL
+        RETURNING id, period_id, branch_id, student_id, average_percent, grade_label,
+                  lines_json, issued_at, status
+        `,
+        [
+          input.periodId,
+          branchId,
+          studentId,
+          average,
+          grade.label,
+          JSON.stringify(lines),
+          html,
+          actorId,
+        ],
+      );
+      issued.push({
+        id: rows[0].id,
+        periodId: rows[0].period_id,
+        branchId: rows[0].branch_id,
+        studentId: rows[0].student_id,
+        studentName,
+        admissionNumber: studentRows[0].admission_number,
+        averagePercent: Number(rows[0].average_percent),
+        gradeLabel: rows[0].grade_label,
+        gradeRemark: grade.remark,
+        status: rows[0].status,
+        lines,
+        issuedAt: new Date(rows[0].issued_at).toISOString(),
+        html,
+      });
+    }
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'exams.report_cards.generate',
+      resource: `exam_period:${input.periodId}`,
+      payload: { count: issued.length },
+    });
+    return { periodId: input.periodId, count: issued.length, cards: issued };
+  }
+
+  async listReportCards(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters?: { branchId?: string; periodId?: string; studentId?: string },
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const scope = this.scope(grants, PermissionKeys.EXAMS_REPORT_CARDS_VIEW, filters?.branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      return [];
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`c.branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.branchId) {
+      params.push(filters.branchId);
+      where.push(`c.branch_id = $${params.length}`);
+    }
+    if (filters?.periodId) {
+      params.push(filters.periodId);
+      where.push(`c.period_id = $${params.length}`);
+    }
+    if (filters?.studentId) {
+      params.push(filters.studentId);
+      where.push(`c.student_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT c.id, c.period_id, c.branch_id, c.student_id, c.average_percent, c.grade_label,
+             c.lines_json, c.html_snapshot, c.issued_at, c.status, c.approved_at,
+             s.first_name, s.last_name, s.admission_number, p.name AS period_name
+      FROM exam_report_cards c
+      INNER JOIN students s ON s.id = c.student_id
+      INNER JOIN exam_result_periods p ON p.id = c.period_id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY c.issued_at DESC
+      LIMIT 200
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      periodId: row.period_id,
+      periodName: row.period_name,
+      branchId: row.branch_id,
+      status: row.status ?? 'issued',
+      approvedAt: row.approved_at ? new Date(row.approved_at as Date).toISOString() : null,
+      studentId: row.student_id,
+      studentName: `${row.first_name} ${row.last_name}`.trim(),
+      admissionNumber: row.admission_number,
+      averagePercent: Number(row.average_percent),
+      gradeLabel: row.grade_label,
+      lines: row.lines_json,
+      html: row.html_snapshot,
+      issuedAt: new Date(row.issued_at as Date).toISOString(),
+    }));
+  }
+
+  async submitLmsAssignment(
+    tenantId: string,
+    actorId: string | null,
+    grants: GrantTuple[] | null,
+    input: SubmitLmsAssignmentRequest,
+    options?: { familyUserId?: string },
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.lms');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const assignments = await ds.query(
+      `
+      SELECT a.id, c.branch_id
+      FROM lms_assignments a
+      INNER JOIN lms_courses c ON c.id = a.course_id
+      WHERE a.id = $1
+      `,
+      [input.assignmentId],
+    );
+    if (!assignments.length) {
+      throw new NotFoundException('Assignment not found');
+    }
+    if (options?.familyUserId) {
+      await this.assertFamilyStudentLink(ds, options.familyUserId, input.studentId);
+    } else if (grants) {
+      this.assertBranch(grants, PermissionKeys.LMS_COURSES_MANAGE, String(assignments[0].branch_id));
+    } else {
+      throw new ForbiddenException('Authentication required');
+    }
+    const rows = await ds.query(
+      `
+      INSERT INTO lms_submissions (assignment_id, student_id, body_text, attachment_key, status)
+      VALUES ($1, $2, $3, $4, 'submitted')
+      ON CONFLICT (assignment_id, student_id) DO UPDATE
+        SET body_text = EXCLUDED.body_text,
+            attachment_key = EXCLUDED.attachment_key,
+            status = 'submitted',
+            submitted_at = NOW(),
+            score_marks = NULL,
+            feedback = NULL,
+            graded_at = NULL,
+            graded_by = NULL
+      RETURNING id, assignment_id, student_id, body_text, attachment_key, status, submitted_at
+      `,
+      [input.assignmentId, input.studentId, input.bodyText, input.attachmentKey ?? null],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId: actorId ?? options?.familyUserId ?? null,
+      action: 'lms.submission.submit',
+      resource: `lms_submission:${rows[0].id}`,
+      payload: { assignmentId: input.assignmentId, studentId: input.studentId },
+    });
+    return {
+      id: rows[0].id,
+      assignmentId: rows[0].assignment_id,
+      studentId: rows[0].student_id,
+      bodyText: rows[0].body_text,
+      attachmentKey: rows[0].attachment_key,
+      status: rows[0].status,
+      submittedAt: new Date(rows[0].submitted_at).toISOString(),
+    };
+  }
+
+  async listLmsSubmissions(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters?: { branchId?: string; assignmentId?: string },
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.lms');
+    const scope = this.scope(grants, PermissionKeys.LMS_SUBMISSIONS_VIEW, filters?.branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      return [];
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`c.branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.branchId) {
+      params.push(filters.branchId);
+      where.push(`c.branch_id = $${params.length}`);
+    }
+    if (filters?.assignmentId) {
+      params.push(filters.assignmentId);
+      where.push(`s.assignment_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT s.id, s.assignment_id, s.student_id, s.body_text, s.attachment_key, s.status,
+             s.score_marks, s.feedback, s.submitted_at, s.graded_at,
+             a.title AS assignment_title, st.first_name, st.last_name, c.branch_id
+      FROM lms_submissions s
+      INNER JOIN lms_assignments a ON a.id = s.assignment_id
+      INNER JOIN lms_courses c ON c.id = a.course_id
+      INNER JOIN students st ON st.id = s.student_id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY s.submitted_at DESC
+      LIMIT 200
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      assignmentId: row.assignment_id,
+      assignmentTitle: row.assignment_title,
+      studentId: row.student_id,
+      studentName: `${row.first_name} ${row.last_name}`.trim(),
+      bodyText: row.body_text,
+      attachmentKey: row.attachment_key,
+      status: row.status,
+      scoreMarks: row.score_marks == null ? null : Number(row.score_marks),
+      feedback: row.feedback,
+      submittedAt: new Date(row.submitted_at as Date).toISOString(),
+      gradedAt: row.graded_at ? new Date(row.graded_at as Date).toISOString() : null,
+      branchId: row.branch_id,
+    }));
+  }
+
+  async gradeLmsSubmission(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    submissionId: string,
+    input: GradeLmsSubmissionRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.lms');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const existing = await ds.query(
+      `
+      SELECT s.id, c.branch_id
+      FROM lms_submissions s
+      INNER JOIN lms_assignments a ON a.id = s.assignment_id
+      INNER JOIN lms_courses c ON c.id = a.course_id
+      WHERE s.id = $1
+      `,
+      [submissionId],
+    );
+    if (!existing.length) {
+      throw new NotFoundException('Submission not found');
+    }
+    this.assertBranch(grants, PermissionKeys.LMS_SUBMISSIONS_MANAGE, String(existing[0].branch_id));
+    const rows = await ds.query(
+      `
+      UPDATE lms_submissions
+      SET score_marks = $2, feedback = $3, status = 'graded', graded_at = NOW(), graded_by = $4
+      WHERE id = $1
+      RETURNING id, assignment_id, student_id, score_marks, feedback, status, graded_at
+      `,
+      [submissionId, input.scoreMarks, input.feedback ?? null, actorId],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'lms.submission.grade',
+      resource: `lms_submission:${submissionId}`,
+      payload: { scoreMarks: input.scoreMarks },
+    });
+    return {
+      id: rows[0].id,
+      assignmentId: rows[0].assignment_id,
+      studentId: rows[0].student_id,
+      scoreMarks: Number(rows[0].score_marks),
+      feedback: rows[0].feedback,
+      status: rows[0].status,
+      gradedAt: new Date(rows[0].graded_at).toISOString(),
+    };
+  }
+
+  async listOpenCbtSessionsForStudent(tenantId: string, familyUserId: string, studentId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.cbt');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    await this.assertFamilyStudentLink(ds, familyUserId, studentId);
+    const rows = await ds.query(
+      `
+      SELECT s.id, s.paper_id, s.branch_id, s.opens_at, s.closes_at, s.server_deadline_at, s.status,
+             p.title AS paper_title, p.duration_minutes,
+             a.id AS attempt_id, a.submitted_at
+      FROM cbt_sessions s
+      INNER JOIN exam_papers p ON p.id = s.paper_id
+      LEFT JOIN cbt_attempts a ON a.session_id = s.id AND a.student_id = $1
+      WHERE s.status = 'open' AND s.opens_at <= NOW() AND s.closes_at >= NOW()
+      ORDER BY s.closes_at ASC
+      LIMIT 50
+      `,
+      [studentId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      paperId: row.paper_id,
+      paperTitle: row.paper_title,
+      branchId: row.branch_id,
+      opensAt: new Date(row.opens_at as Date).toISOString(),
+      closesAt: new Date(row.closes_at as Date).toISOString(),
+      serverDeadlineAt: new Date(row.server_deadline_at as Date).toISOString(),
+      durationMinutes: Number(row.duration_minutes),
+      attemptId: row.attempt_id ?? null,
+      submitted: Boolean(row.submitted_at),
+    }));
+  }
+
+  async startCbtAttemptForFamily(
+    tenantId: string,
+    familyUserId: string,
+    input: StartCbtAttemptRequest,
+  ) {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    await this.assertFamilyStudentLink(ds, familyUserId, input.studentId);
+    return this.startCbtAttempt(
+      tenantId,
+      familyUserId,
+      [
+        {
+          permission: PermissionKeys.CBT_ATTEMPT_TAKE,
+          scopeType: 'institution',
+          scopeId: null,
+        },
+        {
+          permission: PermissionKeys.EXAMS_PAPERS_VIEW,
+          scopeType: 'institution',
+          scopeId: null,
+        },
+      ],
+      input,
+    );
+  }
+
+  async autosaveCbtAttemptForFamily(
+    tenantId: string,
+    familyUserId: string,
+    attemptId: string,
+    answers: Record<string, string>,
+  ) {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const attempts = await ds.query(`SELECT student_id FROM cbt_attempts WHERE id = $1`, [attemptId]);
+    if (!attempts.length) {
+      throw new NotFoundException('Attempt not found');
+    }
+    await this.assertFamilyStudentLink(ds, familyUserId, String(attempts[0].student_id));
+    return this.autosaveCbtAttempt(
+      tenantId,
+      familyUserId,
+      [
+        {
+          permission: PermissionKeys.CBT_ATTEMPT_TAKE,
+          scopeType: 'institution',
+          scopeId: null,
+        },
+      ],
+      attemptId,
+      answers,
+    );
+  }
+
+  async submitCbtAttemptForFamily(
+    tenantId: string,
+    familyUserId: string,
+    attemptId: string,
+    input: SubmitCbtAttemptRequest,
+  ) {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const attempts = await ds.query(`SELECT student_id FROM cbt_attempts WHERE id = $1`, [attemptId]);
+    if (!attempts.length) {
+      throw new NotFoundException('Attempt not found');
+    }
+    await this.assertFamilyStudentLink(ds, familyUserId, String(attempts[0].student_id));
+    return this.submitCbtAttempt(
+      tenantId,
+      familyUserId,
+      [
+        {
+          permission: PermissionKeys.CBT_ATTEMPT_TAKE,
+          scopeType: 'institution',
+          scopeId: null,
+        },
+      ],
+      attemptId,
+      input,
+    );
+  }
+
+  async listFamilyAssignments(tenantId: string, familyUserId: string, studentId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.lms');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    await this.assertFamilyStudentLink(ds, familyUserId, studentId);
+    const rows = await ds.query(
+      `
+      SELECT a.id, a.title, a.due_at, c.title AS course_title, c.code AS course_code,
+             s.id AS submission_id, s.status AS submission_status, s.score_marks
+      FROM lms_assignments a
+      INNER JOIN lms_courses c ON c.id = a.course_id
+      LEFT JOIN lms_submissions s ON s.assignment_id = a.id AND s.student_id = $1
+      ORDER BY a.due_at NULLS LAST, a.created_at DESC
+      LIMIT 100
+      `,
+      [studentId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      title: row.title,
+      courseTitle: row.course_title,
+      courseCode: row.course_code,
+      dueAt: row.due_at ? new Date(row.due_at as Date).toISOString() : null,
+      submissionId: row.submission_id ?? null,
+      submissionStatus: row.submission_status ?? null,
+      scoreMarks: row.score_marks == null ? null : Number(row.score_marks),
+    }));
+  }
+
+  async listFamilyReportCards(tenantId: string, familyUserId: string, studentId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    await this.assertFamilyStudentLink(ds, familyUserId, studentId);
+    const rows = await ds.query(
+      `
+      SELECT c.id, c.period_id, c.average_percent, c.grade_label, c.lines_json, c.html_snapshot, c.issued_at,
+             p.name AS period_name
+      FROM exam_report_cards c
+      INNER JOIN exam_result_periods p ON p.id = c.period_id
+      WHERE c.student_id = $1
+      ORDER BY c.issued_at DESC
+      LIMIT 50
+      `,
+      [studentId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      periodId: row.period_id,
+      periodName: row.period_name,
+      averagePercent: Number(row.average_percent),
+      gradeLabel: row.grade_label,
+      lines: row.lines_json,
+      html: row.html_snapshot,
+      issuedAt: new Date(row.issued_at as Date).toISOString(),
+    }));
+  }
+
+  async listAssessmentSchemes(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    if (!hasPermissionGrant(grants, PermissionKeys.EXAMS_SCHEMES_VIEW)) {
+      return [];
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where = [`status = 'active'`];
+    if (branchId) {
+      this.assertBranch(grants, PermissionKeys.EXAMS_SCHEMES_VIEW, branchId);
+      params.push(branchId);
+      where.push(`(branch_id IS NULL OR branch_id = $${params.length})`);
+    }
+    const schemes = await ds.query(
+      `
+      SELECT id, branch_id, code, name, pass_mark_percent, is_default, status, created_at
+      FROM exam_assessment_schemes
+      WHERE ${where.join(' AND ')}
+      ORDER BY is_default DESC, name ASC
+      `,
+      params,
+    );
+    const result = [];
+    for (const scheme of schemes) {
+      result.push(await this.mapScheme(ds, scheme));
+    }
+    return result;
+  }
+
+  async upsertAssessmentScheme(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: UpsertAssessmentSchemeRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    if (input.branchId) {
+      this.assertBranch(grants, PermissionKeys.EXAMS_SCHEMES_MANAGE, input.branchId);
+    } else if (!hasPermissionGrant(grants, PermissionKeys.EXAMS_SCHEMES_MANAGE)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    return ds.transaction(async (manager) => {
+      if (input.isDefault) {
+        await manager.query(
+          `
+          UPDATE exam_assessment_schemes
+          SET is_default = FALSE
+          WHERE ($1::uuid IS NULL AND branch_id IS NULL)
+             OR ($1::uuid IS NOT NULL AND (branch_id IS NULL OR branch_id = $1::uuid))
+          `,
+          [input.branchId ?? null],
+        );
+      }
+      let schemeId = input.id;
+      if (schemeId) {
+        const existing = await manager.query(
+          `SELECT id, branch_id FROM exam_assessment_schemes WHERE id = $1`,
+          [schemeId],
+        );
+        if (!existing.length) {
+          throw new NotFoundException('Assessment scheme not found');
+        }
+        await manager.query(
+          `
+          UPDATE exam_assessment_schemes
+          SET code = $2, name = $3, pass_mark_percent = $4, is_default = $5, status = $6,
+              branch_id = $7, updated_at = NOW()
+          WHERE id = $1
+          `,
+          [
+            schemeId,
+            input.code.trim().toLowerCase(),
+            input.name.trim(),
+            input.passMarkPercent,
+            input.isDefault,
+            input.status,
+            input.branchId ?? null,
+          ],
+        );
+        await manager.query(`DELETE FROM exam_assessment_components WHERE scheme_id = $1`, [
+          schemeId,
+        ]);
+        await manager.query(`DELETE FROM exam_grade_bands WHERE scheme_id = $1`, [schemeId]);
+      } else {
+        const created = await manager.query(
+          `
+          INSERT INTO exam_assessment_schemes (
+            branch_id, code, name, pass_mark_percent, is_default, status
+          )
+          VALUES ($1, $2, $3, $4, $5, $6)
+          RETURNING id
+          `,
+          [
+            input.branchId ?? null,
+            input.code.trim().toLowerCase(),
+            input.name.trim(),
+            input.passMarkPercent,
+            input.isDefault,
+            input.status,
+          ],
+        );
+        schemeId = created[0].id;
+      }
+      for (const [index, component] of input.components.entries()) {
+        await manager.query(
+          `
+          INSERT INTO exam_assessment_components (
+            scheme_id, code, name, max_marks, weight_bps, sort_order
+          )
+          VALUES ($1, $2, $3, $4, $5, $6)
+          `,
+          [
+            schemeId,
+            component.code.trim().toLowerCase(),
+            component.name.trim(),
+            component.maxMarks,
+            component.weightBps,
+            component.sortOrder ?? index,
+          ],
+        );
+      }
+      for (const [index, band] of input.gradeBands.entries()) {
+        await manager.query(
+          `
+          INSERT INTO exam_grade_bands (
+            scheme_id, label, min_percent, max_percent, remark, sort_order
+          )
+          VALUES ($1, $2, $3, $4, $5, $6)
+          `,
+          [
+            schemeId,
+            band.label.trim().toUpperCase(),
+            band.minPercent,
+            band.maxPercent,
+            band.remark ?? null,
+            band.sortOrder ?? index,
+          ],
+        );
+      }
+      await this.audit.record({
+        tenantId,
+        actorId,
+        action: 'exams.scheme.upsert',
+        resource: `exam_scheme:${schemeId}`,
+        payload: { code: input.code, isDefault: input.isDefault },
+      });
+      const rows = await manager.query(
+        `
+        SELECT id, branch_id, code, name, pass_mark_percent, is_default, status, created_at
+        FROM exam_assessment_schemes WHERE id = $1
+        `,
+        [schemeId],
+      );
+      return this.mapScheme(manager, rows[0]);
+    });
+  }
+
+  async bulkRecordExamScores(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: BulkRecordExamScoresRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const papers = await ds.query(
+      `SELECT id, branch_id, total_marks, status FROM exam_papers WHERE id = $1`,
+      [input.paperId],
+    );
+    if (!papers.length) {
+      throw new NotFoundException('Exam paper not found');
+    }
+    this.assertBranch(grants, PermissionKeys.EXAMS_RESULTS_MANAGE, String(papers[0].branch_id));
+    const totalMarks = Number(papers[0].total_marks);
+    const scheme = input.periodId
+      ? await this.resolveScheme(
+          ds,
+          (
+            await ds.query(`SELECT scheme_id FROM exam_result_periods WHERE id = $1`, [
+              input.periodId,
+            ])
+          )[0]?.scheme_id,
+          String(papers[0].branch_id),
+        )
+      : await this.resolveScheme(ds, null, String(papers[0].branch_id));
+
+    const saved = [];
+    for (const entry of input.entries) {
+      let scoreMarks = entry.scoreMarks;
+      const componentScores = entry.componentScores ?? {};
+      if (scoreMarks == null) {
+        if (!Object.keys(componentScores).length) {
+          throw new BadRequestException('Each entry needs scoreMarks or componentScores');
+        }
+        let weighted = 0;
+        let weightTotal = 0;
+        for (const component of scheme.components) {
+          const raw = Number(componentScores[String(component.code)] ?? 0);
+          if (raw > component.maxMarks) {
+            throw new BadRequestException(
+              `Component ${component.code} exceeds max marks (${component.maxMarks})`,
+            );
+          }
+          weighted += (raw / component.maxMarks) * component.weightBps;
+          weightTotal += component.weightBps;
+        }
+        const percent = weightTotal > 0 ? (weighted / weightTotal) * 100 : 0;
+        scoreMarks = Math.round((percent / 100) * totalMarks);
+      }
+      if (scoreMarks > totalMarks) {
+        throw new BadRequestException('Score exceeds paper total marks');
+      }
+      const rows = await ds.query(
+        `
+        INSERT INTO exam_results (
+          paper_id, student_id, score_marks, locked, workflow_status, period_id, class_id,
+          component_scores_json, entered_by
+        )
+        VALUES ($1, $2, $3, FALSE, 'draft', $4, $5, $6::jsonb, $7)
+        ON CONFLICT (paper_id, student_id) DO UPDATE
+          SET score_marks = EXCLUDED.score_marks,
+              component_scores_json = EXCLUDED.component_scores_json,
+              period_id = COALESCE(EXCLUDED.period_id, exam_results.period_id),
+              class_id = COALESCE(EXCLUDED.class_id, exam_results.class_id),
+              workflow_status = 'draft',
+              locked = FALSE,
+              rejection_note = NULL,
+              entered_by = COALESCE(exam_results.entered_by, EXCLUDED.entered_by),
+              graded_at = NOW()
+          WHERE exam_results.locked = FALSE
+            AND exam_results.workflow_status IN ('draft', 'rejected')
+        RETURNING id, paper_id, student_id, score_marks, workflow_status, component_scores_json, graded_at
+        `,
+        [
+          input.paperId,
+          entry.studentId,
+          scoreMarks,
+          input.periodId ?? null,
+          input.classId ?? null,
+          JSON.stringify(componentScores),
+          actorId,
+        ],
+      );
+      if (!rows.length) {
+        throw new ForbiddenException(
+          `Result for student ${entry.studentId} is locked or submitted and cannot be changed`,
+        );
+      }
+      saved.push({
+        id: rows[0].id,
+        paperId: rows[0].paper_id,
+        studentId: rows[0].student_id,
+        scoreMarks: Number(rows[0].score_marks),
+        workflowStatus: rows[0].workflow_status,
+        componentScores: rows[0].component_scores_json ?? {},
+        gradedAt: new Date(rows[0].graded_at).toISOString(),
+      });
+    }
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'exams.results.bulk_record',
+      resource: `exam_paper:${input.paperId}`,
+      payload: { count: saved.length, periodId: input.periodId, classId: input.classId },
+    });
+    return { paperId: input.paperId, count: saved.length, results: saved };
+  }
+
+  async submitExamResults(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: TransitionExamResultsRequest,
+  ) {
+    return this.transitionExamResults(tenantId, actorId, grants, input, 'submitted');
+  }
+
+  async approveExamResults(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: TransitionExamResultsRequest,
+  ) {
+    return this.transitionExamResults(tenantId, actorId, grants, input, 'approved');
+  }
+
+  async rejectExamResults(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: TransitionExamResultsRequest,
+  ) {
+    return this.transitionExamResults(tenantId, actorId, grants, input, 'rejected');
+  }
+
+  async approveReportCards(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: ApproveReportCardsRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const cards = await ds.query(
+      `
+      SELECT id, branch_id, status, issued_by
+      FROM exam_report_cards
+      WHERE id = ANY($1::uuid[])
+      `,
+      [input.cardIds],
+    );
+    if (cards.length !== input.cardIds.length) {
+      throw new NotFoundException('One or more report cards were not found');
+    }
+    for (const card of cards) {
+      this.assertBranch(grants, PermissionKeys.EXAMS_RESULTS_APPROVE, String(card.branch_id));
+      if (card.issued_by && String(card.issued_by) === actorId) {
+        throw new ForbiddenException('Maker cannot approve their own generated report cards');
+      }
+      if (card.status === 'issued' || card.status === 'approved') {
+        continue;
+      }
+    }
+    const rows = await ds.query(
+      `
+      UPDATE exam_report_cards
+      SET status = 'approved', approved_by = $2, approved_at = NOW()
+      WHERE id = ANY($1::uuid[]) AND status = 'draft'
+      RETURNING id, status, approved_at
+      `,
+      [input.cardIds, actorId],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'exams.report_cards.approve',
+      resource: 'exam_report_cards',
+      payload: { count: rows.length, cardIds: input.cardIds },
+    });
+    return {
+      count: rows.length,
+      cards: rows.map((row: Record<string, unknown>) => ({
+        id: row.id,
+        status: row.status,
+        approvedAt: row.approved_at ? new Date(row.approved_at as Date).toISOString() : null,
+      })),
+    };
+  }
+
+  async scoreEntryRoster(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters: { paperId: string; classId: string; periodId?: string },
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const papers = await ds.query(
+      `SELECT id, branch_id, total_marks, title, subject_id FROM exam_papers WHERE id = $1`,
+      [filters.paperId],
+    );
+    if (!papers.length) {
+      throw new NotFoundException('Exam paper not found');
+    }
+    this.assertBranch(grants, PermissionKeys.EXAMS_RESULTS_VIEW, String(papers[0].branch_id));
+    const roster = await ds.query(
+      `
+      SELECT e.student_id, s.admission_number, s.first_name, s.last_name,
+             r.id AS result_id, r.score_marks, r.workflow_status, r.locked,
+             r.component_scores_json
+      FROM student_enrollments e
+      INNER JOIN students s ON s.id = e.student_id
+      LEFT JOIN exam_results r
+        ON r.student_id = e.student_id AND r.paper_id = $2
+      WHERE e.class_id = $1 AND e.status = 'active'
+      ORDER BY s.last_name ASC, s.first_name ASC
+      `,
+      [filters.classId, filters.paperId],
+    );
+    const scheme = filters.periodId
+      ? await this.resolveScheme(
+          ds,
+          (
+            await ds.query(`SELECT scheme_id FROM exam_result_periods WHERE id = $1`, [
+              filters.periodId,
+            ])
+          )[0]?.scheme_id,
+          String(papers[0].branch_id),
+        )
+      : await this.resolveScheme(ds, null, String(papers[0].branch_id));
+    return {
+      paper: {
+        id: papers[0].id,
+        title: papers[0].title,
+        totalMarks: Number(papers[0].total_marks),
+        subjectId: papers[0].subject_id,
+        branchId: papers[0].branch_id,
+      },
+      scheme,
+      students: roster.map((row: Record<string, unknown>) => ({
+        studentId: row.student_id,
+        admissionNumber: row.admission_number,
+        studentName: `${row.first_name} ${row.last_name}`.trim(),
+        resultId: row.result_id,
+        scoreMarks: row.score_marks == null ? null : Number(row.score_marks),
+        workflowStatus: row.workflow_status ?? null,
+        locked: Boolean(row.locked),
+        componentScores: row.component_scores_json ?? {},
+      })),
+    };
+  }
+
+  private async transitionExamResults(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: TransitionExamResultsRequest,
+    next: 'submitted' | 'approved' | 'rejected',
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const permission =
+      next === 'submitted' ? PermissionKeys.EXAMS_RESULTS_MANAGE : PermissionKeys.EXAMS_RESULTS_APPROVE;
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT r.id, r.workflow_status, r.entered_by, r.submitted_by, p.branch_id
+      FROM exam_results r
+      INNER JOIN exam_papers p ON p.id = r.paper_id
+      WHERE r.id = ANY($1::uuid[])
+      `,
+      [input.resultIds],
+    );
+    if (rows.length !== input.resultIds.length) {
+      throw new NotFoundException('One or more results were not found');
+    }
+    for (const row of rows) {
+      this.assertBranch(grants, permission, String(row.branch_id));
+      if (next === 'submitted' && row.workflow_status !== 'draft' && row.workflow_status !== 'rejected') {
+        throw new BadRequestException('Only draft or rejected results can be submitted');
+      }
+      if (next === 'approved' || next === 'rejected') {
+        if (row.workflow_status !== 'submitted') {
+          throw new BadRequestException('Only submitted results can be approved or rejected');
+        }
+        if (row.submitted_by && String(row.submitted_by) === actorId) {
+          throw new ForbiddenException('Maker cannot approve or reject their own submitted scores');
+        }
+      }
+    }
+    let sql = '';
+    if (next === 'submitted') {
+      sql = `
+        UPDATE exam_results
+        SET workflow_status = 'submitted', submitted_by = $2, submitted_at = NOW(),
+            rejection_note = NULL, locked = FALSE
+        WHERE id = ANY($1::uuid[])
+        RETURNING id, workflow_status, submitted_at
+      `;
+    } else if (next === 'approved') {
+      sql = `
+        UPDATE exam_results
+        SET workflow_status = 'approved', approved_by = $2, approved_at = NOW(),
+            locked = TRUE, rejection_note = NULL
+        WHERE id = ANY($1::uuid[])
+        RETURNING id, workflow_status, approved_at, locked
+      `;
+    } else {
+      sql = `
+        UPDATE exam_results
+        SET workflow_status = 'rejected', approved_by = $2, approved_at = NOW(),
+            locked = FALSE, rejection_note = $3
+        WHERE id = ANY($1::uuid[])
+        RETURNING id, workflow_status, approved_at, rejection_note
+      `;
+    }
+    const updated = await ds.query(sql, [
+      input.resultIds,
+      actorId,
+      ...(next === 'rejected' ? [input.note ?? 'Rejected'] : []),
+    ]);
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: `exams.results.${next}`,
+      resource: 'exam_results',
+      payload: { count: updated.length, resultIds: input.resultIds, note: input.note },
+    });
+    return { count: updated.length, results: updated };
+  }
+
+  private async resolveScheme(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<Array<Record<string, unknown>>> },
+    schemeId: string | null | undefined,
+    branchId: string,
+  ): Promise<AssessmentSchemeView> {
+    let rows: Array<Record<string, unknown>> = [];
+    if (schemeId) {
+      rows = await ds.query(
+        `
+        SELECT id, branch_id, code, name, pass_mark_percent, is_default, status, created_at
+        FROM exam_assessment_schemes WHERE id = $1
+        `,
+        [schemeId],
+      );
+    }
+    if (!rows.length) {
+      rows = await ds.query(
+        `
+        SELECT id, branch_id, code, name, pass_mark_percent, is_default, status, created_at
+        FROM exam_assessment_schemes
+        WHERE status = 'active'
+          AND (branch_id = $1 OR branch_id IS NULL)
+        ORDER BY CASE WHEN branch_id = $1 THEN 0 ELSE 1 END, is_default DESC, created_at ASC
+        LIMIT 1
+        `,
+        [branchId],
+      );
+    }
+    if (!rows.length) {
+      return {
+        id: null,
+        code: 'fallback',
+        name: 'Fallback A–F',
+        passMarkPercent: 40,
+        isDefault: true,
+        components: [
+          { code: 'exam', name: 'Examination', maxMarks: 100, weightBps: 10000, sortOrder: 1 },
+        ],
+        gradeBands: [
+          { label: 'A', minPercent: 70, maxPercent: 100, remark: 'Excellent', sortOrder: 1 },
+          { label: 'B', minPercent: 60, maxPercent: 69.99, remark: 'Very good', sortOrder: 2 },
+          { label: 'C', minPercent: 50, maxPercent: 59.99, remark: 'Credit', sortOrder: 3 },
+          { label: 'D', minPercent: 40, maxPercent: 49.99, remark: 'Pass', sortOrder: 4 },
+          { label: 'F', minPercent: 0, maxPercent: 39.99, remark: 'Fail', sortOrder: 5 },
+        ],
+      };
+    }
+    return this.mapScheme(ds, rows[0]);
+  }
+
+  private async mapScheme(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<Array<Record<string, unknown>>> },
+    row: Record<string, unknown>,
+  ): Promise<AssessmentSchemeView> {
+    const components = await ds.query(
+      `
+      SELECT code, name, max_marks, weight_bps, sort_order
+      FROM exam_assessment_components
+      WHERE scheme_id = $1
+      ORDER BY sort_order ASC, name ASC
+      `,
+      [row.id],
+    );
+    const gradeBands = await ds.query(
+      `
+      SELECT label, min_percent, max_percent, remark, sort_order
+      FROM exam_grade_bands
+      WHERE scheme_id = $1
+      ORDER BY sort_order ASC, min_percent DESC
+      `,
+      [row.id],
+    );
+    return {
+      id: String(row.id),
+      branchId: row.branch_id,
+      code: String(row.code),
+      name: String(row.name),
+      passMarkPercent: Number(row.pass_mark_percent),
+      isDefault: Boolean(row.is_default),
+      status: row.status,
+      createdAt: row.created_at ? new Date(row.created_at as Date).toISOString() : undefined,
+      components: components.map((component: Record<string, unknown>) => ({
+        code: String(component.code),
+        name: String(component.name),
+        maxMarks: Number(component.max_marks),
+        weightBps: Number(component.weight_bps),
+        sortOrder: Number(component.sort_order),
+      })),
+      gradeBands: gradeBands.map((band: Record<string, unknown>) => ({
+        label: String(band.label),
+        minPercent: Number(band.min_percent),
+        maxPercent: Number(band.max_percent),
+        remark: band.remark == null ? null : String(band.remark),
+        sortOrder: Number(band.sort_order),
+      })),
+    };
+  }
+
+  private gradeFromScheme(scheme: AssessmentSchemeView, average: number) {
+    const match = scheme.gradeBands.find(
+      (band) => average >= band.minPercent && average <= band.maxPercent,
+    );
+    if (match) {
+      return { label: String(match.label), remark: match.remark ? String(match.remark) : null };
+    }
+    const fallback =
+      average >= 70 ? 'A' : average >= 60 ? 'B' : average >= 50 ? 'C' : average >= 40 ? 'D' : 'F';
+    return { label: fallback, remark: null };
+  }
+
+  private mapPeriod(row: Record<string, unknown>) {
+    return {
+      id: row.id,
+      branchId: row.branch_id,
+      academicSessionId: row.academic_session_id,
+      termId: row.term_id ?? null,
+      schemeId: row.scheme_id ?? null,
+      code: row.code,
+      name: row.name,
+      startsOn: row.starts_on,
+      endsOn: row.ends_on,
+      status: row.status,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    };
+  }
+
+  private async assertFamilyStudentLink(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<Array<Record<string, unknown>>> },
+    familyUserId: string,
+    studentId: string,
+  ) {
+    const links = await ds.query(
+      `
+      SELECT 1 FROM family_student_links
+      WHERE family_user_id = $1 AND student_id = $2 AND verified_at IS NOT NULL
+      LIMIT 1
+      `,
+      [familyUserId, studentId],
+    );
+    if (!links.length) {
+      throw new ForbiddenException('Student is not linked to this family account');
+    }
+  }
+
+  private escapeHtml(value: string) {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   private mapPaper(row: Record<string, unknown>, _includeAnswers: boolean) {

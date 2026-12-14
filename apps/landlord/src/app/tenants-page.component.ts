@@ -4,9 +4,9 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import {
+  ConfirmService,
   IconComponent,
   LocationsMapComponent,
-  ModalComponent,
   PageHeaderComponent,
   SkeletonComponent,
   type LocationMapPin,
@@ -59,14 +59,97 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
     RouterLink,
     SkeletonComponent,
     LocationsMapComponent,
-    ModalComponent,
   ],
   template: `
     <div class="pw-page">
+    @if (provisionOpen()) {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Schools', action: 'list' },
+          { label: 'Provision' }
+        ]"
+        title="Provision school"
+        subtitle="Creates a dedicated operational database and an automatic subdomain."
+        (crumbAction)="closeProvision()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeProvision()">Cancel</button>
+      </pw-page-header>
+
+      @if (error()) {
+        <p class="pw-banner" role="alert">{{ error() }}</p>
+      }
+
+      <section class="pw-form-panel" aria-label="Provision school form">
+        <form class="pw-form" [formGroup]="form" (ngSubmit)="create()">
+          <fieldset class="pw-form-section">
+            <legend>School identity</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Slug</span>
+                <input formControlName="slug" autocomplete="off" spellcheck="false" placeholder="alhikmah" />
+                @if (form.controls.slug.dirty && form.controls.slug.hasError('pattern')) {
+                  <span class="pw-field-error">Use lowercase letters, numbers, and hyphens.</span>
+                }
+              </label>
+              <label class="pw-field">
+                <span>Display name</span>
+                <input formControlName="displayName" autocomplete="organization" placeholder="Al-Hikmah Schools" />
+              </label>
+              <label class="pw-field">
+                <span>Plan</span>
+                <select formControlName="planCode">
+                  <option value="starter">Starter</option>
+                  <option value="professional">Professional</option>
+                  <option value="enterprise">Enterprise</option>
+                  <option value="pay_once">Pay once</option>
+                </select>
+              </label>
+              <label class="pw-field">
+                <span>School type</span>
+                <select formControlName="schoolType">
+                  @for (option of schoolTypeOptions; track option.value) {
+                    <option [value]="option.value">{{ option.label }}</option>
+                  }
+                </select>
+              </label>
+            </div>
+            <p class="pw-hint">
+              Subdomain
+              <strong>{{ subdomainFor(form.controls.slug.value) }}</strong>
+              is assigned automatically. Custom domains can be added later on the school page.
+            </p>
+          </fieldset>
+          <div class="pw-form-actions">
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeProvision()">Cancel</button>
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="form.invalid || creating()">
+              {{ creating() ? 'Provisioning…' : 'Provision' }}
+            </button>
+          </div>
+        </form>
+      </section>
+    } @else {
+    <section class="pw-portal-hero" aria-label="Welcome">
+      <div class="pw-portal-hero-copy">
+        <p class="pw-portal-hero-kicker">Platform · Schools</p>
+        <h1>Schools</h1>
+        <p>Provision an isolated database and manage activation lifecycle for each institution.</p>
+      </div>
+      <div class="pw-portal-hero-meta">
+        @if (!loading() && tenants().length) {
+          <span class="pw-portal-chip">{{ tenants().length }} schools</span>
+          <span class="pw-portal-chip">{{ countByStatus('active') }} active</span>
+          <span class="pw-portal-chip">{{ mapPins().length }} mapped</span>
+        } @else {
+          <span class="pw-portal-chip">School directory</span>
+        }
+      </div>
+    </section>
+
     <pw-page-header
       [crumbs]="[{ label: 'Home', link: '/' }, { label: 'Schools' }]"
-      title="Schools"
-      subtitle="Provision an isolated database and manage activation lifecycle for each institution."
+      title="Directory"
+      subtitle="Search, filter and provision schools."
     >
       @if (auth.hasPermission('platform.tenants.create')) {
         <button type="button" class="pw-button pw-button-primary" (click)="openProvision()">
@@ -80,38 +163,48 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
     }
 
     @if (!loading() && tenants().length) {
-      <section class="pw-metrics" aria-label="Schools summary">
-        <article class="pw-metric" data-tone="green">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="building" /></span>
-          <span class="pw-metric-label">Total Schools</span>
-          <strong class="pw-metric-value">{{ tenants().length }}</strong>
-          <span class="pw-metric-hint">{{ mapPins().length }} on the map</span>
+      <section class="pw-kpi-grid" aria-label="Schools summary">
+        <article class="pw-kpi" data-tone="green">
+          <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="building" /></span>
+          <div class="pw-kpi-copy">
+            <span>Total schools</span>
+            <strong>{{ tenants().length }}</strong>
+            <em>{{ mapPins().length }} on the map</em>
+          </div>
         </article>
-        <article class="pw-metric" data-tone="mint">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="heart" /></span>
-          <span class="pw-metric-label">Active</span>
-          <strong class="pw-metric-value">{{ countByStatus('active') }}</strong>
-          <span class="pw-metric-hint">Serving traffic</span>
+        <article class="pw-kpi" data-tone="mint">
+          <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="heart" /></span>
+          <div class="pw-kpi-copy">
+            <span>Active</span>
+            <strong>{{ countByStatus('active') }}</strong>
+            <em>Serving traffic</em>
+          </div>
         </article>
-        <article class="pw-metric" data-tone="gold">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="lock" /></span>
-          <span class="pw-metric-label">Suspended</span>
-          <strong class="pw-metric-value">{{ countByStatus('suspended') }}</strong>
-          <span class="pw-metric-hint">{{ countByStatus('archived') }} archived</span>
+        <article class="pw-kpi" data-tone="amber">
+          <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="lock" /></span>
+          <div class="pw-kpi-copy">
+            <span>Suspended</span>
+            <strong>{{ countByStatus('suspended') }}</strong>
+            <em>{{ countByStatus('archived') }} archived</em>
+          </div>
         </article>
-        <article class="pw-metric" data-tone="blue">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
-          <span class="pw-metric-label">Matching Filters</span>
-          <strong class="pw-metric-value">{{ visible().length }}</strong>
-          <span class="pw-metric-hint">Current search result</span>
+        <article class="pw-kpi" data-tone="sky">
+          <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="search" /></span>
+          <div class="pw-kpi-copy">
+            <span>Matching filters</span>
+            <strong>{{ visible().length }}</strong>
+            <em>Current search result</em>
+          </div>
         </article>
       </section>
     }
 
-    <section class="pw-group pw-glass" [attr.aria-busy]="loading()">
-      <header class="pw-group-head">
-        <h2>Schools map</h2>
-        <p>{{ mapPins().length }} located</p>
+    <section class="pw-panel" [attr.aria-busy]="loading()">
+      <header class="pw-panel-head">
+        <div>
+          <h2>Schools map</h2>
+          <p>{{ mapPins().length }} located</p>
+        </div>
       </header>
       @if (loading()) {
         <pw-skeleton preset="list" [rows]="3" />
@@ -226,65 +319,8 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
         </div>
       }
     </section>
+    }
     </div>
-
-    <pw-modal
-      [open]="provisionOpen()"
-      title="Provision school"
-      subtitle="Creates a dedicated operational database and an automatic subdomain."
-      (closed)="closeProvision()"
-    >
-      <form class="pw-form" [formGroup]="form" (ngSubmit)="create()">
-        @if (error() && provisionOpen()) {
-          <p class="pw-banner" role="alert">{{ error() }}</p>
-        }
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Slug</span>
-            <input formControlName="slug" autocomplete="off" spellcheck="false" placeholder="alhikmah" />
-            @if (form.controls.slug.dirty && form.controls.slug.hasError('pattern')) {
-              <span class="pw-field-error">Use lowercase letters, numbers, and hyphens.</span>
-            }
-          </label>
-          <label class="pw-field">
-            <span>Display name</span>
-            <input formControlName="displayName" autocomplete="organization" placeholder="Al-Hikmah Schools" />
-          </label>
-          <label class="pw-field">
-            <span>Plan</span>
-            <span class="pw-select">
-              <select formControlName="planCode">
-                <option value="starter">Starter</option>
-                <option value="professional">Professional</option>
-                <option value="enterprise">Enterprise</option>
-                <option value="pay_once">Pay once</option>
-              </select>
-            </span>
-          </label>
-          <label class="pw-field">
-            <span>School type</span>
-            <span class="pw-select">
-              <select formControlName="schoolType">
-                @for (option of schoolTypeOptions; track option.value) {
-                  <option [value]="option.value">{{ option.label }}</option>
-                }
-              </select>
-            </span>
-          </label>
-        </div>
-        <p class="pw-hint">
-          Subdomain
-          <strong>{{ subdomainFor(form.controls.slug.value) }}</strong>
-          is assigned automatically. Custom domains can be added later on the school page.
-        </p>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeProvision()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="form.invalid || creating()">
-            {{ creating() ? 'Provisioning…' : 'Provision' }}
-          </button>
-        </div>
-      </form>
-    </pw-modal>
   `,
   styles: [
     `
@@ -308,6 +344,7 @@ export class TenantsPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly fb = inject(FormBuilder);
   readonly auth = inject(AuthService);
+  private readonly confirm = inject(ConfirmService);
 
   readonly tenants = signal<TenantSummary[]>([]);
   readonly mapLocations = signal<SchoolMapLocation[]>([]);
@@ -534,7 +571,37 @@ export class TenantsPageComponent implements OnInit {
     });
   }
 
-  lifecycle(tenant: TenantSummary, action: LifecycleAction) {
+  async lifecycle(tenant: TenantSummary, action: LifecycleAction) {
+    const labels: Record<LifecycleAction, { title: string; message: string; confirmLabel: string; tone: 'default' | 'warning' | 'danger' }> = {
+      suspend: {
+        title: `Suspend ${tenant.displayName}?`,
+        message: 'Staff and family portals for this school will be blocked until restored.',
+        confirmLabel: 'Suspend school',
+        tone: 'warning',
+      },
+      restore: {
+        title: `Restore ${tenant.displayName}?`,
+        message: 'The school returns to active operation on its dedicated database.',
+        confirmLabel: 'Restore school',
+        tone: 'default',
+      },
+      archive: {
+        title: `Archive ${tenant.displayName}?`,
+        message: 'Archiving is a strong lifecycle step. The school stays isolated and should not be used for day-to-day work.',
+        confirmLabel: 'Archive school',
+        tone: 'danger',
+      },
+    };
+    const copy = labels[action];
+    const ok = await this.confirm.ask({
+      title: copy.title,
+      message: copy.message,
+      confirmLabel: copy.confirmLabel,
+      tone: copy.tone,
+    });
+    if (!ok) {
+      return;
+    }
     this.busyId.set(tenant.id);
     this.http
       .post<TenantSummary>(`${API_BASE}/platform/tenants/${tenant.id}/lifecycle`, {

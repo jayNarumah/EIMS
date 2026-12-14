@@ -1,36 +1,36 @@
 # Plentywise completion report (evidence-based)
 
-**Date:** 2026-12-09  
-**Baseline:** `docs/IMPLEMENTATION_MASTER.md` v3.1  
-**Trackers:** `docs/FUNCTIONALITY_TRACKER.md`, `docs/IMPLEMENTATION_STATUS.md`
+**Date:** 2026-12-12  
+**Baseline (evidence):** v3.1 cores. Live master is `docs/IMPLEMENTATION_MASTER.md` v3.2.  
+**Trackers:** `docs/FUNCTIONALITY_TRACKER.md`  
+This report does **not** claim Phase 11–14 or Horizon A leftovers complete.
 
 ## Verdict
 
-Core master domains plus live Paystack fee checkout/payroll payouts (ECMS branding defaults), custom-domain SSL issuance, platform impersonation into school staff sessions, and family payment verify polish are wired E2E. Remaining external polish: production secret vault, multi-node rate-limit Redis, broader ops modules.
+Core tenancy, authz, school/family/platform shells, fees (including Paystack Inline + webhooks), attendance (online + offline apply), learning depth (report cards, LMS submissions, family CBT), transport ops, PDF export, and oversight aggregates are working cores. Phase 4+ modules outside that path remain **partial** relative to master DoD (broader ops, Excel reports, SMS, production vault). Do not treat tracker “done” as full product completion.
 
-## Evidence
+## Evidence (current)
 
 | Check | Result |
 |-------|--------|
-| Control schema | **V001–V008** (SSL metadata + impersonation sessions) |
-| Tenant schema | **V001–V011** (payment intents + payroll payouts) |
-| Payment provider | Paystack via ECMS default / env keys; no fake success (INV-12) |
-| SSL | `DOMAIN_SSL_MODE=local` openssl or `acme` certbot |
-| Impersonation | Audited platform session → real `staff_sessions` token |
+| Control schema | **V001–V014** (webhook events + payment reference index) |
+| Tenant schema | **V001–V024** (learning depth + transport + payment recon) |
+| Payment provider | Live Paystack initialize/verify/transfer; signed webhooks; no fake success |
+| Fee reconciliation | `fee_payments.payment_intent_id` + unique `provider_reference`; GL cash/income receipt journals |
+| Learning | Report cards generate/list; LMS submit/grade; family CBT start/autosave/submit |
+| Ops transport | Vehicles/routes/student assignments API + school Operations UI |
+| Reporting | Catalog/run/schedule + CSV/PDF (`pdfkit`) |
+| Object storage | Optional S3/MinIO via env; unavailable honestly when unset |
+| Offline | Finance rejected; attendance applied via same geofence path (INV-10/08) |
+| Rate limits | Redis when `REDIS_HOST` set; in-process fallback |
+| Communications | Email via SMTP adapter; SMS/WhatsApp/push fail honestly |
 
-## Delivered this pass
-
-1. **Paystack** fee checkout + verify (school + family) using ECMS branding keys  
-2. **Payroll payouts** via Paystack transfer API (honest failure when unconfigured)  
-3. **SSL issuance** for verified custom domains (landlord UI + control V008)  
-4. **Impersonation mode** — landlord starts support session; school opens with banner  
-5. **Family polish** — money/date formatting, exam %, Paystack return verify  
-
-## Still external / optional
+## Still external / incomplete
 
 | Area | Notes |
 |------|--------|
 | Production secret vault | Dev AES-GCM file store |
-| Multi-node rate limits | In-process Map; Redis later |
-| Broader ops modules | Hostel/transport/clinic |
-| ACME in production | Needs public DNS + certbot |
+| Broader ops | Hostel/clinic/library/website |
+| Excel reports | PDF shipped; Excel later |
+| EMIS adapters | Not started |
+| Platform MFA | Staff TOTP only |

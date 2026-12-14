@@ -13,6 +13,7 @@ import {
 } from '../tenancy/tenant-base-domain';
 import { TenantConnectionRegistry } from '../tenancy/tenant-connection.registry';
 import { StaffAuthService } from '../tenant-auth/staff-auth.service';
+import { PolicyPackService } from '../entitlements/policy-pack.service';
 import { ControlDataSourceService } from './control-data-source.service';
 import { LandlordRegistryService } from './landlord-registry.service';
 import { MetricsService } from '../observability/metrics.service';
@@ -28,6 +29,7 @@ export class ProvisioningService {
     private readonly tenantConnections: TenantConnectionRegistry,
     private readonly metrics: MetricsService,
     private readonly staffAuth: StaffAuthService,
+    private readonly policyPacks: PolicyPackService,
   ) {}
 
   async createTenant(input: CreateTenantRequest): Promise<TenantSummary> {
@@ -312,6 +314,10 @@ export class ProvisioningService {
     });
 
     await this.staffAuth.ensureBootstrapAdmin(tenantId, slug);
+    const summary = await this.registry.getTenant(tenantId);
+    if (summary) {
+      await this.policyPacks.applyToTenant(tenantId, summary.schoolType);
+    }
 
     await ds.query(`UPDATE tenants SET status = 'active', updated_at = NOW() WHERE id = $1`, [
       tenantId,

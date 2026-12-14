@@ -10,7 +10,7 @@ import { OversightDashboardComponent } from './oversight-dashboard.component';
       audience="ngo"
       brand="NGO programmes"
       title="Programme oversight"
-      subtitle="Programme aggregates for schools linked to your organisation. No student-level personal data."
+      subtitle="Reach, attendance, learning and collection rates across programme schools — no student PII or absolute fee amounts."
     />
   `,
 })

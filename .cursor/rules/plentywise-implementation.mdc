@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Plentywise Mandatory Rules
 
-- Read docs/IMPLEMENTATION_MASTER.md before implementing modules.
+- Read docs/IMPLEMENTATION_MASTER.md (v3.2) before implementing modules.
 - Maintain docs/FUNCTIONALITY_TRACKER.md.
 - Every tenant must have a dedicated operational database.
 - Never share operational databases between tenants.
@@ -24,6 +24,8 @@ alwaysApply: true
 - Financial operations must be transactional, auditable and reconciled.
 - Payroll and payouts require appropriate authorization.
 - Government and NGO access must be jurisdiction and programme scoped.
+- Jurisdiction trees are data, not a hardcoded state product; seed Zamfara as reference only (INV-17).
+- Oversight never receives unrestricted pupil-level PII; intelligence is aggregates, consented shares, or school-held detail (INV-18).
 - Never expose unrestricted personal education data.
 - Reports must enforce permissions and organizational scope.
 - Do not introduce mock data into production functionality.

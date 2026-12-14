@@ -125,7 +125,7 @@ export class StaffPasskeyService {
   }
 
   async beginAuthentication(tenantId: string, email: string | undefined, ip?: string) {
-    this.rateLimit.assertWithinLimit(
+    await this.rateLimit.assertWithinLimit(
       `staff-passkey:${tenantId}:${ip ?? 'unknown'}`,
       Number(process.env.LOGIN_RATE_LIMIT_PER_MINUTE ?? 20),
     );

@@ -14,11 +14,16 @@ import {
 } from '@plentywise/authz';
 import type {
   AssignStaffRoleRequest,
+  CreateHrApplicationRequest,
+  CreateHrVacancyRequest,
   CreateStaffRequest,
+  ExitStaffRequest,
+  HireHrApplicationRequest,
   RoleTemplate,
   StaffMemberSummary,
   StaffReportSummary,
   StaffRoleAssignment,
+  UpdateStaffRequest,
 } from '@plentywise/contracts';
 import { TenantAuditService } from '../audit/tenant-audit.service';
 import { hashPassword } from '../auth/password.util';
@@ -67,8 +72,9 @@ export class HrService {
 
     const rows = await ds.query(
       `
-      SELECT id, email, display_name, employee_code, phone, hire_date::text, employment_status,
-             home_branch_id, status, created_at
+      SELECT id, email, display_name, employee_code, phone, hire_date::text, date_of_birth::text,
+             gender, staff_category, job_title, has_disability, disability_category, disability_notes,
+             employment_status, home_branch_id, status, created_at
       FROM staff_users
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY display_name ASC
@@ -116,15 +122,22 @@ export class HrService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
     try {
+      const hasDisability = Boolean(input.hasDisability);
       const rows = await queryRunner.query(
         `
         INSERT INTO staff_users (
           email, display_name, password_hash, status, employee_code, phone, hire_date,
+          date_of_birth, gender, staff_category, job_title,
+          has_disability, disability_category, disability_notes,
           employment_status, home_branch_id
         )
-        VALUES ($1, $2, $3, 'active', $4, $5, $6::date, 'active', $7)
-        RETURNING id, email, display_name, employee_code, phone, hire_date::text, employment_status,
-                  home_branch_id, status, created_at
+        VALUES (
+          $1, $2, $3, 'active', $4, $5, $6::date,
+          $7::date, $8, $9, $10, $11, $12, $13, 'active', $14
+        )
+        RETURNING id, email, display_name, employee_code, phone, hire_date::text, date_of_birth::text,
+                  gender, staff_category, job_title, has_disability, disability_category, disability_notes,
+                  employment_status, home_branch_id, status, created_at
         `,
         [
           input.email.toLowerCase(),
@@ -133,6 +146,13 @@ export class HrService {
           input.employeeCode ?? null,
           input.phone ?? null,
           input.hireDate ?? null,
+          input.dateOfBirth ?? null,
+          input.gender ?? 'unspecified',
+          input.staffCategory ?? 'teaching',
+          input.jobTitle ?? null,
+          hasDisability,
+          hasDisability ? (input.disabilityCategory ?? 'unspecified') : null,
+          hasDisability ? (input.disabilityNotes ?? null) : null,
           input.homeBranchId ?? null,
         ],
       );
@@ -158,6 +178,112 @@ export class HrService {
     } finally {
       await queryRunner.release();
     }
+  }
+
+  async updateStaff(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    staffId: string,
+    input: UpdateStaffRequest,
+  ): Promise<StaffMemberSummary> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const viewable = await ds.query(`SELECT id, home_branch_id FROM staff_users WHERE id = $1`, [
+      staffId,
+    ]);
+    const staffRow = viewable[0] as { id: string; home_branch_id: string | null } | undefined;
+    if (!staffRow) {
+      throw new NotFoundException('Staff member not found');
+    }
+    if (staffRow.home_branch_id) {
+      this.assertBranch(grants, PermissionKeys.HR_STAFF_MANAGE, staffRow.home_branch_id);
+    } else if (!grantAllows(grants, PermissionKeys.HR_STAFF_MANAGE, 'institution', null)) {
+      throw new ForbiddenException('Institution-scoped staff update requires institution grant');
+    }
+
+    const existingRows = await ds.query(
+      `
+      SELECT id, email, display_name, employee_code, phone, hire_date::text, date_of_birth::text,
+             gender, staff_category, job_title, has_disability, disability_category, disability_notes,
+             employment_status, home_branch_id, status, created_at
+      FROM staff_users WHERE id = $1::uuid
+      `,
+      [staffId],
+    );
+    const existing = existingRows[0] as Record<string, unknown> | undefined;
+    if (!existing) {
+      throw new NotFoundException('Staff member not found');
+    }
+    if (input.homeBranchId) {
+      this.assertBranch(grants, PermissionKeys.HR_STAFF_MANAGE, input.homeBranchId);
+    }
+
+    const current = this.toStaff(existing);
+    const hasDisability =
+      input.hasDisability === undefined ? Boolean(current.hasDisability) : Boolean(input.hasDisability);
+    const disabilityCategory = hasDisability
+      ? (input.disabilityCategory ?? current.disabilityCategory ?? 'unspecified')
+      : null;
+    const disabilityNotes = hasDisability
+      ? (input.disabilityNotes !== undefined ? input.disabilityNotes : current.disabilityNotes ?? null)
+      : null;
+
+    const rows = await ds.query(
+      `
+      UPDATE staff_users SET
+        display_name = COALESCE($2, display_name),
+        employee_code = CASE WHEN $3::boolean THEN $4 ELSE employee_code END,
+        phone = CASE WHEN $5::boolean THEN $6 ELSE phone END,
+        hire_date = CASE WHEN $7::boolean THEN $8::date ELSE hire_date END,
+        date_of_birth = CASE WHEN $9::boolean THEN $10::date ELSE date_of_birth END,
+        gender = COALESCE($11, gender),
+        staff_category = COALESCE($12, staff_category),
+        job_title = CASE WHEN $13::boolean THEN $14 ELSE job_title END,
+        has_disability = $15,
+        disability_category = $16,
+        disability_notes = $17,
+        home_branch_id = CASE WHEN $18::boolean THEN $19::uuid ELSE home_branch_id END,
+        employment_status = COALESCE($20, employment_status),
+        updated_at = NOW()
+      WHERE id = $1::uuid
+      RETURNING id, email, display_name, employee_code, phone, hire_date::text, date_of_birth::text,
+                gender, staff_category, job_title, has_disability, disability_category, disability_notes,
+                employment_status, home_branch_id, status, created_at
+      `,
+      [
+        staffId,
+        input.displayName ?? null,
+        input.employeeCode !== undefined,
+        input.employeeCode ?? null,
+        input.phone !== undefined,
+        input.phone ?? null,
+        input.hireDate !== undefined,
+        input.hireDate ?? null,
+        input.dateOfBirth !== undefined,
+        input.dateOfBirth ?? null,
+        input.gender ?? null,
+        input.staffCategory ?? null,
+        input.jobTitle !== undefined,
+        input.jobTitle ?? null,
+        hasDisability,
+        disabilityCategory,
+        disabilityNotes,
+        input.homeBranchId !== undefined,
+        input.homeBranchId ?? null,
+        input.employmentStatus ?? null,
+      ],
+    );
+    const updated = this.toStaff(rows[0]);
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'hr.staff.update',
+      resource: `staff:${staffId}`,
+      scope: updated.homeBranchId ? `branch:${updated.homeBranchId}` : 'institution',
+      payload: { hasDisability: updated.hasDisability },
+    });
+    return updated;
   }
 
   async listRoles(tenantId: string): Promise<RoleTemplate[]> {
@@ -281,6 +407,320 @@ export class HrService {
     });
   }
 
+  async listVacancies(
+    tenantId: string,
+    grants: GrantTuple[],
+    branchId?: string,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (!hasPermissionGrant(grants, PermissionKeys.HR_RECRUITMENT_VIEW)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    const accessible = resolveAccessibleScopeIds(grants, PermissionKeys.HR_RECRUITMENT_VIEW, 'branch');
+    if (accessible !== 'all' && accessible.length === 0) {
+      return [];
+    }
+    if (branchId) {
+      this.assertBranch(grants, PermissionKeys.HR_RECRUITMENT_VIEW, branchId);
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (accessible !== 'all') {
+      params.push(accessible);
+      where.push(`(branch_id IS NULL OR branch_id = ANY($${params.length}::uuid[]))`);
+    }
+    if (branchId) {
+      params.push(branchId);
+      where.push(`(branch_id = $${params.length} OR branch_id IS NULL)`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT v.id, v.branch_id, v.title, v.description, v.status, v.created_at,
+             b.name AS branch_name,
+             (SELECT COUNT(*) FROM hr_applications a WHERE a.vacancy_id = v.id)::int AS application_count
+      FROM hr_vacancies v
+      LEFT JOIN branches b ON b.id = v.branch_id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY v.created_at DESC
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      branchId: row.branch_id,
+      branchName: row.branch_name,
+      title: row.title,
+      description: row.description,
+      status: row.status,
+      applicationCount: Number(row.application_count),
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
+  async createVacancy(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateHrVacancyRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (input.branchId) {
+      this.assertBranch(grants, PermissionKeys.HR_RECRUITMENT_MANAGE, input.branchId);
+    } else if (!grantAllows(grants, PermissionKeys.HR_RECRUITMENT_MANAGE, 'institution', null)) {
+      throw new ForbiddenException('Institution vacancy requires institution grant');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      INSERT INTO hr_vacancies (branch_id, title, description, created_by)
+      VALUES ($1, $2, $3, $4)
+      RETURNING id, branch_id, title, description, status, created_at
+      `,
+      [input.branchId ?? null, input.title.trim(), input.description ?? null, actorId],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'hr.vacancy.create',
+      resource: `vacancy:${rows[0].id}`,
+      payload: { title: input.title },
+    });
+    return {
+      id: rows[0].id,
+      branchId: rows[0].branch_id,
+      title: rows[0].title,
+      description: rows[0].description,
+      status: rows[0].status,
+      createdAt: new Date(rows[0].created_at as Date).toISOString(),
+    };
+  }
+
+  async listApplications(tenantId: string, grants: GrantTuple[], vacancyId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (!hasPermissionGrant(grants, PermissionKeys.HR_RECRUITMENT_VIEW)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const vacancies = await ds.query(`SELECT id, branch_id FROM hr_vacancies WHERE id = $1`, [
+      vacancyId,
+    ]);
+    if (!vacancies[0]) {
+      throw new NotFoundException('Vacancy not found');
+    }
+    if (vacancies[0].branch_id) {
+      this.assertBranch(grants, PermissionKeys.HR_RECRUITMENT_VIEW, vacancies[0].branch_id);
+    }
+    const rows = await ds.query(
+      `
+      SELECT id, vacancy_id, full_name, email, phone, notes, status, staff_user_id, created_at
+      FROM hr_applications
+      WHERE vacancy_id = $1
+      ORDER BY created_at DESC
+      `,
+      [vacancyId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      vacancyId: row.vacancy_id,
+      fullName: row.full_name,
+      email: row.email,
+      phone: row.phone,
+      notes: row.notes,
+      status: row.status,
+      staffUserId: row.staff_user_id,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
+  async createApplication(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateHrApplicationRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const vacancies = await ds.query(
+      `SELECT id, branch_id, status FROM hr_vacancies WHERE id = $1`,
+      [input.vacancyId],
+    );
+    const vacancy = vacancies[0];
+    if (!vacancy) {
+      throw new NotFoundException('Vacancy not found');
+    }
+    if (vacancy.status !== 'open') {
+      throw new BadRequestException('Vacancy is not open');
+    }
+    if (vacancy.branch_id) {
+      this.assertBranch(grants, PermissionKeys.HR_RECRUITMENT_MANAGE, vacancy.branch_id);
+    } else if (!grantAllows(grants, PermissionKeys.HR_RECRUITMENT_MANAGE, 'institution', null)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    const rows = await ds.query(
+      `
+      INSERT INTO hr_applications (vacancy_id, full_name, email, phone, notes)
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING id, vacancy_id, full_name, email, phone, notes, status, created_at
+      `,
+      [
+        input.vacancyId,
+        input.fullName.trim(),
+        input.email.toLowerCase(),
+        input.phone ?? null,
+        input.notes ?? null,
+      ],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'hr.application.create',
+      resource: `application:${rows[0].id}`,
+      payload: { vacancyId: input.vacancyId },
+    });
+    return {
+      id: rows[0].id,
+      vacancyId: rows[0].vacancy_id,
+      fullName: rows[0].full_name,
+      email: rows[0].email,
+      status: rows[0].status,
+      createdAt: new Date(rows[0].created_at as Date).toISOString(),
+    };
+  }
+
+  async hireApplication(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: HireHrApplicationRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const applications = await ds.query(
+      `
+      SELECT a.id, a.full_name, a.email, a.status, a.vacancy_id, v.branch_id
+      FROM hr_applications a
+      INNER JOIN hr_vacancies v ON v.id = a.vacancy_id
+      WHERE a.id = $1
+      `,
+      [input.applicationId],
+    );
+    const application = applications[0];
+    if (!application) {
+      throw new NotFoundException('Application not found');
+    }
+    if (application.status === 'hired') {
+      throw new ConflictException('Applicant already hired');
+    }
+    const homeBranchId = input.homeBranchId ?? application.branch_id ?? null;
+    const staff = await this.createStaff(tenantId, actorId, grants, {
+      email: String(application.email),
+      displayName: String(application.full_name),
+      password: input.password,
+      gender: 'unspecified',
+      staffCategory: 'teaching',
+      hasDisability: false,
+      homeBranchId,
+      roleAssignments: [],
+    });
+    await ds.query(
+      `
+      UPDATE hr_applications
+      SET status = 'hired', staff_user_id = $2, updated_at = NOW()
+      WHERE id = $1
+      `,
+      [input.applicationId, staff.id],
+    );
+    await ds.query(
+      `UPDATE hr_vacancies SET status = 'filled', updated_at = NOW() WHERE id = $1`,
+      [application.vacancy_id],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'hr.application.hire',
+      resource: `staff:${staff.id}`,
+      payload: { applicationId: input.applicationId },
+    });
+    return staff;
+  }
+
+  async exitStaff(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    staffId: string,
+    input: ExitStaffRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (!hasPermissionGrant(grants, PermissionKeys.HR_EXIT_MANAGE)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    if (staffId === actorId) {
+      throw new BadRequestException('Staff cannot offboard their own account');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    await this.assertCanViewStaff(ds, grants, staffId);
+    const existing = await ds.query(
+      `SELECT id, home_branch_id, employment_status FROM staff_users WHERE id = $1`,
+      [staffId],
+    );
+    if (!existing[0]) {
+      throw new NotFoundException('Staff member not found');
+    }
+    if (existing[0].home_branch_id) {
+      this.assertBranch(grants, PermissionKeys.HR_EXIT_MANAGE, existing[0].home_branch_id);
+    } else if (!grantAllows(grants, PermissionKeys.HR_EXIT_MANAGE, 'institution', null)) {
+      throw new ForbiddenException('Institution offboarding requires institution grant');
+    }
+    await ds.query(
+      `
+      UPDATE staff_users
+      SET employment_status = 'terminated', status = 'disabled', updated_at = NOW()
+      WHERE id = $1
+      `,
+      [staffId],
+    );
+    await ds.query(
+      `
+      UPDATE staff_user_roles
+      SET valid_to = NOW()
+      WHERE user_id = $1 AND (valid_to IS NULL OR valid_to > NOW())
+      `,
+      [staffId],
+    );
+    await ds.query(
+      `
+      UPDATE staff_sessions
+      SET revoked_at = NOW()
+      WHERE user_id = $1 AND revoked_at IS NULL
+      `,
+      [staffId],
+    );
+    const rows = await ds.query(
+      `
+      INSERT INTO staff_exits (staff_user_id, reason, exit_date, created_by)
+      VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4)
+      RETURNING id, staff_user_id, reason, exit_date::text, created_at
+      `,
+      [staffId, input.reason.trim(), input.exitDate ?? null, actorId],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'hr.staff.exit',
+      resource: `staff:${staffId}`,
+      payload: { reason: input.reason },
+    });
+    return {
+      id: rows[0].id,
+      staffUserId: rows[0].staff_user_id,
+      reason: rows[0].reason,
+      exitDate: rows[0].exit_date,
+      createdAt: new Date(rows[0].created_at as Date).toISOString(),
+    };
+  }
+
   async staffReport(tenantId: string, grants: GrantTuple[]): Promise<StaffReportSummary> {
     await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
     const accessible = resolveAccessibleScopeIds(grants, PermissionKeys.HR_REPORTS_EXPORT, 'branch');
@@ -340,10 +780,72 @@ export class HrService {
       totalStaff += count;
     }
 
+    const genderRows: Array<{ gender: string; count: string }> = await ds.query(
+      `
+      SELECT gender, COUNT(*)::text AS count
+      FROM staff_users
+      ${staffFilter}
+      GROUP BY gender
+      `,
+      params,
+    );
+    const categoryRows: Array<{ staff_category: string; count: string }> = await ds.query(
+      `
+      SELECT staff_category, COUNT(*)::text AS count
+      FROM staff_users
+      ${staffFilter}
+      GROUP BY staff_category
+      `,
+      params,
+    );
+    const disabilityRows: Array<{ disability_category: string | null; count: string }> =
+      await ds.query(
+        `
+        SELECT disability_category, COUNT(*)::text AS count
+        FROM staff_users
+        ${
+          accessible === 'all'
+            ? 'WHERE has_disability = TRUE'
+            : 'WHERE home_branch_id = ANY($1::uuid[]) AND has_disability = TRUE'
+        }
+        GROUP BY disability_category
+        `,
+        params,
+      );
+    const withDisabilityRows: Array<{ count: string }> = await ds.query(
+      `
+      SELECT COUNT(*)::text AS count
+      FROM staff_users
+      ${
+        accessible === 'all'
+          ? 'WHERE has_disability = TRUE'
+          : 'WHERE home_branch_id = ANY($1::uuid[]) AND has_disability = TRUE'
+      }
+      `,
+      params,
+    );
+
+    const byGender: Record<string, number> = {};
+    for (const row of genderRows) {
+      byGender[row.gender] = Number(row.count);
+    }
+    const byStaffCategory: Record<string, number> = {};
+    for (const row of categoryRows) {
+      byStaffCategory[row.staff_category] = Number(row.count);
+    }
+    const byDisability: Record<string, number> = {};
+    for (const row of disabilityRows) {
+      byDisability[row.disability_category ?? 'unspecified'] = Number(row.count);
+    }
+
     return {
       generatedAt: new Date().toISOString(),
       totalStaff,
       byEmploymentStatus,
+      byGender,
+      byStaffCategory,
+      byDisability,
+      staffWithDisability: Number(withDisabilityRows[0]?.count ?? 0),
       byBranch: byBranch.map((row) => ({
         branchId: row.branch_id,
         branchName: row.branch_name,
@@ -486,6 +988,14 @@ export class HrService {
       employeeCode: (row.employee_code as string | null) ?? null,
       phone: (row.phone as string | null) ?? null,
       hireDate: (row.hire_date as string | null) ?? null,
+      dateOfBirth: (row.date_of_birth as string | null) ?? null,
+      gender: (row.gender as StaffMemberSummary['gender']) ?? 'unspecified',
+      staffCategory: (row.staff_category as StaffMemberSummary['staffCategory']) ?? 'teaching',
+      jobTitle: (row.job_title as string | null) ?? null,
+      hasDisability: Boolean(row.has_disability),
+      disabilityCategory:
+        (row.disability_category as StaffMemberSummary['disabilityCategory']) ?? null,
+      disabilityNotes: (row.disability_notes as string | null) ?? null,
       employmentStatus: row.employment_status as StaffMemberSummary['employmentStatus'],
       homeBranchId: (row.home_branch_id as string | null) ?? null,
       status: row.status as StaffMemberSummary['status'],

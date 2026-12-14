@@ -86,7 +86,7 @@ export class AuthService {
     if (this.hasPermission('platform.tenants.view')) {
       return 'Platform';
     }
-    return 'Zamfara';
+    return 'Education';
   }
 
   async login(email: string, password: string): Promise<void> {

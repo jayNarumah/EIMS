@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient, HttpParams } from '@angular/common/http';
+import { ActivatedRoute } from '@angular/router';
 import { IconComponent, ModalComponent, PageHeaderComponent } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
@@ -53,6 +54,21 @@ interface ScheduleSummary {
   active: boolean;
 }
 
+const HIGHLIGHT_TOTAL_KEYS = [
+  'studentsWithDisability',
+  'staffWithDisability',
+  'presentRate',
+  'totalStudents',
+  'totalStaff',
+  'students',
+  'staff',
+  'attendancePresent',
+  'attendanceAbsent',
+  'feeCollectedMinor',
+  'feeCollectionRate',
+  'openAdmissions',
+] as const;
+
 @Component({
   selector: 'pw-reports-page',
   standalone: true,
@@ -102,68 +118,99 @@ interface ScheduleSummary {
       }
     </section>
 
-    <div class="pw-filters">
-      <label class="pw-search pw-toolbar-grow">
-        <pw-icon name="search" />
-        <input
-          type="search"
-          [value]="query()"
-          (input)="query.set($any($event.target).value || '')"
-          placeholder="Search reports by title or description..."
-          aria-label="Search reports"
-        />
-      </label>
-      <select class="pw-filter" [value]="categoryFilter()" (change)="categoryFilter.set($any($event.target).value)">
-        <option value="all">All Categories</option>
-        @for (category of categoryOptions(); track category) {
-          <option [value]="category">{{ category }}</option>
-        }
-      </select>
-    </div>
-
-    <div class="pw-table-wrap">
-      <table class="pw-table">
-        <thead>
-          <tr>
-            <th>Report</th>
-            <th>Category</th>
-            <th>Description</th>
-            <th>Capabilities</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (item of filteredCatalog(); track item.key) {
-            <tr [class.is-selected]="selected()?.key === item.key">
-              <td>{{ item.title }}</td>
-              <td><span class="pw-pill">{{ item.category }}</span></td>
-              <td>{{ item.description }}</td>
-              <td>
-                {{ item.supportsComparison ? 'Comparison' : '' }}
-                {{ item.supportsComparison && item.supportsDrilldown ? ' · ' : '' }}
-                {{ item.supportsDrilldown ? 'Drill-down' : '' }}
-                @if (!item.supportsComparison && !item.supportsDrilldown) {
-                  <span class="pw-dash">—</span>
-                }
-              </td>
-              <td>
-                <div class="pw-cell-actions">
-                  <button type="button" class="pw-button pw-button-secondary" (click)="selectReport(item)">
-                    {{ selected()?.key === item.key ? 'Selected' : 'Open' }}
-                  </button>
-                </div>
-              </td>
-            </tr>
-          } @empty {
-            <tr>
-              <td colspan="5" class="pw-table-empty">
-                {{ catalog().length ? 'No reports match these filters.' : 'No reports available. Check entitlements and permissions.' }}
-              </td>
-            </tr>
+    @if (!selected()) {
+      <div class="pw-filters">
+        <label class="pw-search pw-toolbar-grow">
+          <pw-icon name="search" />
+          <input
+            type="search"
+            [value]="query()"
+            (input)="query.set($any($event.target).value || '')"
+            placeholder="Search reports by title or description..."
+            aria-label="Search reports"
+          />
+        </label>
+        <select class="pw-filter" [value]="categoryFilter()" (change)="categoryFilter.set($any($event.target).value)">
+          <option value="all">All Categories</option>
+          @for (category of categoryOptions(); track category) {
+            <option [value]="category">{{ category }}</option>
           }
-        </tbody>
-      </table>
-    </div>
+        </select>
+      </div>
+
+      @if (featuredCatalog().length) {
+        <section class="pw-report-featured" aria-label="Featured reports">
+          <header class="pw-table-section-head">
+            <div>
+              <h2>Featured reports</h2>
+              <p>Pick a report to configure filters and run against live data.</p>
+            </div>
+          </header>
+          <div class="pw-tiles pw-report-featured-tiles">
+            @for (item of featuredCatalog(); track item.key) {
+              <button type="button" class="pw-tile pw-report-featured-card" (click)="selectReport(item)">
+                <span class="pw-pill">{{ item.category }}</span>
+                <strong>{{ item.title }}</strong>
+                <p>{{ item.description }}</p>
+                <span class="pw-tile-foot">
+                  @if (item.supportsComparison || item.supportsDrilldown) {
+                    {{ item.supportsComparison ? 'Comparison' : '' }}
+                    {{ item.supportsComparison && item.supportsDrilldown ? ' · ' : '' }}
+                    {{ item.supportsDrilldown ? 'Drill-down' : '' }}
+                  } @else {
+                    Summary export
+                  }
+                </span>
+              </button>
+            }
+          </div>
+        </section>
+      }
+
+      <div class="pw-table-wrap">
+        <table class="pw-table">
+          <thead>
+            <tr>
+              <th>Report</th>
+              <th>Category</th>
+              <th>Description</th>
+              <th>Capabilities</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (item of filteredCatalog(); track item.key) {
+              <tr>
+                <td>{{ item.title }}</td>
+                <td><span class="pw-pill">{{ item.category }}</span></td>
+                <td>{{ item.description }}</td>
+                <td>
+                  {{ item.supportsComparison ? 'Comparison' : '' }}
+                  {{ item.supportsComparison && item.supportsDrilldown ? ' · ' : '' }}
+                  {{ item.supportsDrilldown ? 'Drill-down' : '' }}
+                  @if (!item.supportsComparison && !item.supportsDrilldown) {
+                    <span class="pw-dash">—</span>
+                  }
+                </td>
+                <td>
+                  <div class="pw-cell-actions">
+                    <button type="button" class="pw-button pw-button-secondary" (click)="selectReport(item)">
+                      Open
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5" class="pw-table-empty">
+                  {{ catalog().length ? 'No reports match these filters.' : 'No reports available. Check entitlements and permissions.' }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
 
     @if (selected(); as report) {
       <section class="pw-panel pw-list-panels">
@@ -206,6 +253,9 @@ interface ScheduleSummary {
             <button type="button" class="pw-button pw-button-secondary" (click)="exportCsv()" [disabled]="loading()">
               Export CSV
             </button>
+            <button type="button" class="pw-button pw-button-secondary" (click)="exportPdf()" [disabled]="loading()">
+              Export PDF
+            </button>
           </div>
         </form>
       </section>
@@ -220,15 +270,32 @@ interface ScheduleSummary {
           totals {{ data.validated.totalsMatchRows ? 'validated' : 'mismatch' }}
         </p>
 
-        @if (totalEntries(data.totals).length) {
-          <div class="pw-metrics" aria-label="Report totals">
-            @for (entry of totalEntries(data.totals); track entry.key) {
-              <article class="pw-metric" data-tone="green">
+        @if (highlightTotalEntries(data.totals).length) {
+          <h3 class="pw-report-section-title">Totals</h3>
+          <div class="pw-metrics" aria-label="Key report totals">
+            @for (entry of highlightTotalEntries(data.totals); track entry.key) {
+              <article class="pw-metric" [attr.data-tone]="totalTone(entry.key)">
                 <span class="pw-metric-label">{{ humanize(entry.key) }}</span>
-                <strong class="pw-metric-value">{{ entry.value }}</strong>
+                <strong class="pw-metric-value">{{ formatTotal(entry.key, entry.value) }}</strong>
                 @if (data.comparison; as comparison) {
                   <span class="pw-metric-hint">
-                    Δ {{ comparison.deltas[entry.key] }} vs comparison
+                    Δ {{ formatTotal(entry.key, comparison.deltas[entry.key] ?? 0) }} vs comparison
+                  </span>
+                }
+              </article>
+            }
+          </div>
+        }
+
+        @if (secondaryTotalEntries(data.totals).length) {
+          <div class="pw-metrics pw-report-secondary-metrics" aria-label="Additional totals">
+            @for (entry of secondaryTotalEntries(data.totals); track entry.key) {
+              <article class="pw-metric" data-tone="mint">
+                <span class="pw-metric-label">{{ humanize(entry.key) }}</span>
+                <strong class="pw-metric-value">{{ formatTotal(entry.key, entry.value) }}</strong>
+                @if (data.comparison; as comparison) {
+                  <span class="pw-metric-hint">
+                    Δ {{ formatTotal(entry.key, comparison.deltas[entry.key] ?? 0) }} vs comparison
                   </span>
                 }
               </article>
@@ -238,8 +305,11 @@ interface ScheduleSummary {
 
         @if (data.series.length) {
           <div class="pw-panel">
-            <header class="pw-panel-head"><h2>Series</h2></header>
-            <div class="pw-chart" aria-label="Series chart">
+            <header class="pw-panel-head">
+              <h2>Breakdown</h2>
+              <p>Series distribution for the selected period</p>
+            </header>
+            <div class="pw-chart" aria-label="Series breakdown chart">
               @for (point of data.series; track point.key) {
                 <div class="pw-chart-row">
                   <span>{{ point.label }}</span>
@@ -253,7 +323,8 @@ interface ScheduleSummary {
           </div>
         }
 
-        <div class="pw-table-wrap" style="margin-top: 16px">
+        <h3 class="pw-report-section-title" style="margin-top: 16px">Detail rows</h3>
+        <div class="pw-table-wrap" style="margin-top: 8px">
           <table class="pw-table">
             <thead>
               <tr>
@@ -291,7 +362,7 @@ interface ScheduleSummary {
         </div>
 
         @if (data.drilldown; as drilldown) {
-          <h2 style="margin-top: 20px">Drill-down · {{ drilldown.key }}</h2>
+          <h2 style="margin-top: 20px">Drill-down · {{ drilldownLabel(drilldown.key) }}</h2>
           <div class="pw-table-wrap">
             <table class="pw-table">
               <thead>
@@ -339,7 +410,7 @@ interface ScheduleSummary {
             <tbody>
               @for (item of schedules(); track item.id) {
                 <tr>
-                  <td>{{ item.reportKey }}</td>
+                  <td>{{ catalogTitle(item.reportKey) }}</td>
                   <td>{{ item.cron }}</td>
                   <td>{{ item.recipients.join(', ') }}</td>
                   <td>{{ item.nextRunAt ? (item.nextRunAt | date: 'medium') : 'pending' }}</td>
@@ -422,12 +493,36 @@ interface ScheduleSummary {
         gap: 0.75rem;
         flex-wrap: wrap;
       }
+      .pw-report-featured {
+        margin-bottom: 1.25rem;
+      }
+      .pw-report-featured-tiles {
+        grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+      }
+      button.pw-report-featured-card {
+        width: 100%;
+        text-align: left;
+        font: inherit;
+        cursor: pointer;
+      }
+      .pw-report-section-title {
+        margin: 1rem 0 0.65rem;
+        font-family: var(--pw-font-display);
+        font-size: 0.95rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--pw-label);
+      }
+      .pw-report-secondary-metrics {
+        margin-top: 0.35rem;
+      }
     `,
   ],
 })
 export class ReportsPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly fb = inject(FormBuilder);
+  private readonly route = inject(ActivatedRoute);
   readonly auth = inject(AuthService);
 
   readonly catalog = signal<ReportCatalogItem[]>([]);
@@ -455,6 +550,12 @@ export class ReportsPageComponent implements OnInit {
     });
   });
 
+  readonly featuredCatalog = computed(() => {
+    const schoolReports = this.catalog().filter((item) => item.key.startsWith('school.'));
+    const source = schoolReports.length ? schoolReports : this.catalog();
+    return source.slice(0, 4);
+  });
+
   readonly filters = this.fb.nonNullable.group({
     branchId: [''],
     from: [''],
@@ -476,6 +577,7 @@ export class ReportsPageComponent implements OnInit {
         if (items[0] && !this.scheduleForm.value.reportKey) {
           this.scheduleForm.patchValue({ reportKey: items[0].key });
         }
+        this.applyReportFromQuery(items);
       },
       error: (err) => this.error.set(err?.error?.message ?? 'Failed to load catalog'),
     });
@@ -537,6 +639,14 @@ export class ReportsPageComponent implements OnInit {
   }
 
   exportCsv() {
+    this.exportReport('csv');
+  }
+
+  exportPdf() {
+    this.exportReport('pdf');
+  }
+
+  private exportReport(format: 'csv' | 'pdf') {
     const item = this.selected();
     if (!item) {
       return;
@@ -544,7 +654,7 @@ export class ReportsPageComponent implements OnInit {
     this.loading.set(true);
     this.http
       .get(`${API_BASE}/tenant/reports/${item.key}`, {
-        params: this.queryParams(undefined, 'csv'),
+        params: this.queryParams(undefined, format),
         responseType: 'blob',
       })
       .subscribe({
@@ -552,13 +662,13 @@ export class ReportsPageComponent implements OnInit {
           const url = URL.createObjectURL(blob);
           const anchor = document.createElement('a');
           anchor.href = url;
-          anchor.download = `${item.key}.csv`;
+          anchor.download = `${item.key}.${format}`;
           anchor.click();
           URL.revokeObjectURL(url);
           this.loading.set(false);
         },
         error: (err) => {
-          this.error.set(err?.error?.message ?? 'Export failed');
+          this.error.set(err?.error?.message ?? `${format.toUpperCase()} export failed`);
           this.loading.set(false);
         },
       });
@@ -609,8 +719,68 @@ export class ReportsPageComponent implements OnInit {
       });
   }
 
-  totalEntries(totals: Record<string, number>) {
-    return Object.entries(totals).map(([key, value]) => ({ key, value }));
+  highlightTotalEntries(totals: Record<string, number>) {
+    const entries: Array<{ key: string; value: number }> = [];
+    for (const key of HIGHLIGHT_TOTAL_KEYS) {
+      const value = totals[key];
+      if (value !== undefined && value !== null) {
+        entries.push({ key, value });
+      }
+    }
+    return entries;
+  }
+
+  secondaryTotalEntries(totals: Record<string, number>) {
+    const highlighted = new Set(this.highlightTotalEntries(totals).map((entry) => entry.key));
+    return Object.entries(totals)
+      .filter(([key]) => !highlighted.has(key))
+      .map(([key, value]) => ({ key, value }));
+  }
+
+  formatTotal(key: string, value: number) {
+    if (key.endsWith('Minor')) {
+      return new Intl.NumberFormat('en-NG', {
+        style: 'currency',
+        currency: 'NGN',
+        maximumFractionDigits: 0,
+      }).format(value / 100);
+    }
+    if (key.toLowerCase().includes('rate')) {
+      return `${value}%`;
+    }
+    return new Intl.NumberFormat('en-NG').format(value);
+  }
+
+  totalTone(key: string) {
+    if (key.includes('Disability')) {
+      return 'violet';
+    }
+    if (key.includes('Absent')) {
+      return 'gold';
+    }
+    if (key.includes('Rate') || key.includes('Present') || key.includes('Collected')) {
+      return 'green';
+    }
+    return 'blue';
+  }
+
+  catalogTitle(reportKey: string) {
+    return this.catalog().find((item) => item.key === reportKey)?.title ?? this.humanize(reportKey);
+  }
+
+  drilldownLabel(key: string) {
+    return this.looksLikeUuid(key) ? 'Selected slice' : key;
+  }
+
+  private applyReportFromQuery(items: ReportCatalogItem[]) {
+    const key = this.route.snapshot.queryParamMap.get('report');
+    if (!key) {
+      return;
+    }
+    const item = items.find((entry) => entry.key === key);
+    if (item) {
+      this.selectReport(item);
+    }
   }
 
   barWidth(value: number, series: ReportSeriesPoint[]) {
@@ -629,7 +799,7 @@ export class ReportsPageComponent implements OnInit {
     const columns: string[] = [];
     for (const row of rows) {
       for (const key of Object.keys(row)) {
-        if (!columns.includes(key)) {
+        if (!columns.includes(key) && this.shouldShowColumn(key, rows)) {
           columns.push(key);
         }
       }
@@ -642,7 +812,40 @@ export class ReportsPageComponent implements OnInit {
     if (value === null || value === undefined || value === '') {
       return '—';
     }
-    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+    if (typeof value === 'object') {
+      return JSON.stringify(value);
+    }
+    const text = String(value);
+    if (this.looksLikeUuid(text)) {
+      return '—';
+    }
+    return text;
+  }
+
+  private shouldShowColumn(key: string, rows: Array<Record<string, unknown>>): boolean {
+    if (key !== 'id' && !key.endsWith('Id')) {
+      return true;
+    }
+    return !rows.some((row) => this.hasNamedSibling(row, key));
+  }
+
+  private looksLikeUuid(value: string): boolean {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value.trim(),
+    );
+  }
+
+  private hasNamedSibling(row: Record<string, unknown>, column: string): boolean {
+    const candidates = [
+      column.replace(/Id$/, 'Name'),
+      column === 'id' ? 'name' : null,
+      column.replace(/Id$/, 'Title'),
+      column.replace(/Id$/, 'Label'),
+    ].filter((key): key is string => Boolean(key));
+    return candidates.some((key) => {
+      const sibling = row[key];
+      return sibling !== null && sibling !== undefined && String(sibling).trim() !== '';
+    });
   }
 
   rowLabel(row: Record<string, unknown>) {
@@ -661,8 +864,12 @@ export class ReportsPageComponent implements OnInit {
 
   rowDetail(row: Record<string, unknown>) {
     return Object.entries(row)
-      .filter(([key]) => !['branchName', 'name'].includes(key))
-      .map(([key, value]) => `${key}: ${value}`)
+      .filter(([key]) => this.shouldShowColumn(key, [row]) && !['branchName', 'name'].includes(key))
+      .filter(([key, value]) => {
+        const text = value == null ? '' : String(value);
+        return !(this.looksLikeUuid(text) && this.hasNamedSibling(row, key));
+      })
+      .map(([key, value]) => `${this.humanize(key)}: ${value}`)
       .join(' · ');
   }
 
@@ -671,7 +878,7 @@ export class ReportsPageComponent implements OnInit {
     return key == null ? null : String(key);
   }
 
-  private queryParams(drilldownKey?: string, format: 'json' | 'csv' = 'json') {
+  private queryParams(drilldownKey?: string, format: 'json' | 'csv' | 'pdf' = 'json') {
     const value = this.filters.getRawValue();
     let params = new HttpParams().set('format', format);
     if (value.branchId) {

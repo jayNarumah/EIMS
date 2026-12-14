@@ -1,4 +1,10 @@
 export { dismissBootPreloader } from './boot-preloader';
+export { BrandingService } from './branding.service';
+export {
+  PaystackCheckoutService,
+  type PaystackCheckoutOutcome,
+  type PaystackCheckoutSession,
+} from './paystack-checkout.service';
 export { CountMapComponent, type CountMapPoint } from './count-map.component';
 export { GeofenceMapComponent } from './geofence-map.component';
 export {
@@ -17,15 +23,47 @@ export {
 export { FrameComponent } from './frame.component';
 export { IconComponent } from './icon.component';
 export { LoginShellComponent } from './login-shell.component';
+export { ConfirmHostComponent } from './confirm-host.component';
+export { ConfirmService, type ConfirmRequest, type ConfirmTone } from './confirm.service';
 export { ModalComponent } from './modal.component';
+export {
+  NIGERIA_LGAS,
+  NIGERIA_STATES,
+  nigeriaLgaOptions,
+  nigeriaLgasForState,
+  nigeriaStateName,
+} from './nigeria-geo';
 export { PageHeaderComponent, type PageBreadcrumb } from './page-header.component';
 export { PreloaderComponent } from './preloader.component';
 export { SkeletonComponent, type SkeletonPreset } from './skeleton.component';
+export {
+  applyTenantBranding,
+  cacheTenantBranding,
+  DEFAULT_DOCUMENT_BRANDING,
+  DEFAULT_TENANT_BRANDING,
+  DEFAULT_TENANT_THEME,
+  normalizeTenantBranding,
+  onThemeModeChanged,
+  readCachedTenantBranding,
+  syncBrandThemeToDocument,
+  toTitleCase,
+  type TenantBrandTheme,
+  type TenantBranding,
+  type TenantDocumentBranding,
+} from './tenant-branding';
 export { ThemeService, type ThemeMode } from './theme.service';
 export { ThemeToggleComponent } from './theme-toggle.component';
 
 /** Colors aligned to the Plentywise education portal UI. */
 export const BrandTokens = {
+  primary: '#155c36',
+  primaryHover: '#0f3d21',
+  secondary: '#1e293b',
+  secondaryHover: '#0f172a',
+  danger: '#dc2626',
+  dangerHover: '#b91c1c',
+  warning: '#d97706',
+  soft: '#e8f5ee',
   deepGreen: '#0f3d21',
   green: '#155c36',
   navy: '#1e293b',

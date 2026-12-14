@@ -41,9 +41,7 @@ interface DashboardSchoolRow {
   attendanceLate?: number;
   attendanceAbsent?: number;
   presentRate: number;
-  feeInvoicedMinor?: number;
-  feeCollectedMinor: number;
-  feeOutstandingMinor?: number;
+  feeCollectionRate?: number;
   examResults: number;
   examLocked?: number;
   lmsCourses?: number;
@@ -81,9 +79,6 @@ interface OversightDashboard {
     attendancePresent: number;
     attendanceLate?: number;
     attendanceAbsent?: number;
-    feeInvoicedMinor: number;
-    feeCollectedMinor: number;
-    feeOutstandingMinor?: number;
     examResults: number;
     examLocked?: number;
     lmsCourses: number;
@@ -96,6 +91,8 @@ interface OversightDashboard {
     feeCollectionRate?: number;
     pupilTeacherRatio?: number | null;
     avgStudentsPerSchool?: number | null;
+    studentsWithDisability?: number;
+    staffWithDisability?: number;
   };
   bySchool: DashboardSchoolRow[];
   byJurisdiction?: JurisdictionRollup[];
@@ -134,33 +131,8 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
   ],
   styles: [
     `
-      .pw-oversight-kpis {
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-        gap: 0.85rem;
-      }
-      @media (max-width: 1200px) {
-        .pw-oversight-kpis {
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-      }
-      @media (max-width: 720px) {
-        .pw-oversight-kpis {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-      }
-
-      .pw-oversight-kpis .pw-kpi {
-        min-height: 5.25rem;
-        padding: 0.95rem 1rem;
-        box-shadow: none;
-      }
-      .pw-oversight-kpis .pw-kpi-copy strong {
-        font-size: 1.45rem;
-      }
-      .pw-oversight-kpis .pw-kpi-icon {
-        width: 2.4rem;
-        height: 2.4rem;
-        border-radius: 0.65rem;
+      .pw-oversight-kpis .pw-kpi-copy em {
+        display: block;
       }
 
       .pw-dash-actions {
@@ -206,7 +178,7 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
 
       .pw-map-panel,
       .pw-schools-panel,
-      .pw-dash-insights > .pw-panel {
+      .pw-dash-secondary > .pw-panel {
         box-shadow: none;
       }
 
@@ -279,27 +251,8 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         color: var(--pw-secondary);
       }
 
-      .pw-fee-stack {
-        margin-top: 0.35rem;
-        display: grid;
-        gap: 0.85rem;
-      }
-      .pw-fee-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: baseline;
-        gap: 0.75rem;
-        font-size: 0.84rem;
-      }
-      .pw-fee-row span {
-        color: var(--pw-secondary);
-      }
-      .pw-fee-row strong {
-        color: var(--pw-label);
-        font-variant-numeric: tabular-nums;
-        font-weight: 650;
-      }
       .pw-fee-progress {
+        margin-top: 1rem;
         display: grid;
         gap: 0.4rem;
       }
@@ -429,31 +382,41 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         margin: 0 -0.15rem;
       }
 
-      .pw-dash-insights {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 0.85rem;
-        align-items: stretch;
-      }
-      .pw-dash-insights > .pw-panel {
+      .pw-dash-secondary > .pw-panel {
         height: 100%;
         min-height: 0;
         box-sizing: border-box;
-      }
-      @media (max-width: 960px) {
-        .pw-dash-insights {
-          grid-template-columns: 1fr;
-        }
       }
     `,
   ],
   template: `
     <div class="pw-page">
+      <section class="pw-portal-hero" aria-label="Welcome">
+        <div class="pw-portal-hero-copy">
+          <p class="pw-portal-hero-kicker">{{ brand }} · {{ audience === 'government' ? 'Government' : 'NGO' }} desk</p>
+          <h1>{{ title }}</h1>
+          <p>
+            {{
+              subtitle ||
+                (audience === 'government'
+                  ? 'Jurisdiction coverage, enrolment, attendance and learning signals across bound schools.'
+                  : 'Programme coverage and school performance for your bound partners.')
+            }}
+          </p>
+        </div>
+        <div class="pw-portal-hero-meta">
+          <span class="pw-portal-chip">{{ orgs().length }} bound {{ audience === 'government' ? 'orgs' : 'programmes' }}</span>
+          @if (dashboard(); as board) {
+            <span class="pw-portal-chip">{{ board.metrics.schools | number }} schools</span>
+            <span class="pw-portal-chip">{{ board.metrics.students | number }} students</span>
+          }
+        </div>
+      </section>
+
       <pw-page-header
-        [brand]="brand"
         [crumbs]="breadcrumbCrumbs"
-        [title]="title"
-        [subtitle]="subtitle"
+        title="Dashboard"
+        subtitle="Filter the period, then export or generate a scoped report."
       >
         <div class="pw-dash-actions">
           <form class="pw-filter-inline" [formGroup]="filters" aria-label="Report period">
@@ -526,10 +489,6 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
             <div class="pw-kpi-copy">
               <span>Schools</span>
               <strong>{{ board.metrics.schools | number }}</strong>
-              <em>
-                {{ (board.metrics.governmentSchools || 0) | number }} gov ·
-                {{ (board.metrics.privateSchools || 0) | number }} private
-              </em>
             </div>
           </article>
           <article class="pw-kpi" data-tone="sky">
@@ -537,39 +496,80 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
             <div class="pw-kpi-copy">
               <span>Students</span>
               <strong>{{ board.metrics.students | number }}</strong>
-              <em>{{ board.metrics.enrollments | number }} enrolments</em>
             </div>
           </article>
-          <article class="pw-kpi" data-tone="amber">
-            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
-            <div class="pw-kpi-copy">
-              <span>Staff</span>
-              <strong>{{ board.metrics.staff | number }}</strong>
-              <em>PTR {{ board.metrics.pupilTeacherRatio ?? '—' }}</em>
-            </div>
-          </article>
-          <article class="pw-kpi" data-tone="violet">
+          <article class="pw-kpi" data-tone="teal">
             <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
             <div class="pw-kpi-copy">
               <span>Present rate</span>
               <strong>{{ board.metrics.presentRate }}%</strong>
-              <em>{{ board.metrics.attendanceEvents | number }} events</em>
             </div>
           </article>
-          <article class="pw-kpi" data-tone="mint">
+          <article class="pw-kpi" data-tone="amber">
             <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="card" /></span>
             <div class="pw-kpi-copy">
-              <span>Fees collected</span>
-              <strong>{{ formatMoney(board.metrics.feeCollectedMinor) }}</strong>
-              <em>{{ board.metrics.feeCollectionRate ?? feeCollectionPct(board) }}% of invoiced</em>
+              <span>Collection</span>
+              <strong>{{ board.metrics.feeCollectionRate ?? 0 }}%</strong>
             </div>
           </article>
-          <article class="pw-kpi" data-tone="rose">
-            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="book" /></span>
-            <div class="pw-kpi-copy">
-              <span>Exam results</span>
-              <strong>{{ board.metrics.examResults | number }}</strong>
-              <em>{{ (board.metrics.examLocked || 0) | number }} locked</em>
+        </section>
+
+        <section class="pw-dash-main" aria-label="Oversight overview">
+          <article class="pw-panel pw-overview-panel">
+            <header class="pw-panel-head">
+              <div>
+                <h2>{{ audience === 'government' ? 'Jurisdiction overview' : 'Programme overview' }}</h2>
+                <p>Coverage, attendance, collection and learning in scope</p>
+              </div>
+            </header>
+            <div class="pw-overview-stats">
+              <div>
+                <span>Schools</span>
+                <strong>{{ board.metrics.schools | number }}</strong>
+                <em>{{ (board.metrics.governmentSchools || 0) | number }} gov · {{ (board.metrics.privateSchools || 0) | number }} private</em>
+              </div>
+              <div>
+                <span>Students</span>
+                <strong>{{ board.metrics.students | number }}</strong>
+                <em>{{ board.metrics.enrollments | number }} enrolments</em>
+              </div>
+              <div>
+                <span>Staff</span>
+                <strong>{{ board.metrics.staff | number }}</strong>
+                <em>PTR {{ board.metrics.pupilTeacherRatio ?? '—' }}</em>
+              </div>
+              <div>
+                <span>Learning</span>
+                <strong>{{ board.metrics.examResults | number }}</strong>
+                <em>{{ (board.metrics.examLocked || 0) | number }} locked</em>
+              </div>
+            </div>
+            <ul class="pw-pipeline">
+              @for (row of pipelineRows(board); track row.label) {
+                <li [attr.data-tone]="row.tone">
+                  <span>{{ row.label }}</span>
+                  <div class="pw-pipeline-track">
+                    <div class="pw-pipeline-bar" [style.width.%]="row.pct"></div>
+                  </div>
+                  <strong>{{ row.detail }}</strong>
+                </li>
+              }
+            </ul>
+          </article>
+          <article class="pw-panel">
+            <header class="pw-panel-head">
+              <div>
+                <h2>Quick actions</h2>
+                <p>{{ audience === 'government' ? 'Jurisdiction operations' : 'Programme operations' }}</p>
+              </div>
+            </header>
+            <div class="pw-qa-grid">
+              @for (action of quickActions(); track action.label) {
+                <a class="pw-qa" [attr.data-tone]="action.tone" [routerLink]="action.route">
+                  <span class="pw-qa-icon" aria-hidden="true"><pw-icon [name]="action.icon" /></span>
+                  <strong>{{ action.label }}</strong>
+                </a>
+              }
             </div>
           </article>
         </section>
@@ -590,17 +590,17 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
           </header>
           <pw-count-map
             [points]="jurisdictionMapPoints(board)"
-            [ariaLabel]="audience === 'government' ? 'Zamfara choropleth of student counts by LGA' : 'Map of student counts by area'"
+            [ariaLabel]="audience === 'government' ? 'Choropleth of student counts by local area' : 'Map of student counts by area'"
             tone="green"
             countUnit="Enrolment"
             [rankTitle]="audience === 'government' ? 'Top LGAs' : 'Top areas'"
-            [mapTitle]="audience === 'government' ? 'Zamfara State' : ''"
+            [mapTitle]="audience === 'government' ? governmentMapTitle() : ''"
             [showZeros]="true"
             [mapVariant]="audience === 'government' ? 'zamfara' : 'plane'"
           />
         </section>
 
-        <div class="pw-dash-insights" aria-label="Operational detail">
+        <section class="pw-dash-secondary" aria-label="Operational detail">
           <section class="pw-panel">
             <header class="pw-panel-head">
               <div>
@@ -637,31 +637,27 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
             <header class="pw-panel-head">
               <div>
                 <h2>Fee collection</h2>
-                <p>Invoiced, collected and outstanding</p>
+                <p>Operational rate only — no absolute amounts</p>
               </div>
             </header>
-            <div class="pw-fee-stack">
-              <div class="pw-fee-row">
-                <span>Collected</span>
-                <strong>{{ formatMoney(board.metrics.feeCollectedMinor) }}</strong>
+            <div class="pw-oversight-donut" [style.--rate]="(board.metrics.feeCollectionRate ?? 0) + '%'">
+              <div class="pw-oversight-donut-hole">
+                <strong>{{ board.metrics.feeCollectionRate ?? 0 }}%</strong>
+                Collected
               </div>
-              <div class="pw-fee-row">
-                <span>Invoiced</span>
-                <strong>{{ formatMoney(board.metrics.feeInvoicedMinor) }}</strong>
+            </div>
+            <div class="pw-fee-progress">
+              <header>
+                <span>Scope collection health</span>
+                <span>{{ board.metrics.feeCollectionRate ?? 0 }}%</span>
+              </header>
+              <div class="pw-oversight-bar-track">
+                <div
+                  class="pw-oversight-bar-fill"
+                  [style.width.%]="board.metrics.feeCollectionRate ?? 0"
+                ></div>
               </div>
-              <div class="pw-fee-row">
-                <span>Outstanding</span>
-                <strong>{{ formatMoney(feeOutstanding(board)) }}</strong>
-              </div>
-              <div class="pw-fee-progress">
-                <header>
-                  <span>Collection rate</span>
-                  <span>{{ feeCollectionPct(board) }}%</span>
-                </header>
-                <div class="pw-oversight-bar-track">
-                  <div class="pw-oversight-bar-fill" [style.width.%]="feeCollectionPct(board)"></div>
-                </div>
-              </div>
+              <p class="pw-hint">Absolute fee figures stay inside each school portal.</p>
             </div>
           </section>
 
@@ -688,7 +684,7 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
               <p class="pw-hint">Types appear once schools are in scope.</p>
             }
           </section>
-        </div>
+        </section>
 
         <section class="pw-panel pw-schools-panel" aria-label="Schools in scope">
           <header class="pw-panel-head">
@@ -708,7 +704,7 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
                     <th class="num">Students</th>
                     <th class="num">Staff</th>
                     <th class="num">Present</th>
-                    <th class="num">Fees collected</th>
+                    <th class="num">Collection</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -726,7 +722,11 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
                           {{ row.presentRate }}%
                         </span>
                       </td>
-                      <td class="num">{{ formatMoney(row.feeCollectedMinor) }}</td>
+                      <td class="num">
+                        <span class="pw-rate-pill" [attr.data-tone]="presentTone(row.feeCollectionRate ?? 0)">
+                          {{ row.feeCollectionRate ?? 0 }}%
+                        </span>
+                      </td>
                     </tr>
                   }
                 </tbody>
@@ -803,6 +803,62 @@ export class OversightDashboardComponent implements OnInit {
 
   get generateReportLink() {
     return this.audience === 'government' ? '/gov/reports' : '/ngo/reports';
+  }
+
+  pipelineRows(board: OversightDashboard) {
+    const present = board.metrics.presentRate ?? 0;
+    const fees = board.metrics.feeCollectionRate ?? 0;
+    const exams = board.metrics.examResults ?? 0;
+    const locked = board.metrics.examLocked ?? 0;
+    const lockPct = exams ? Math.round((locked / exams) * 100) : 0;
+    return [
+      {
+        label: 'Attendance (present vs recorded)',
+        pct: present,
+        detail: `Present ${present}%`,
+        tone: present >= 90 ? '' : 'amber',
+      },
+      {
+        label: 'Fee collection (scoped rate)',
+        pct: fees,
+        detail: `${fees}% collected`,
+        tone: 'sky',
+      },
+      {
+        label: 'Exam results locked',
+        pct: lockPct,
+        detail: `${locked} of ${exams}`,
+        tone: 'violet',
+      },
+    ];
+  }
+
+  quickActions(): Array<{
+    label: string;
+    route: string;
+    tone: string;
+    icon: 'chart' | 'book' | 'building' | 'search' | 'people';
+  }> {
+    const home = this.audience === 'government' ? '/gov' : '/ngo';
+    const items: Array<{
+      label: string;
+      route: string;
+      tone: string;
+      icon: 'chart' | 'book' | 'building' | 'search' | 'people';
+    }> = [
+      { label: 'Generate report', route: this.generateReportLink, tone: 'green', icon: 'chart' },
+      { label: 'Dashboard', route: home, tone: 'sky', icon: 'building' },
+    ];
+    if (this.auth.hasPermission('platform.tenants.view')) {
+      items.push({ label: 'Schools', route: '/schools', tone: 'violet', icon: 'people' });
+    }
+    if (this.auth.hasPermission('platform.reports.view')) {
+      items.push({ label: 'Platform reports', route: '/reports', tone: 'amber', icon: 'book' });
+    }
+    if (this.auth.hasPermission('platform.audit.view')) {
+      items.push({ label: 'Audit', route: '/audit', tone: 'indigo', icon: 'search' });
+    }
+    return items.slice(0, 6);
   }
 
   canExport() {
@@ -911,6 +967,11 @@ export class OversightDashboardComponent implements OnInit {
       });
   }
 
+  governmentMapTitle() {
+    const state = this.orgs().find((org) => org.hierarchyRank === 20) ?? this.orgs()[0];
+    return state?.name ?? 'State';
+  }
+
   private jurisdictionLabel(code: string, fallback: string) {
     const labels: Record<string, string> = {
       'NG-ZA': 'Zamfara State',
@@ -950,20 +1011,6 @@ export class OversightDashboardComponent implements OnInit {
     return [...buckets.values()].sort((a, b) => b.students - a.students);
   }
 
-  feeCollectionPct(board: OversightDashboard) {
-    if (!board.metrics.feeInvoicedMinor) {
-      return 0;
-    }
-    return Math.round((board.metrics.feeCollectedMinor / board.metrics.feeInvoicedMinor) * 1000) / 10;
-  }
-
-  feeOutstanding(board: OversightDashboard) {
-    return (
-      board.metrics.feeOutstandingMinor ??
-      Math.max(board.metrics.feeInvoicedMinor - board.metrics.feeCollectedMinor, 0)
-    );
-  }
-
   presentTone(rate: number): 'good' | 'warn' | 'bad' | null {
     if (rate >= 85) {
       return 'good';
@@ -975,14 +1022,6 @@ export class OversightDashboardComponent implements OnInit {
       return 'bad';
     }
     return null;
-  }
-
-  formatMoney(amountMinor: number) {
-    return new Intl.NumberFormat('en-NG', {
-      style: 'currency',
-      currency: 'NGN',
-      maximumFractionDigits: 0,
-    }).format(amountMinor / 100);
   }
 
   private queryParams(format: 'json' | 'csv' = 'json') {

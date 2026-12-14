@@ -9,6 +9,8 @@ export interface AuthUser {
   email: string;
   displayName: string;
   permissions: string[];
+  accountKind?: 'guardian' | 'student';
+  admissionNumber?: string | null;
 }
 
 interface LoginResponse {
@@ -37,6 +39,7 @@ export class AuthService {
   readonly isAuthenticated = computed(
     () => !!this.tokenSignal() && !!this.userSignal() && !!this.tenantHostSignal(),
   );
+  readonly isStudent = computed(() => this.userSignal()?.accountKind === 'student');
 
   tenantHeaders(): HttpHeaders {
     const host = this.tenantHostSignal();
@@ -51,14 +54,23 @@ export class AuthService {
     return headers;
   }
 
-  async login(tenantHost: string, email: string, password: string): Promise<void> {
+  async loginAsGuardian(tenantHost: string, email: string, password: string): Promise<void> {
+    await this.login(tenantHost, { email, password });
+  }
+
+  async loginAsStudent(tenantHost: string, admissionNumber: string, password: string): Promise<void> {
+    await this.login(tenantHost, { admissionNumber, password });
+  }
+
+  private async login(
+    tenantHost: string,
+    body: { email?: string; admissionNumber?: string; password: string },
+  ): Promise<void> {
     const host = tenantHost.trim().toLowerCase();
     const response = await firstValueFrom(
-      this.http.post<LoginResponse>(
-        `${API_BASE}/family/auth/login`,
-        { email, password },
-        { headers: { 'X-Plentywise-Tenant-Host': host } },
-      ),
+      this.http.post<LoginResponse>(`${API_BASE}/family/auth/login`, body, {
+        headers: { 'X-Plentywise-Tenant-Host': host },
+      }),
     );
     sessionStorage.setItem(TENANT_HOST_KEY, host);
     this.tenantHostSignal.set(host);

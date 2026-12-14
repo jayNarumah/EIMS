@@ -26,6 +26,7 @@ import { ImpersonationService } from './impersonation.service';
 import { LandlordRegistryService } from './landlord-registry.service';
 import { ProvisioningService } from './provisioning.service';
 import { TenantLifecycleService } from './tenant-lifecycle.service';
+import { PolicyPackService } from '../entitlements/policy-pack.service';
 
 /** City fallbacks when a tenant has no geofence yet (Zamfara + common demo cities). */
 const CITY_COORDS: Record<string, { latitude: number; longitude: number }> = {
@@ -54,6 +55,7 @@ export class TenantsController {
     private readonly lifecycle: TenantLifecycleService,
     private readonly impersonation: ImpersonationService,
     private readonly branches: BranchService,
+    private readonly policyPacks: PolicyPackService,
   ) {}
 
   @Get()
@@ -152,13 +154,19 @@ export class TenantsController {
 
   @Put(':id/school-type')
   @RequirePermission(PermissionKeys.PLATFORM_TENANTS_LIFECYCLE)
-  async updateSchoolType(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+  async updateSchoolType(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: PlatformActor,
+  ) {
     const input = UpdateTenantSchoolTypeRequestSchema.parse(body);
     const existing = await this.registry.getTenant(id);
     if (!existing) {
       throw new NotFoundException('Tenant not found');
     }
-    return this.registry.updateSchoolType(id, input.schoolType);
+    const updated = await this.registry.updateSchoolType(id, input.schoolType);
+    await this.policyPacks.applyToTenant(id, input.schoolType, actor.id);
+    return updated;
   }
 
   @Post(':id/lifecycle')

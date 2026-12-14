@@ -36,7 +36,7 @@ describe('shouldRunDemoSeed', () => {
 describe('demo fixtures', () => {
   it('scopes demo data to Zamfara oversight hierarchy', () => {
     expect(DEMO_TENANT.slug).toBe('gusau-model');
-    expect(DEMO_TENANT.jurisdictionCode).toBe('NG-ZA');
+    expect(DEMO_TENANT.jurisdictionCode).toBe('NG-ZA-GUS');
     expect(DEMO_OVERSIGHT_ORGS.map((o) => o.code)).toEqual([
       'fmoe',
       'moe-zamfara',

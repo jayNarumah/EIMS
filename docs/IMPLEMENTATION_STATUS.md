@@ -1,42 +1,61 @@
 # Plentywise implementation status
 
-Updated: 2026-12-09  
-Baseline: `docs/IMPLEMENTATION_MASTER.md` v3.1  
+Updated: 2026-12-13 (Horizon A slice shipped)  
+Baseline: `docs/IMPLEMENTATION_MASTER.md` v3.2  
 Live tracker: `docs/FUNCTIONALITY_TRACKER.md`  
-Evidence: `docs/COMPLETION_REPORT.md`
+Evidence: `docs/COMPLETION_REPORT.md` (v3.1 cores; not Horizon B)
+
+Do not mark Phase 11–14 or Horizon A leftovers `done`. Tracker slice `done` is not master DoD.
 
 | Requirement ID | Phase | Status | Dependencies | Files | Test evidence | Open decisions |
 |---|---|---|---|---|---|---|
-| PHASE0-TOOLING | 0 | done | — | root `package.json`, pnpm workspace, apps/*, packages/* | lint/test/build | — |
+| PHASE0-TOOLING | 0 | done | — | root `package.json`, pnpm workspace, apps/* | lint/test/build | — |
 | PHASE0-INFRA | 0 | done | — | `infra/docker-compose.yml`, Dockerfiles | postgres/redis up | MinIO/Mail optional |
 | PHASE0-CI | 0 | done | PHASE0-TOOLING | `.github/workflows/ci.yml` | workflow present | — |
 | ADR-0001..0003 | 0 | done | — | `docs/ADR/*` | review | — |
 | INV-01 / R01 / RESTORE | 1 | done | PHASE0 | provisioning + isolation | PASS dual-tenant + restore | — |
 | INV-02 / R02 | 1 | done | INV-01 | host middleware / registry | PASS unknown host denied | — |
-| AUTH-01 / AUTH-03 | 2 | done | INV-02 | platform + staff auth | Smoke login | MFA deferred |
-| INV-03 / AUTH-02 | 2 | done for shipped | AUTH-01 | authz grants + guards | PASS grant + regression | — |
+| AUTH-01 / AUTH-03 | 2 | done | INV-02 | platform + staff auth | Smoke login | AUTH-E2E later |
+| INV-03 / AUTH-02 | 2 | done for shipped | AUTH-01 | authz grants + guards | PASS grant + regression | Custom role editor |
 | LAND-01..03 | 2 | done | AUTH-02 | lifecycle, entitlements, domains/SSL, impersonation | Unit + smoke | ACME needs public DNS |
-| INV-05 / SET-01/02 | 2 | partial | AUTH-02 | platform + tenant settings | Smoke | Deep inheritance UI later |
+| INV-05 / SET-01/02 | 2 | partial | AUTH-02 | platform + tenant settings | Smoke | SET-01b inheritance UI |
+| AUTH-04b / SEC-VAULT / WORK-01b / NAV-01 | 2/10 | not_started | AUTH-04 / P01 | — | — | Platform MFA, vault, grant-driven nav |
 | INV-04 / ORG-01 | 3 | done for shipped | LAND-03 | branches + scoped ops | Isolation tests | — |
-| ACAD-01 | 3 | partial | ORG-01 | V003+V008 academics/terms | Unit + builds | Result periods later |
-| STU-01 / HR-01 | 3 | partial | ACAD-01 | V004 students/HR | Isolation + smoke | Transfers/recruitment later |
-| ATT-01 | 4 | partial | RPT-01 | V008 geofence + Operations | Geofence unit | Policy polish |
-| ISL-01 | 4 | done | INV-07 | V009 hifz + Learning UI | Gate regression | — |
-| EXAM-01 / CBT-01 | 4/6 | done | INV-09 | V009 papers/sessions/attempts | Answer isolation + server deadline | Autosave polish later |
-| LMS-01 | 6 | done | EXAM-01 | V009 courses/assignments | API + Learning UI | External ERP later |
-| FEE-01 / EXP-01 | 5 | done | INV-11 | structures + claims + Paystack checkout | Maker-checker expense | — |
-| ACC-01 / PAY-01 / OPS-01 | 5–7 | partial | RPT-01 | journals/payroll payouts/inventory | Approve + live payout | Broader ops later |
-| FAM-01 | 6 | done | STU-01 | family portal fees/exams/attendance | Smoke + verify | — |
-| COM-01 | 7 | done | INV-15 | branded outbox | API + Learning UI | Live SMTP later |
-| GOV-01 / NGO-01 | 8 | done | INV-13 | Platform `/gov` `/ngo` + oversight reports | Landlord build | Actor↔org polish |
-| INT-01 | 8 | partial | GOV/NGO | privacy-preserving aggregates | Oversight reports | — |
-| RPT-01 / LAND-RPT | 9 | done | LAND-03 | V006 reporting engine | Unit + UIs | — |
-| OFF-01 | 10 | done | INV-10 | offline sync API | Finance rejection test | PWA client later |
+| ACAD-01 | 3 | partial | ORG-01 | V003+V008 academics/terms | Unit + builds | — |
+| STU-01 / HR-01 | 3 | partial | ACAD-01 | V004 students/HR | Isolation + smoke | — |
+| STU-02 / STU-03 | 3 | done for shipped | STU-01 | transfers + dual programme enroll | Isolation + Islamiyyah gate | — |
+| HR-02 | 3 | partial | HR-01 | vacancy/application/hire APIs | — | Vacancy UI later |
+| HR-03 | 3 | done for shipped | HR-01 | exit + session revoke | — | Extra isolation spec later |
+| ATT-01 | 4 | done for shipped | RPT-01 | geofence + Attendance workspace | Geofence + offline apply | — |
+| ISL-01 | 4 | done for shipped | INV-07 | V009 hifz + Learning UI | Gate regression | ISL-02 RTL later |
+| ISL-02 / EXAM-02 / CBT-02 / LMS-02 | 4/6 | not_started | ISL-01 / EXAM-01 / CBT-01 / LMS-01 | — | — | Depth leftovers |
+| EXAM-01 / CBT-01 | 4/6 | done for shipped | INV-09 | papers/sessions + report cards + family CBT | Answer isolation + server deadline | — |
+| LMS-01 | 6 | done for shipped | EXAM-01 | courses/assignments/submissions | API + family submit | — |
+| FEE-01 / EXP-01 | 5 | done | INV-11 | structures + claims + Paystack | Maker-checker expense | — |
+| ACC-01 / PAY-01 / OPS-01 | 5–7 | partial | RPT-01 | journals/payroll/inventory/transport | Approve + live payout | ACC-02 / PAY-02 |
+| OPS-02..06 | 7 | done for shipped | OPS-01 | hostel/clinic/library/procurement/website V025 | Capacity/loan/maker-checker | — |
+| FAM-01 | 6 | done for shipped | STU-01 | fees/exams/report cards/assignments/CBT | Smoke + verify | FAM-01b later |
+| COM-01 | 7 | done for shipped | INV-15 | branded SMTP outbox | API | COM-02..04 adapters |
+| COM-02..04 | 7 | done for shipped | COM-01 | channel adapters | Fail without live provider | Wire real SMS/WA/push later |
+| GOV-01 / NGO-01 | 8 | done for shipped | INV-13 | Platform `/gov` `/ngo` + reports | Landlord build | Actor↔org polish |
+| INT-01 | 8 | partial | GOV/NGO | privacy-preserving aggregates | Oversight reports | INT-02..06 Phase 12 |
+| RPT-01 / LAND-RPT | 9 | done for shipped | LAND-03 | reporting engine + PDF | Unit + UIs | RPT-02 Excel |
+| RPT-02 / INTG-01 | 9/10 | not_started | RPT-01 | — | — | Excel; EMIS |
+| OFF-01 | 10 | done for shipped | INV-10 | offline sync API | Finance rejection test | — |
 | DEP-01 | 10 | done | PHASE0 | API/worker/web Dockerfiles | Image defs present | Compose optional |
-| SEC-AUDIT | 10 | partial | RPT-01 | regression suite; unbacked payout path remains hard-deny | PASS security.regression | Redis rate limits |
-| WORK-01 | 2 | partial | P01 | retry-due + reports/run-due | Manual/poll | SSL/mail jobs later |
+| SEC-AUDIT | 10 | partial | RPT-01 | regression suite | PASS security.regression | Maintain on new IDs |
+| WORK-01 | 2 | partial | P01 | retry-due + reports/run-due | Manual/poll | WORK-01b |
 | INV-06 | 0/2 | done | — | three portals (Platform/school/family) | Angular builds | — |
 | INV-07..INV-16 | 4–10 | done for cores | — | See COMPLETION_REPORT | Regression + domain APIs | Provider integrations |
+| INV-17 | 11 | partial | GOV-01 | `/platform/public/branding` | Unit | Maps still use Zamfara geometry seed |
+| INV-18 | 12 | not_started | INT-01 | — | — | Intelligence packs |
+| GEO-01 | 11 | partial | GOV-01 | Zamfara tree parent/rank | Seed | Multi-state GEO-02..06 |
+| GEO-04 | 11 | partial | GEO-01 / INV-17 | branding + login chrome | Unit | Multi-state maps later |
+| GEO-02, GEO-03, GEO-05, GEO-06 | 11 | not_started | GEO-01 / INV-17 | — | — | Horizon B |
+| INT-02..06 | 12 | not_started | INT-01 / INV-18 | — | — | Horizon B |
+| TYP-01 / TYP-03 | 13 | done | SET-01 / LAND-03 | pack apply on provision + type change | Unit | Settings opt-in remains |
+| TYP-02 | 13 | partial | TYP-01 | tvet feature flag + enrolment gate | — | No separate TVET structure UI |
+| FLD-01..02 / FAM-02..04 | 14 | not_started | ATT-01 / FAM-01 / OPS-01 | — | — | Horizon B |
 | P01 | 1 | done | R01/R02 | landlord tenants UI | API tests + build | — |
 
 ## Commands
@@ -54,15 +73,13 @@ pnpm start:family      # http://localhost:4302
 ```
 
 Default local bootstrap (from `.env.example`):  
-- Platform (Zamfara): `moe@zamfara.edu.ng` / `ChangeMeNow!` (also Federal MoE, UBEC, ZSUBEB, LGEA emails; admin@plentywise.local for tenancy)  
+- Platform: jurisdiction-seeded agency logins (Zamfara reference seed: `moe@zamfara.edu.ng` / `ChangeMeNow!`; also Federal MoE, UBEC, ZSUBEB, LGEA; `admin@plentywise.local` for tenancy)  
 - School: hostname of provisioned tenant + `admin@{slug}.school.local` / `ChangeMeNow!`
 
 ## Phase gate notes
 
 - **Phase 0–1 gates:** met.
-- **Phase 2–3:** shipped for foundation domains; MFA/SSL/deep settings remain polish.
-- **Phase 4–8 cores:** Islamiyyah, exams/CBT/LMS, fees/expenses, gov/NGO, COM shipped E2E.
-- **Phase 9:** reporting done.
-- **Phase 10 cores:** offline sync validation + Dockerfiles; live providers/MFA remain.
+- **Phase 2–10:** cores shipped; Horizon A leftovers are explicit `not_started` / `partial` IDs in the tracker.
+- **Phase 11–14:** documentation only; not implemented.
 - Do not claim completion without re-running tests after significant changes.
-- Approximate master-domain coverage: **~75–80%** (foundation + domain cores; provider/polish gaps remain).
+- Approximate v3.1 domain coverage remains **~75–80%** of cores. v3.2 expansion coverage is **0%**.

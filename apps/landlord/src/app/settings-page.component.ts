@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { IconComponent, PageHeaderComponent, SkeletonComponent } from '@plentywise/ui';
+import { ConfirmService, IconComponent, PageHeaderComponent, SkeletonComponent } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
 
@@ -187,6 +187,7 @@ export class SettingsPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly fb = inject(FormBuilder);
   readonly auth = inject(AuthService);
+  private readonly confirm = inject(ConfirmService);
 
   readonly settings = signal<SettingValue[]>([]);
   readonly passkeys = signal<PasskeyCredential[]>([]);
@@ -254,7 +255,16 @@ export class SettingsPageComponent implements OnInit {
     }
   }
 
-  removePasskey(id: string) {
+  async removePasskey(id: string) {
+    const ok = await this.confirm.ask({
+      title: 'Remove passkey?',
+      message: 'This device will no longer be able to sign in with that passkey.',
+      confirmLabel: 'Remove passkey',
+      tone: 'danger',
+    });
+    if (!ok) {
+      return;
+    }
     this.saving.set(true);
     this.auth.removePasskey(id).subscribe({
       next: () => {

@@ -1,16 +1,25 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
 import {
+  ApproveReportCardsRequestSchema,
+  AutosaveCbtAttemptRequestSchema,
+  BulkRecordExamScoresRequestSchema,
   CreateCbtSessionRequestSchema,
   CreateExamPaperRequestSchema,
+  CreateExamResultPeriodRequestSchema,
   CreateHifzRecordRequestSchema,
-  AutosaveCbtAttemptRequestSchema,
   CreateLmsAssignmentRequestSchema,
   CreateLmsCourseRequestSchema,
+  GenerateReportCardsRequestSchema,
+  GradeLmsSubmissionRequestSchema,
   PublishExamPaperRequestSchema,
   RecordExamResultRequestSchema,
   StartCbtAttemptRequestSchema,
   SubmitCbtAttemptRequestSchema,
+  SubmitLmsAssignmentRequestSchema,
+  TransitionExamResultsRequestSchema,
+  UpsertAssessmentSchemeRequestSchema,
+  UpsertExamPaperWeightingRequestSchema,
 } from '@plentywise/contracts';
 import { RequirePermission } from '../auth/permissions.decorator';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
@@ -109,6 +118,89 @@ export class TenantLearningController {
       actor.id,
       actor.grants,
       RecordExamResultRequestSchema.parse(body),
+    );
+  }
+
+  @Post('exams/results/bulk')
+  @RequirePermission(PermissionKeys.EXAMS_RESULTS_MANAGE)
+  bulkResults(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.bulkRecordExamScores(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      BulkRecordExamScoresRequestSchema.parse(body),
+    );
+  }
+
+  @Get('exams/score-entry')
+  @RequirePermission(PermissionKeys.EXAMS_RESULTS_VIEW)
+  scoreEntry(
+    @CurrentStaff() actor: StaffActor,
+    @Query('paperId') paperId?: string,
+    @Query('classId') classId?: string,
+    @Query('periodId') periodId?: string,
+  ) {
+    if (!paperId || !classId) {
+      return { paper: null, scheme: null, students: [] };
+    }
+    return this.learning.scoreEntryRoster(getRequestTenant()!.tenantId, actor.grants, {
+      paperId,
+      classId,
+      periodId,
+    });
+  }
+
+  @Post('exams/results/submit')
+  @RequirePermission(PermissionKeys.EXAMS_RESULTS_MANAGE)
+  submitResults(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.submitExamResults(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      TransitionExamResultsRequestSchema.parse(body),
+    );
+  }
+
+  @Post('exams/results/approve')
+  @RequirePermission(PermissionKeys.EXAMS_RESULTS_APPROVE)
+  approveResults(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.approveExamResults(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      TransitionExamResultsRequestSchema.parse(body),
+    );
+  }
+
+  @Post('exams/results/reject')
+  @RequirePermission(PermissionKeys.EXAMS_RESULTS_APPROVE)
+  rejectResults(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.rejectExamResults(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      TransitionExamResultsRequestSchema.parse(body),
+    );
+  }
+
+  @Get('exams/schemes')
+  @RequirePermission(PermissionKeys.EXAMS_SCHEMES_VIEW)
+  listSchemes(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.learning.listAssessmentSchemes(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('exams/schemes')
+  @RequirePermission(PermissionKeys.EXAMS_SCHEMES_MANAGE)
+  upsertScheme(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.upsertAssessmentScheme(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      UpsertAssessmentSchemeRequestSchema.parse(body),
     );
   }
 
@@ -214,6 +306,111 @@ export class TenantLearningController {
       actor.id,
       actor.grants,
       CreateLmsAssignmentRequestSchema.parse(body),
+    );
+  }
+
+  @Get('exams/periods')
+  @RequirePermission(PermissionKeys.EXAMS_REPORT_CARDS_VIEW)
+  listPeriods(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.learning.listResultPeriods(getRequestTenant()!.tenantId, actor.grants, branchId);
+  }
+
+  @Post('exams/periods')
+  @RequirePermission(PermissionKeys.EXAMS_REPORT_CARDS_MANAGE)
+  createPeriod(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.createResultPeriod(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateExamResultPeriodRequestSchema.parse(body),
+    );
+  }
+
+  @Post('exams/weightings')
+  @RequirePermission(PermissionKeys.EXAMS_REPORT_CARDS_MANAGE)
+  upsertWeighting(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.upsertPaperWeighting(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      UpsertExamPaperWeightingRequestSchema.parse(body),
+    );
+  }
+
+  @Post('exams/report-cards/generate')
+  @RequirePermission(PermissionKeys.EXAMS_REPORT_CARDS_MANAGE)
+  generateCards(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.generateReportCards(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      GenerateReportCardsRequestSchema.parse(body),
+    );
+  }
+
+  @Get('exams/report-cards')
+  @RequirePermission(PermissionKeys.EXAMS_REPORT_CARDS_VIEW)
+  listCards(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+    @Query('periodId') periodId?: string,
+    @Query('studentId') studentId?: string,
+  ) {
+    return this.learning.listReportCards(getRequestTenant()!.tenantId, actor.grants, {
+      branchId,
+      periodId,
+      studentId,
+    });
+  }
+
+  @Post('exams/report-cards/approve')
+  @RequirePermission(PermissionKeys.EXAMS_RESULTS_APPROVE)
+  approveCards(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.approveReportCards(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      ApproveReportCardsRequestSchema.parse(body),
+    );
+  }
+
+  @Get('lms/submissions')
+  @RequirePermission(PermissionKeys.LMS_SUBMISSIONS_VIEW)
+  listSubmissions(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+    @Query('assignmentId') assignmentId?: string,
+  ) {
+    return this.learning.listLmsSubmissions(getRequestTenant()!.tenantId, actor.grants, {
+      branchId,
+      assignmentId,
+    });
+  }
+
+  @Post('lms/submissions')
+  @RequirePermission(PermissionKeys.LMS_COURSES_MANAGE)
+  staffSubmit(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.submitLmsAssignment(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      SubmitLmsAssignmentRequestSchema.parse(body),
+    );
+  }
+
+  @Post('lms/submissions/:id/grade')
+  @RequirePermission(PermissionKeys.LMS_SUBMISSIONS_MANAGE)
+  gradeSubmission(
+    @CurrentStaff() actor: StaffActor,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.learning.gradeLmsSubmission(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      id,
+      GradeLmsSubmissionRequestSchema.parse(body),
     );
   }
 }

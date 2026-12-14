@@ -46,7 +46,7 @@ export class StaffAuthService {
     password: string,
     meta?: { ip?: string; userAgent?: string },
   ): Promise<LoginResponse> {
-    this.rateLimit.assertWithinLimit(
+    await     await this.rateLimit.assertWithinLimit(
       `staff-login:${tenantId}:${meta?.ip ?? 'unknown'}:${email.trim().toLowerCase()}`,
       Number(process.env.LOGIN_RATE_LIMIT_PER_MINUTE ?? 20),
     );

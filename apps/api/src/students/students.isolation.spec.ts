@@ -9,10 +9,15 @@ describe('StudentsService branch isolation', () => {
   };
   const tenantRuntime = { getDataSource: jest.fn() };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  const gates = {
+    assertIslamiyyahEnabled: jest.fn().mockResolvedValue(undefined),
+    assertTvetEnabled: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new StudentsService(
     tenantRuntime as never,
     entitlements as never,
     audit as never,
+    gates as never,
   );
 
   beforeEach(() => jest.clearAllMocks());
@@ -31,6 +36,8 @@ describe('StudentsService branch isolation', () => {
         firstName: 'Ada',
         lastName: 'Lovelace',
         gender: 'female',
+        nationality: 'Nigerian',
+        hasDisability: false,
         guardian: { fullName: 'Parent One', relationship: 'mother' },
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
@@ -51,5 +58,25 @@ describe('StudentsService branch isolation', () => {
     const [sql, params] = query.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('home_branch_id = ANY');
     expect(params[0]).toEqual(['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa']);
+  });
+
+  it('denies transfer when destination branch is outside grants', async () => {
+    const from = '11111111-1111-1111-1111-111111111111';
+    const to = '22222222-2222-2222-2222-222222222222';
+    const grants: GrantTuple[] = [
+      {
+        permission: PermissionKeys.STUDENTS_RECORDS_MANAGE,
+        scopeType: 'branch',
+        scopeId: from,
+      },
+    ];
+    const query = jest.fn().mockResolvedValue([{ id: 'stu', home_branch_id: from, status: 'active' }]);
+    tenantRuntime.getDataSource.mockResolvedValue({ query });
+    await expect(
+      service.transferStudent('t1', 'actor', grants, 'stu', {
+        toBranchId: to,
+        toClassId: '33333333-3333-3333-3333-333333333333',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });

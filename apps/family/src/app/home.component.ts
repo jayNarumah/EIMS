@@ -1,9 +1,19 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute, Router, RouterLink, RouterLinkActive } from '@angular/router';
-import { FrameComponent, IconComponent, PageHeaderComponent, SkeletonComponent } from '@plentywise/ui';
+import { ActivatedRoute, Router } from '@angular/router';
+import {
+  BrandingService,
+  ConfirmHostComponent,
+  ConfirmService,
+  FrameComponent,
+  IconComponent,
+  PageHeaderComponent,
+  PaystackCheckoutService,
+  SkeletonComponent,
+} from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
+import { TenantBrandingLoader } from './tenant-branding.loader';
 
 interface FamilyChild {
   studentId: string;
@@ -22,6 +32,21 @@ interface FeeInvoice {
   currency?: string;
   status: string;
   issuedOn: string;
+}
+
+interface FamilyOpenFee {
+  id: string;
+  studentId: string;
+  studentName: string;
+  admissionNumber: string;
+  invoiceNumber: string;
+  description: string;
+  amountMinor: number;
+  outstandingMinor: number;
+  currency: string;
+  status: string;
+  allowPartial: boolean;
+  minPaymentMinor: number;
 }
 
 interface AttendanceEvent {
@@ -47,37 +72,268 @@ interface ExamResult {
   gradedAt: string;
 }
 
+interface FamilyReportCard {
+  id: string;
+  periodName: string;
+  averagePercent: number;
+  gradeLabel: string;
+  issuedAt: string;
+}
+
+interface FamilyAssignment {
+  id: string;
+  title: string;
+  courseTitle: string;
+  dueAt: string | null;
+  submissionId: string | null;
+  submissionStatus: string | null;
+  scoreMarks: number | null;
+}
+
+interface FamilyCbtSession {
+  id: string;
+  paperTitle: string;
+  closesAt: string;
+  durationMinutes: number;
+  attemptId: string | null;
+  submitted: boolean;
+  paper?: {
+    questions: Array<{ id: string; prompt: string; marks: number }>;
+  };
+}
+
+type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
+
 @Component({
   selector: 'pw-home',
   standalone: true,
-  imports: [FrameComponent, IconComponent, PageHeaderComponent, SkeletonComponent, RouterLink, RouterLinkActive],
+  imports: [
+    FrameComponent,
+    IconComponent,
+    PageHeaderComponent,
+    SkeletonComponent,
+    ConfirmHostComponent,
+  ],
+  styles: [
+    `
+      .pw-family-tabs {
+        margin: 0 0 1rem;
+      }
+      .pw-family-layout {
+        display: grid;
+        grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr);
+        gap: 1rem;
+        align-items: start;
+      }
+      @media (max-width: 900px) {
+        .pw-family-layout {
+          grid-template-columns: 1fr;
+        }
+      }
+      .pw-family-layout > .pw-page-stack {
+        display: grid;
+        gap: 1rem;
+      }
+      .pw-child-rail {
+        display: grid;
+        gap: 0.75rem;
+      }
+      .pw-child-card {
+        appearance: none;
+        width: 100%;
+        text-align: left;
+        border: 1px solid color-mix(in srgb, var(--pw-separator) 92%, #cdd5c8);
+        background: var(--pw-elevated);
+        border-radius: var(--pw-radius-panel);
+        padding: 0.95rem 1.05rem;
+        cursor: pointer;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0.85rem;
+        align-items: center;
+        box-shadow: var(--pw-shadow);
+        transition:
+          border-color 180ms var(--pw-ease),
+          box-shadow 180ms var(--pw-ease);
+      }
+      .pw-child-card:hover {
+        border-color: color-mix(in srgb, var(--pw-accent) 24%, var(--pw-separator));
+        box-shadow:
+          0 1px 3px rgba(15, 23, 42, 0.05),
+          0 14px 28px -16px rgba(15, 23, 42, 0.16);
+      }
+      .pw-child-card.is-selected {
+        border-color: color-mix(in srgb, var(--pw-accent) 40%, var(--pw-separator));
+        background: color-mix(in srgb, var(--pw-accent-soft) 45%, var(--pw-elevated));
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--pw-accent) 12%, transparent);
+      }
+      .pw-child-card:focus-visible {
+        outline: none;
+        box-shadow: var(--pw-ring);
+      }
+      .pw-child-avatar {
+        width: 2.85rem;
+        height: 2.85rem;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        font-size: 0.85rem;
+        color: var(--pw-accent-deep);
+        background: color-mix(in srgb, var(--pw-accent-soft) 88%, #fff);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pw-accent) 12%, transparent);
+      }
+      .pw-child-card strong {
+        display: block;
+        font-size: 0.95rem;
+        color: var(--pw-label);
+      }
+      .pw-child-card span {
+        display: block;
+        margin-top: 0.15rem;
+        font-size: 0.75rem;
+        color: var(--pw-secondary);
+      }
+      .pw-family-layout .pw-kpi-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      @media (max-width: 720px) {
+        .pw-family-layout .pw-kpi-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      button.pw-kpi {
+        appearance: none;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        width: 100%;
+        color: inherit;
+      }
+      .pw-notice-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 0.65rem;
+      }
+      .pw-notice-list li {
+        padding: 0.85rem 0.9rem;
+        border-radius: 0.8rem;
+        background: var(--pw-fill);
+        border: 1px solid transparent;
+      }
+      .pw-notice-list strong {
+        display: block;
+        margin-bottom: 0.25rem;
+      }
+      .pw-notice-list span {
+        display: block;
+        color: var(--pw-secondary);
+        font-size: 0.84rem;
+        line-height: 1.45;
+      }
+      .pw-notice-list em {
+        display: block;
+        margin-top: 0.45rem;
+        font-style: normal;
+        font-size: 0.72rem;
+        color: var(--pw-tertiary);
+      }
+      .pw-score {
+        font-variant-numeric: tabular-nums;
+        font-weight: 650;
+      }
+      .pw-group-pay-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 0.55rem;
+      }
+      .pw-group-pay-row {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 0.65rem;
+        align-items: start;
+        padding: 0.75rem 0.85rem;
+        border-radius: 0.75rem;
+        border: 1px solid var(--pw-separator);
+        background: var(--pw-fill);
+      }
+      .pw-group-pay-row input[type='checkbox'] {
+        margin-top: 0.2rem;
+        width: 1rem;
+        height: 1rem;
+      }
+      .pw-group-pay-row strong {
+        display: block;
+        font-size: 0.88rem;
+      }
+      .pw-group-pay-row span {
+        display: block;
+        margin-top: 0.15rem;
+        font-size: 0.78rem;
+        color: var(--pw-secondary);
+      }
+      .pw-group-pay-actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.65rem;
+        align-items: end;
+        margin-top: 0.85rem;
+      }
+      @media (max-width: 640px) {
+        .pw-group-pay-actions {
+          grid-template-columns: 1fr;
+        }
+      }
+    `,
+  ],
   template: `
-    <pw-frame product="Plentywise" workspace="Family">
+    <pw-confirm-host />
+    <pw-frame
+      [product]="branding.branding().shortName"
+      workspace="Family"
+      [markSrc]="branding.branding().logoMarkUrl"
+    >
       <nav pwNav aria-label="Primary">
         <a
-          routerLink="/"
-          routerLinkActive="is-active"
-          [routerLinkActiveOptions]="{ exact: true }"
           class="pw-nav-item"
           data-tooltip="Home"
-          (click)="focusSection('children')"
+          href="#"
+          [class.is-active]="tab() === 'home'"
+          (click)="setTab('home', $event)"
         >
           <pw-icon name="home" />
           <span>Home</span>
         </a>
-        <a class="pw-nav-item" data-tooltip="Fees" href="#family-fees" (click)="focusSection('fees', $event)">
+        <a
+          class="pw-nav-item"
+          data-tooltip="Fees"
+          href="#"
+          [class.is-active]="tab() === 'fees'"
+          (click)="setTab('fees', $event)"
+        >
           <pw-icon name="card" />
           <span>Fees</span>
         </a>
-        <a class="pw-nav-item" data-tooltip="Exams" href="#family-exams" (click)="focusSection('exams', $event)">
+        <a
+          class="pw-nav-item"
+          data-tooltip="Exams"
+          href="#"
+          [class.is-active]="tab() === 'exams'"
+          (click)="setTab('exams', $event)"
+        >
           <pw-icon name="book" />
           <span>Exams</span>
         </a>
         <a
           class="pw-nav-item"
           data-tooltip="Attendance"
-          href="#family-attendance"
-          (click)="focusSection('attendance', $event)"
+          href="#"
+          [class.is-active]="tab() === 'attendance'"
+          (click)="setTab('attendance', $event)"
         >
           <pw-icon name="people" />
           <span>Attendance</span>
@@ -85,8 +341,9 @@ interface ExamResult {
         <a
           class="pw-nav-item"
           data-tooltip="Notices"
-          href="#family-notices"
-          (click)="focusSection('notices', $event)"
+          href="#"
+          [class.is-active]="tab() === 'notices'"
+          (click)="setTab('notices', $event)"
         >
           <pw-icon name="bell" />
           <span>Notices</span>
@@ -96,7 +353,7 @@ interface ExamResult {
         <span class="pw-topbar-avatar" aria-hidden="true">{{ initials }}</span>
         <div class="pw-topbar-meta">
           <strong>{{ auth.user()?.displayName || 'Signed in' }}</strong>
-          <span>{{ auth.tenantHost() }}</span>
+          <span>{{ accountHint }}</span>
         </div>
         <button type="button" class="pw-topbar-action" (click)="logout()" aria-label="Sign out" title="Sign out">
           <pw-icon name="lock" />
@@ -104,283 +361,622 @@ interface ExamResult {
       </div>
 
       <div class="pw-page">
-      <pw-page-header
-        [crumbs]="[{ label: 'Home' }]"
-        [title]="greeting"
-        [subtitle]="'Verified children, fees, attendance, exam results, and school notices. · ' + todayLabel"
-      />
-
-      @if (!loading()) {
-        <section class="pw-metrics" aria-label="Family summary">
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="people" /></span>
-            <span class="pw-metric-label">Children</span>
-            <strong class="pw-metric-value">{{ children().length }}</strong>
-            <span class="pw-metric-hint">Verified on this account</span>
-          </article>
-          <article class="pw-metric" data-tone="mint">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="card" /></span>
-            <span class="pw-metric-label">Open fees</span>
-            <strong class="pw-metric-value">{{ selected() ? outstandingCount() : '—' }}</strong>
-            <span class="pw-metric-hint">
-              @if (selected()) {
-                Unpaid invoices for {{ selected()!.firstName }}
-              } @else {
-                Select a child to view fees
-              }
-            </span>
-          </article>
-          <article class="pw-metric" data-tone="blue">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-            <span class="pw-metric-label">Attendance</span>
-            <strong class="pw-metric-value">{{ selected() && attendance().length ? familyAttendanceRate() + '%' : '—' }}</strong>
-            <span class="pw-metric-hint">
-              @if (selected() && attendance().length) {
-                {{ attendance().length }} events recorded
-              } @else {
-                Presence for selected child
-              }
-            </span>
-          </article>
-        </section>
-      }
-
-      @if (error()) {
-        <p class="pw-banner" role="alert">{{ error() }}</p>
-      }
-      @if (paymentNotice()) {
-        <p class="pw-banner" role="status">{{ paymentNotice() }}</p>
-      }
-
-      <div class="pw-workspace">
-        <section class="pw-group pw-glass" [attr.aria-busy]="loading()">
-          <header class="pw-group-head">
-            <h2>Children</h2>
-            @if (!loading()) {
-              <p>{{ children().length }}</p>
+        <section class="pw-portal-hero" aria-label="Welcome">
+          <div class="pw-portal-hero-copy">
+            <p class="pw-portal-hero-kicker">
+              {{ auth.isStudent() ? 'Student portal' : 'Family portal' }} ·
+              {{ branding.branding().shortName }}
+            </p>
+            <h1>{{ tabTitle }}</h1>
+            <p>{{ tabSubtitle }}</p>
+          </div>
+          <div class="pw-portal-hero-meta">
+            <span class="pw-portal-chip">{{ todayLabel }}</span>
+            @if (auth.isStudent() && auth.user()?.admissionNumber) {
+              <span class="pw-portal-chip">Adm. {{ auth.user()!.admissionNumber }}</span>
+            } @else if (children().length) {
+              <span class="pw-portal-chip">
+                {{ children().length }} linked {{ children().length === 1 ? 'child' : 'children' }}
+              </span>
             }
-          </header>
-          @if (loading()) {
-            <pw-skeleton preset="list" [rows]="4" />
-          } @else {
-            <div class="pw-table-wrap">
-              <table class="pw-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Admission</th>
-                    <th>Relationship</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
+          </div>
+        </section>
+
+        @if (error()) {
+          <p class="pw-banner" role="alert">{{ error() }}</p>
+        }
+        @if (paymentNotice()) {
+          <p class="pw-banner" role="status">{{ paymentNotice() }}</p>
+        }
+
+        <nav class="pw-tabs pw-family-tabs" role="tablist" aria-label="Family sections">
+          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'home'" [attr.aria-selected]="tab() === 'home'" (click)="setTab('home')">
+            Home
+          </button>
+          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'fees'" [attr.aria-selected]="tab() === 'fees'" (click)="setTab('fees')">
+            Fees
+          </button>
+          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'exams'" [attr.aria-selected]="tab() === 'exams'" (click)="setTab('exams')">
+            Exams
+          </button>
+          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'attendance'" [attr.aria-selected]="tab() === 'attendance'" (click)="setTab('attendance')">
+            Attendance
+          </button>
+          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'notices'" [attr.aria-selected]="tab() === 'notices'" (click)="setTab('notices')">
+            Notices
+          </button>
+        </nav>
+
+        <div class="pw-family-layout" [attr.aria-busy]="loading()">
+          <aside class="pw-child-rail" aria-label="Linked profiles">
+            <section class="pw-panel">
+              <header class="pw-panel-head">
+                <div>
+                  <h2>Profiles</h2>
+                  <p>{{ auth.isStudent() ? 'Your linked student record' : 'Choose a child to review' }}</p>
+                </div>
+              </header>
+              @if (loading()) {
+                <pw-skeleton preset="list" [rows]="3" />
+              } @else {
+                <div class="pw-child-rail">
                   @for (child of children(); track child.studentId) {
-                    <tr
-                      class="is-clickable"
+                    <button
+                      type="button"
+                      class="pw-child-card"
                       [class.is-selected]="selected()?.studentId === child.studentId"
                       (click)="selectChild(child)"
                     >
-                      <td>
-                        <div class="pw-cell-stack">
-                          <strong>{{ child.firstName }} {{ child.lastName }}</strong>
-                        </div>
-                      </td>
-                      <td>{{ child.admissionNumber }}</td>
-                      <td>{{ child.relationship }}</td>
-                      <td>
-                        <span class="pw-pill" [attr.data-tone]="child.status === 'active' ? 'positive' : null">
-                          {{ child.status }}
-                        </span>
-                      </td>
-                    </tr>
+                      <span class="pw-child-avatar" aria-hidden="true">
+                        {{ (child.firstName[0] || '') + (child.lastName[0] || '') }}
+                      </span>
+                      <span>
+                        <strong>{{ child.firstName }} {{ child.lastName }}</strong>
+                        <span>{{ child.admissionNumber }} · {{ child.relationship }}</span>
+                      </span>
+                    </button>
                   } @empty {
-                    <tr>
-                      <td colspan="4" class="pw-table-empty">
-                        No verified children yet. Ask the school to grant family access.
-                      </td>
-                    </tr>
+                    <div class="pw-empty">
+                      <strong>No linked profiles</strong>
+                      <p>Ask the school front desk to grant family access.</p>
+                    </div>
                   }
-                </tbody>
-              </table>
-            </div>
-          }
-        </section>
-
-        <div class="pw-page-stack">
-          @if (selected(); as child) {
-            <section class="pw-profile-strip" aria-label="Selected child">
-              <div class="pw-detail-avatar" aria-hidden="true">
-                {{ (child.firstName[0] || '') + (child.lastName[0] || '') }}
-              </div>
-              <div class="pw-profile-meta">
-                <strong>{{ child.firstName }} {{ child.lastName }}</strong>
-                <span>Adm. No: {{ child.admissionNumber }} · {{ child.relationship }}</span>
-              </div>
-              <div class="pw-profile-side">
-                <span class="pw-pill" [attr.data-tone]="child.status === 'active' ? 'positive' : null">
-                  {{ child.status }}
-                </span>
-              </div>
+                </div>
+              }
             </section>
+          </aside>
 
-            <section class="pw-group pw-glass" id="family-fees">
-              <header class="pw-group-head">
-                <h2>Fees</h2>
-                <p>{{ outstandingCount() }} open</p>
-              </header>
-              <div class="pw-table-wrap">
-                <table class="pw-table">
-                  <thead>
-                    <tr>
-                      <th>Invoice</th>
-                      <th>Amount</th>
-                      <th>Issued</th>
-                      <th>Status</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    @for (fee of fees(); track fee.id) {
-                      <tr>
-                        <td>
-                          <div class="pw-cell-stack">
-                            <strong>{{ fee.invoiceNumber }}</strong>
-                            <span>{{ fee.description }}</span>
-                          </div>
-                        </td>
-                        <td>{{ formatMoney(fee.amountMinor, fee.currency) }}</td>
-                        <td>{{ formatDate(fee.issuedOn, false) }}</td>
-                        <td>
-                          <span class="pw-pill" [attr.data-tone]="fee.status === 'paid' ? 'positive' : null">
-                            {{ statusLabel(fee.status) }}
-                          </span>
-                        </td>
-                        <td>
-                          @if (fee.status !== 'paid' && fee.status !== 'void') {
-                            <button
-                              type="button"
-                              class="pw-button pw-button-secondary"
-                              [disabled]="busy()"
-                              (click)="payFee(fee)"
-                            >
-                              {{ busy() ? 'Starting…' : 'Pay online' }}
-                            </button>
+          <div class="pw-page-stack" role="tabpanel">
+            @if (tab() === 'home') {
+              @if (!loading()) {
+                <section class="pw-kpi-grid" aria-label="Family summary">
+                  <article class="pw-kpi" data-tone="green">
+                    <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
+                    <div class="pw-kpi-copy">
+                      <span>{{ auth.isStudent() ? 'Profile' : 'Children' }}</span>
+                      <strong>{{ children().length }}</strong>
+                      <em>{{ auth.isStudent() ? 'Your school record' : 'Verified on this account' }}</em>
+                    </div>
+                  </article>
+                  <button type="button" class="pw-kpi" data-tone="amber" (click)="setTab('fees')">
+                    <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="card" /></span>
+                    <div class="pw-kpi-copy">
+                      <span>Open fees</span>
+                      <strong>{{ selected() ? outstandingCount() : '—' }}</strong>
+                      <em>
+                        @if (selected()) {
+                          Unpaid for {{ selected()!.firstName }}
+                        } @else {
+                          Select a profile
+                        }
+                      </em>
+                    </div>
+                  </button>
+                  <button type="button" class="pw-kpi" data-tone="violet" (click)="setTab('attendance')">
+                    <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+                    <div class="pw-kpi-copy">
+                      <span>Attendance</span>
+                      <strong>
+                        {{ selected() && attendance().length ? familyAttendanceRate() + '%' : '—' }}
+                      </strong>
+                      <em>
+                        @if (selected() && attendance().length) {
+                          {{ attendance().length }} events
+                        } @else {
+                          Presence rate
+                        }
+                      </em>
+                    </div>
+                  </button>
+                </section>
+              }
+
+              @if (selected(); as child) {
+                <section class="pw-profile-strip" aria-label="Selected profile">
+                  <div class="pw-detail-avatar" aria-hidden="true">
+                    {{ (child.firstName[0] || '') + (child.lastName[0] || '') }}
+                  </div>
+                  <div class="pw-profile-meta">
+                    <strong>{{ child.firstName }} {{ child.lastName }}</strong>
+                    <span>{{ child.admissionNumber }} · {{ child.relationship }}</span>
+                  </div>
+                  <div class="pw-profile-side">
+                    <span class="pw-pill" [attr.data-tone]="child.status === 'active' ? 'positive' : null">
+                      {{ child.status }}
+                    </span>
+                  </div>
+                </section>
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>Quick links</h2>
+                      <p>Jump to the area you need for {{ child.firstName }}</p>
+                    </div>
+                  </header>
+                  <div class="pw-actions">
+                    <button type="button" class="pw-button pw-button-secondary" (click)="setTab('fees')">Fees</button>
+                    <button type="button" class="pw-button pw-button-secondary" (click)="setTab('exams')">Exams</button>
+                    <button type="button" class="pw-button pw-button-secondary" (click)="setTab('attendance')">Attendance</button>
+                    <button type="button" class="pw-button pw-button-secondary" (click)="setTab('notices')">Notices</button>
+                  </div>
+                </section>
+              } @else if (!loading()) {
+                <section class="pw-panel">
+                  <div class="pw-empty">
+                    <strong>Select a profile</strong>
+                    <p>Fees, learning, and attendance open once a child is selected.</p>
+                  </div>
+                </section>
+              }
+            }
+
+            @if (tab() === 'fees') {
+              @if (!auth.isStudent()) {
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>Pay for multiple children</h2>
+                      <p>Select open invoices and pay in one checkout</p>
+                    </div>
+                    <p>{{ openFees().length }} open</p>
+                  </header>
+                  @if (openFees().length) {
+                    <ul class="pw-group-pay-list">
+                      @for (fee of openFees(); track fee.id) {
+                        <li>
+                          <label class="pw-group-pay-row">
+                            <input
+                              type="checkbox"
+                              [checked]="selectedOpenFeeIds().has(fee.id)"
+                              (change)="toggleOpenFeeSelection(fee.id, $any($event.target).checked)"
+                            />
+                            <span>
+                              <strong>{{ fee.studentName }} · {{ fee.invoiceNumber }}</strong>
+                              <span>
+                                {{ fee.description }} · Outstanding
+                                {{ formatMoney(fee.outstandingMinor, fee.currency) }}
+                              </span>
+                            </span>
+                          </label>
+                        </li>
+                      }
+                    </ul>
+                    <div class="pw-group-pay-actions">
+                      <label class="pw-field" style="margin: 0">
+                        <span>Payment amount</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          [value]="groupPayAmountMajor()"
+                          (input)="onGroupPayAmountInput($any($event.target).value)"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        class="pw-button pw-button-primary"
+                        [disabled]="busy() || !selectedOpenFeeIds().size"
+                        (click)="paySelectedOpenFees()"
+                      >
+                        {{ busy() ? 'Starting…' : 'Pay selected' }}
+                      </button>
+                    </div>
+                  } @else {
+                    <div class="pw-empty">
+                      <strong>No open invoices</strong>
+                      <p>Linked children with outstanding fees will appear here.</p>
+                    </div>
+                  }
+                </section>
+              }
+
+              @if (selected(); as child) {
+                <section class="pw-profile-strip" aria-label="Selected profile">
+                  <div class="pw-detail-avatar" aria-hidden="true">
+                    {{ (child.firstName[0] || '') + (child.lastName[0] || '') }}
+                  </div>
+                  <div class="pw-profile-meta">
+                    <strong>{{ child.firstName }} {{ child.lastName }}</strong>
+                    <span>{{ child.admissionNumber }} · {{ child.relationship }}</span>
+                  </div>
+                  <div class="pw-profile-side">
+                    <span class="pw-pill" [attr.data-tone]="child.status === 'active' ? 'positive' : null">
+                      {{ child.status }}
+                    </span>
+                  </div>
+                </section>
+
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>Fees</h2>
+                      <p>Invoices and online payment</p>
+                    </div>
+                    <p>{{ outstandingCount() }} open</p>
+                  </header>
+                  <div class="pw-table-wrap">
+                    <table class="pw-table">
+                      <thead>
+                        <tr>
+                          <th>Invoice</th>
+                          <th>Amount</th>
+                          <th>Issued</th>
+                          <th>Status</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (fee of fees(); track fee.id) {
+                          <tr>
+                            <td>
+                              <div class="pw-cell-stack">
+                                <strong>{{ fee.invoiceNumber }}</strong>
+                                <span>{{ fee.description }}</span>
+                              </div>
+                            </td>
+                            <td>{{ formatMoney(fee.amountMinor, fee.currency) }}</td>
+                            <td>{{ formatDate(fee.issuedOn, false) }}</td>
+                            <td>
+                              <span class="pw-pill" [attr.data-tone]="fee.status === 'paid' ? 'positive' : null">
+                                {{ statusLabel(fee.status) }}
+                              </span>
+                            </td>
+                            <td>
+                              @if (fee.status !== 'paid' && fee.status !== 'void') {
+                                <button
+                                  type="button"
+                                  class="pw-button pw-button-secondary"
+                                  [disabled]="busy()"
+                                  (click)="payFee(fee)"
+                                >
+                                  {{ busy() ? 'Starting…' : 'Pay online' }}
+                                </button>
+                              }
+                            </td>
+                          </tr>
+                        } @empty {
+                          <tr><td colspan="5" class="pw-table-empty">No fee invoices yet.</td></tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              } @else if (!loading()) {
+                <section class="pw-panel">
+                  <div class="pw-empty">
+                    <strong>Select a profile</strong>
+                    <p>Choose a child on the left to view their fee invoices.</p>
+                  </div>
+                </section>
+              }
+            }
+
+            @if (tab() === 'exams') {
+              @if (selected(); as child) {
+                <section class="pw-profile-strip" aria-label="Selected profile">
+                  <div class="pw-detail-avatar" aria-hidden="true">
+                    {{ (child.firstName[0] || '') + (child.lastName[0] || '') }}
+                  </div>
+                  <div class="pw-profile-meta">
+                    <strong>{{ child.firstName }} {{ child.lastName }}</strong>
+                    <span>{{ child.admissionNumber }} · {{ child.relationship }}</span>
+                  </div>
+                  <div class="pw-profile-side">
+                    <span class="pw-pill" [attr.data-tone]="child.status === 'active' ? 'positive' : null">
+                      {{ child.status }}
+                    </span>
+                  </div>
+                </section>
+
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>Exam results</h2>
+                      <p>Published and provisional scores</p>
+                    </div>
+                  </header>
+                  <div class="pw-table-wrap">
+                    <table class="pw-table">
+                      <thead>
+                        <tr>
+                          <th>Paper</th>
+                          <th>Score</th>
+                          <th>Graded</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (exam of exams(); track exam.id) {
+                          <tr>
+                            <td>{{ exam.paperTitle }}</td>
+                            <td class="pw-score">
+                              {{ exam.scoreMarks }} / {{ exam.totalMarks }}
+                              ({{ percent(exam.scoreMarks, exam.totalMarks) }}%)
+                            </td>
+                            <td>{{ formatDate(exam.gradedAt) }}</td>
+                            <td>
+                              <span class="pw-pill" [attr.data-tone]="exam.locked ? 'positive' : 'warning'">
+                                {{ exam.locked ? 'Locked' : 'Provisional' }}
+                              </span>
+                            </td>
+                          </tr>
+                        } @empty {
+                          <tr><td colspan="4" class="pw-table-empty">No exam results yet.</td></tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>Report cards</h2>
+                      <p>Issued term summaries</p>
+                    </div>
+                  </header>
+                  <div class="pw-table-wrap">
+                    <table class="pw-table">
+                      <thead>
+                        <tr>
+                          <th>Period</th>
+                          <th>Average</th>
+                          <th>Grade</th>
+                          <th>Issued</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (card of reportCards(); track card.id) {
+                          <tr>
+                            <td>{{ card.periodName }}</td>
+                            <td>{{ card.averagePercent }}%</td>
+                            <td>{{ card.gradeLabel }}</td>
+                            <td>{{ formatDate(card.issuedAt) }}</td>
+                          </tr>
+                        } @empty {
+                          <tr><td colspan="4" class="pw-table-empty">No report cards yet.</td></tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>Assignments</h2>
+                      <p>Submit coursework for this student</p>
+                    </div>
+                  </header>
+                  <div class="pw-table-wrap">
+                    <table class="pw-table">
+                      <thead>
+                        <tr>
+                          <th>Assignment</th>
+                          <th>Course</th>
+                          <th>Due</th>
+                          <th>Status</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (row of assignments(); track row.id) {
+                          <tr>
+                            <td>{{ row.title }}</td>
+                            <td>{{ row.courseTitle }}</td>
+                            <td>{{ row.dueAt ? formatDate(row.dueAt) : '—' }}</td>
+                            <td>{{ assignmentStatus(row) }}</td>
+                            <td>
+                              @if (!row.submissionStatus || row.submissionStatus === 'returned') {
+                                <button
+                                  type="button"
+                                  class="pw-button pw-button-secondary"
+                                  (click)="submitAssignment(row)"
+                                  [disabled]="busy()"
+                                >
+                                  Submit
+                                </button>
+                              }
+                            </td>
+                          </tr>
+                        } @empty {
+                          <tr><td colspan="5" class="pw-table-empty">No assignments yet.</td></tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>CBT sessions</h2>
+                      <p>Open computer-based tests</p>
+                    </div>
+                  </header>
+                  @if (activeCbt(); as attempt) {
+                    <div class="pw-inset">
+                      <p class="pw-hint">
+                        Taking {{ attempt.paperTitle }} · deadline
+                        {{ formatDate(attempt.closesAt) }}
+                      </p>
+                      @for (question of attempt.questions; track question.id) {
+                        <label class="pw-field">
+                          <span>{{ question.prompt }} ({{ question.marks }} marks)</span>
+                          <input
+                            [value]="cbtAnswers()[question.id] || ''"
+                            (input)="setCbtAnswer(question.id, $any($event.target).value || '')"
+                          />
+                        </label>
+                      }
+                      <div class="pw-actions">
+                        <button type="button" class="pw-button pw-button-secondary" (click)="autosaveCbt()" [disabled]="busy()">
+                          Save
+                        </button>
+                        <button type="button" class="pw-button pw-button-primary" (click)="submitCbt()" [disabled]="busy()">
+                          Submit attempt
+                        </button>
+                      </div>
+                    </div>
+                  } @else {
+                    <div class="pw-table-wrap">
+                      <table class="pw-table">
+                        <thead>
+                          <tr>
+                            <th>Paper</th>
+                            <th>Closes</th>
+                            <th>Duration</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (session of cbtSessions(); track session.id) {
+                            <tr>
+                              <td>{{ session.paperTitle }}</td>
+                              <td>{{ formatDate(session.closesAt) }}</td>
+                              <td>{{ session.durationMinutes }} min</td>
+                              <td>
+                                @if (session.submitted) {
+                                  Submitted
+                                } @else {
+                                  <button
+                                    type="button"
+                                    class="pw-button pw-button-primary"
+                                    (click)="startCbt(session)"
+                                    [disabled]="busy()"
+                                  >
+                                    Start
+                                  </button>
+                                }
+                              </td>
+                            </tr>
+                          } @empty {
+                            <tr><td colspan="4" class="pw-table-empty">No open CBT sessions.</td></tr>
                           }
-                        </td>
-                      </tr>
-                    } @empty {
-                      <tr><td colspan="5" class="pw-table-empty">No fee invoices.</td></tr>
-                    }
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <section class="pw-group pw-glass" id="family-exams">
-              <header class="pw-group-head">
-                <h2>Exam results</h2>
-              </header>
-              <div class="pw-table-wrap">
-                <table class="pw-table">
-                  <thead>
-                    <tr>
-                      <th>Paper</th>
-                      <th>Score</th>
-                      <th>Graded</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    @for (exam of exams(); track exam.id) {
-                      <tr>
-                        <td>{{ exam.paperTitle }}</td>
-                        <td>{{ exam.scoreMarks }} / {{ exam.totalMarks }} ({{ percent(exam.scoreMarks, exam.totalMarks) }}%)</td>
-                        <td>{{ formatDate(exam.gradedAt) }}</td>
-                        <td>
-                          <span class="pw-pill" [attr.data-tone]="exam.locked ? 'positive' : 'warning'">
-                            {{ exam.locked ? 'locked' : 'provisional' }}
-                          </span>
-                        </td>
-                      </tr>
-                    } @empty {
-                      <tr><td colspan="4" class="pw-table-empty">No exam results yet.</td></tr>
-                    }
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <section class="pw-group pw-glass" id="family-attendance">
-              <header class="pw-group-head">
-                <h2>Attendance</h2>
-              </header>
-              <div class="pw-table-wrap">
-                <table class="pw-table">
-                  <thead>
-                    <tr>
-                      <th>Event</th>
-                      <th>When</th>
-                      <th>Geofence</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    @for (event of attendance(); track event.id) {
-                      <tr>
-                        <td>{{ statusLabel(event.eventType) }}</td>
-                        <td>{{ formatDate(event.occurredAt) }}</td>
-                        <td>
-                          {{ event.withinGeofence == null ? 'n/a' : event.withinGeofence ? 'inside' : 'outside' }}
-                        </td>
-                      </tr>
-                    } @empty {
-                      <tr><td colspan="3" class="pw-table-empty">No attendance events.</td></tr>
-                    }
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          } @else {
-            <section class="pw-group pw-glass">
-              <div class="pw-result-empty">
-                <strong>Select a child</strong>
-                <p>Fees, exams, and attendance open here once a child is selected.</p>
-              </div>
-            </section>
-          }
-
-          <section class="pw-group pw-glass" id="family-notices">
-            <header class="pw-group-head">
-              <h2>Notices</h2>
-              <p>{{ notices().length }}</p>
-            </header>
-            <div class="pw-table-wrap">
-              <table class="pw-table">
-                <thead>
-                  <tr>
-                    <th>Notice</th>
-                    <th>Published</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (notice of notices(); track notice.id) {
-                    <tr>
-                      <td>
-                        <div class="pw-cell-stack">
-                          <strong>{{ notice.title }}</strong>
-                          <span>{{ notice.bodyText }}</span>
-                        </div>
-                      </td>
-                      <td>{{ formatDate(notice.publishedAt) }}</td>
-                    </tr>
-                  } @empty {
-                    <tr><td colspan="2" class="pw-table-empty">No notices yet.</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
                   }
-                </tbody>
-              </table>
-            </div>
-          </section>
+                </section>
+              } @else if (!loading()) {
+                <section class="pw-panel">
+                  <div class="pw-empty">
+                    <strong>Select a profile</strong>
+                    <p>Choose a child on the left to view exams, report cards, and CBT.</p>
+                  </div>
+                </section>
+              }
+            }
+
+            @if (tab() === 'attendance') {
+              @if (selected(); as child) {
+                <section class="pw-profile-strip" aria-label="Selected profile">
+                  <div class="pw-detail-avatar" aria-hidden="true">
+                    {{ (child.firstName[0] || '') + (child.lastName[0] || '') }}
+                  </div>
+                  <div class="pw-profile-meta">
+                    <strong>{{ child.firstName }} {{ child.lastName }}</strong>
+                    <span>{{ child.admissionNumber }} · {{ child.relationship }}</span>
+                  </div>
+                  <div class="pw-profile-side">
+                    <span class="pw-pill" [attr.data-tone]="child.status === 'active' ? 'positive' : null">
+                      {{ child.status }}
+                    </span>
+                  </div>
+                </section>
+
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>Attendance</h2>
+                      <p>Recent presence events</p>
+                    </div>
+                    <p>{{ attendance().length ? familyAttendanceRate() + '%' : '—' }}</p>
+                  </header>
+                  <div class="pw-table-wrap">
+                    <table class="pw-table">
+                      <thead>
+                        <tr>
+                          <th>Event</th>
+                          <th>When</th>
+                          <th>Geofence</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (event of attendance(); track event.id) {
+                          <tr>
+                            <td>{{ statusLabel(event.eventType) }}</td>
+                            <td>{{ formatDate(event.occurredAt) }}</td>
+                            <td>
+                              {{ event.withinGeofence == null ? '—' : event.withinGeofence ? 'Inside' : 'Outside' }}
+                            </td>
+                          </tr>
+                        } @empty {
+                          <tr><td colspan="3" class="pw-table-empty">No attendance events yet.</td></tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              } @else if (!loading()) {
+                <section class="pw-panel">
+                  <div class="pw-empty">
+                    <strong>Select a profile</strong>
+                    <p>Choose a child on the left to view attendance.</p>
+                  </div>
+                </section>
+              }
+            }
+
+            @if (tab() === 'notices') {
+              <section class="pw-panel">
+                <header class="pw-panel-head">
+                  <div>
+                    <h2>School notices</h2>
+                    <p>Updates from the campus</p>
+                  </div>
+                  <p>{{ notices().length }}</p>
+                </header>
+                @if (notices().length) {
+                  <ul class="pw-notice-list">
+                    @for (notice of notices(); track notice.id) {
+                      <li>
+                        <strong>{{ notice.title }}</strong>
+                        <span>{{ notice.bodyText }}</span>
+                        <em>{{ formatDate(notice.publishedAt) }}</em>
+                      </li>
+                    }
+                  </ul>
+                } @else {
+                  <div class="pw-empty">
+                    <strong>No notices yet</strong>
+                    <p>When the school publishes updates, they will appear here.</p>
+                  </div>
+                }
+              </section>
+            }
+          </div>
         </div>
-      </div>
       </div>
     </pw-frame>
   `,
@@ -389,18 +985,42 @@ export class HomeComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly paystackCheckout = inject(PaystackCheckoutService);
   readonly auth = inject(AuthService);
+  readonly branding = inject(BrandingService);
+  private readonly brandingLoader = inject(TenantBrandingLoader);
+  private readonly confirm = inject(ConfirmService);
 
+  readonly tab = signal<FamilyTab>('home');
   readonly children = signal<FamilyChild[]>([]);
   readonly notices = signal<Notice[]>([]);
   readonly selected = signal<FamilyChild | null>(null);
   readonly fees = signal<FeeInvoice[]>([]);
+  readonly openFees = signal<FamilyOpenFee[]>([]);
+  readonly selectedOpenFeeIds = signal(new Set<string>());
+  readonly groupPayAmountMajor = signal(0);
   readonly exams = signal<ExamResult[]>([]);
+  readonly reportCards = signal<FamilyReportCard[]>([]);
+  readonly assignments = signal<FamilyAssignment[]>([]);
+  readonly cbtSessions = signal<FamilyCbtSession[]>([]);
+  readonly activeCbt = signal<{
+    attemptId: string;
+    paperTitle: string;
+    closesAt: string;
+    questions: Array<{ id: string; prompt: string; marks: number }>;
+  } | null>(null);
+  readonly cbtAnswers = signal<Record<string, string>>({});
   readonly attendance = signal<AttendanceEvent[]>([]);
   readonly error = signal('');
   readonly paymentNotice = signal('');
   readonly busy = signal(false);
   readonly loading = signal(true);
+
+  readonly selectedOpenOutstandingMinor = computed(() =>
+    this.openFees()
+      .filter((fee) => this.selectedOpenFeeIds().has(fee.id))
+      .reduce((sum, fee) => sum + fee.outstandingMinor, 0),
+  );
   readonly todayLabel = new Intl.DateTimeFormat('en', {
     weekday: 'long',
     day: 'numeric',
@@ -411,7 +1031,46 @@ export class HomeComponent implements OnInit {
     const hour = new Date().getHours();
     const part = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
     const first = this.auth.user()?.displayName?.trim().split(/\s+/)[0];
-    return first ? `${part}, ${first}` : 'Family';
+    return first ? `${part}, ${first}` : part;
+  }
+
+  get tabTitle() {
+    switch (this.tab()) {
+      case 'fees':
+        return 'Fees';
+      case 'exams':
+        return 'Exams & learning';
+      case 'attendance':
+        return 'Attendance';
+      case 'notices':
+        return 'Notices';
+      default:
+        return this.greeting;
+    }
+  }
+
+  get tabSubtitle() {
+    switch (this.tab()) {
+      case 'fees':
+        return 'Review invoices and pay online for linked children.';
+      case 'exams':
+        return 'Results, report cards, assignments, and CBT for the selected profile.';
+      case 'attendance':
+        return 'Recent presence events for the selected profile.';
+      case 'notices':
+        return 'Updates published by the school.';
+      default:
+        return this.auth.isStudent()
+          ? 'Review fees, results, attendance, and notices from one place.'
+          : 'Stay close to school life for every linked child.';
+    }
+  }
+
+  get accountHint() {
+    if (this.auth.isStudent()) {
+      return this.auth.user()?.admissionNumber || 'Student account';
+    }
+    return this.auth.user()?.email || this.auth.tenantHost() || 'Parent account';
   }
 
   familyAttendanceRate() {
@@ -424,6 +1083,17 @@ export class HomeComponent implements OnInit {
   }
 
   ngOnInit() {
+    void this.brandingLoader.refreshFromSession();
+    const requestedTab = this.route.snapshot.queryParamMap.get('tab');
+    if (
+      requestedTab === 'fees' ||
+      requestedTab === 'exams' ||
+      requestedTab === 'attendance' ||
+      requestedTab === 'notices' ||
+      requestedTab === 'home'
+    ) {
+      this.tab.set(requestedTab);
+    }
     this.loading.set(true);
     this.http.get<FamilyChild[]>(`${API_BASE}/family/children`).subscribe({
       next: (rows) => {
@@ -442,7 +1112,79 @@ export class HomeComponent implements OnInit {
       next: (rows) => this.notices.set(rows),
       error: () => this.notices.set([]),
     });
+    if (!this.auth.isStudent()) {
+      this.loadOpenFees();
+    }
     this.verifyReturnPayment();
+  }
+
+  loadOpenFees() {
+    this.http.get<FamilyOpenFee[]>(`${API_BASE}/family/fees/open`).subscribe({
+      next: (rows) => {
+        this.openFees.set(rows);
+        const ids = new Set(rows.map((row) => row.id));
+        this.selectedOpenFeeIds.set(ids);
+        this.syncGroupPayAmountFromSelection();
+      },
+      error: () => {
+        this.openFees.set([]);
+        this.selectedOpenFeeIds.set(new Set());
+        this.groupPayAmountMajor.set(0);
+      },
+    });
+  }
+
+  toggleOpenFeeSelection(invoiceId: string, checked: boolean) {
+    const next = new Set(this.selectedOpenFeeIds());
+    if (checked) {
+      next.add(invoiceId);
+    } else {
+      next.delete(invoiceId);
+    }
+    this.selectedOpenFeeIds.set(next);
+    this.syncGroupPayAmountFromSelection();
+  }
+
+  syncGroupPayAmountFromSelection() {
+    const minor = this.selectedOpenOutstandingMinor();
+    this.groupPayAmountMajor.set(minor > 0 ? Math.round(minor / 100) : 0);
+  }
+
+  onGroupPayAmountInput(raw: string) {
+    this.groupPayAmountMajor.set(Number(raw) || 0);
+  }
+
+  paySelectedOpenFees() {
+    const email = this.auth.user()?.email;
+    const invoiceIds = [...this.selectedOpenFeeIds()];
+    if (!email || !invoiceIds.length) {
+      this.error.set('Missing Account Email For Checkout');
+      return;
+    }
+    const amountMajor = this.groupPayAmountMajor();
+    this.busy.set(true);
+    this.error.set('');
+    this.http
+      .post<{
+        authorizationUrl?: string;
+        accessCode?: string;
+        reference: string;
+        publicKey?: string;
+      }>(`${API_BASE}/family/payments/fees/group-checkout`, {
+        invoiceIds,
+        payerEmail: email,
+        ...(amountMajor > 0 ? { amountMinor: Math.round(amountMajor * 100) } : {}),
+        callbackUrl: `${window.location.origin}${window.location.pathname}`,
+      })
+      .subscribe({
+        next: (result) => {
+          void this.completeInlineCheckout(result);
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Group Checkout Failed');
+        },
+      });
   }
 
   outstandingCount() {
@@ -455,10 +1197,11 @@ export class HomeComponent implements OnInit {
       return new Intl.NumberFormat('en-NG', {
         style: 'currency',
         currency: code,
-        maximumFractionDigits: 2,
-      }).format(amountMinor / 100);
+        maximumFractionDigits: 0,
+        minimumFractionDigits: 0,
+      }).format(Math.round(amountMinor / 100));
     } catch {
-      return `${(amountMinor / 100).toFixed(2)} ${code}`;
+      return `${Math.round(amountMinor / 100)} ${code}`;
     }
   }
 
@@ -477,26 +1220,20 @@ export class HomeComponent implements OnInit {
     return value.replace(/_/g, ' ');
   }
 
-  focusSection(section: 'children' | 'fees' | 'exams' | 'attendance' | 'notices', event?: Event) {
+  setTab(next: FamilyTab, event?: Event) {
     event?.preventDefault();
-    const child = this.selected() || this.children()[0];
-    if (child && section !== 'children' && section !== 'notices') {
-      this.selectChild(child);
+    this.tab.set(next);
+    if (next !== 'home' && next !== 'notices') {
+      const child = this.selected() || this.children()[0];
+      if (child && this.selected()?.studentId !== child.studentId) {
+        this.selectChild(child);
+      }
     }
-    const id =
-      section === 'children'
-        ? null
-        : section === 'fees'
-          ? 'family-fees'
-          : section === 'exams'
-            ? 'family-exams'
-            : section === 'attendance'
-              ? 'family-attendance'
-              : 'family-notices';
-    if (!id) {
-      return;
-    }
-    queueMicrotask(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    void this.router.navigate([], {
+      queryParams: { tab: next === 'home' ? null : next },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
   }
 
   percent(score: number, total: number) {
@@ -506,8 +1243,20 @@ export class HomeComponent implements OnInit {
     return Math.round((score / total) * 100);
   }
 
+  assignmentStatus(row: FamilyAssignment) {
+    if (!row.submissionStatus) {
+      return 'Not submitted';
+    }
+    if (row.scoreMarks != null) {
+      return `${row.submissionStatus} (${row.scoreMarks})`;
+    }
+    return row.submissionStatus;
+  }
+
   selectChild(child: FamilyChild) {
     this.selected.set(child);
+    this.activeCbt.set(null);
+    this.cbtAnswers.set({});
     this.http.get<FeeInvoice[]>(`${API_BASE}/family/children/${child.studentId}/fees`).subscribe({
       next: (rows) => this.fees.set(rows),
       error: () => this.fees.set([]),
@@ -517,6 +1266,24 @@ export class HomeComponent implements OnInit {
       error: () => this.exams.set([]),
     });
     this.http
+      .get<FamilyReportCard[]>(`${API_BASE}/family/children/${child.studentId}/report-cards`)
+      .subscribe({
+        next: (rows) => this.reportCards.set(rows),
+        error: () => this.reportCards.set([]),
+      });
+    this.http
+      .get<FamilyAssignment[]>(`${API_BASE}/family/children/${child.studentId}/assignments`)
+      .subscribe({
+        next: (rows) => this.assignments.set(rows),
+        error: () => this.assignments.set([]),
+      });
+    this.http
+      .get<FamilyCbtSession[]>(`${API_BASE}/family/children/${child.studentId}/cbt/sessions`)
+      .subscribe({
+        next: (rows) => this.cbtSessions.set(rows),
+        error: () => this.cbtSessions.set([]),
+      });
+    this.http
       .get<AttendanceEvent[]>(`${API_BASE}/family/children/${child.studentId}/attendance`)
       .subscribe({
         next: (rows) => this.attendance.set(rows),
@@ -524,27 +1291,149 @@ export class HomeComponent implements OnInit {
       });
   }
 
-  payFee(fee: FeeInvoice) {
-    const email = this.auth.user()?.email;
-    if (!email) {
-      this.error.set('Missing family email for checkout');
+  submitAssignment(row: FamilyAssignment) {
+    const child = this.selected();
+    if (!child) {
+      return;
+    }
+    const bodyText = window.prompt(`Submission for ${row.title}`, '');
+    if (bodyText == null || !bodyText.trim()) {
       return;
     }
     this.busy.set(true);
     this.http
-      .post<{ authorizationUrl: string; reference: string }>(`${API_BASE}/family/payments/fees/checkout`, {
+      .post(`${API_BASE}/family/lms/submissions`, {
+        assignmentId: row.id,
+        studentId: child.studentId,
+        bodyText: bodyText.trim(),
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.paymentNotice.set('Assignment submitted.');
+          this.selectChild(child);
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Assignment submission failed');
+        },
+      });
+  }
+
+  startCbt(session: FamilyCbtSession) {
+    const child = this.selected();
+    if (!child) {
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post<{
+        attemptId: string;
+        serverDeadlineAt: string;
+        paper: { title: string; questions: Array<{ id: string; prompt: string; marks: number }> };
+      }>(`${API_BASE}/family/cbt/attempts/start`, {
+        sessionId: session.id,
+        studentId: child.studentId,
+      })
+      .subscribe({
+        next: (result) => {
+          this.busy.set(false);
+          this.activeCbt.set({
+            attemptId: result.attemptId,
+            paperTitle: result.paper.title,
+            closesAt: result.serverDeadlineAt,
+            questions: result.paper.questions,
+          });
+          this.cbtAnswers.set({});
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Could not start CBT');
+        },
+      });
+  }
+
+  setCbtAnswer(questionId: string, value: string) {
+    this.cbtAnswers.update((current) => ({ ...current, [questionId]: value }));
+  }
+
+  autosaveCbt() {
+    const attempt = this.activeCbt();
+    if (!attempt) {
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/family/cbt/attempts/${attempt.attemptId}/autosave`, {
+        answers: this.cbtAnswers(),
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.paymentNotice.set('Answers saved.');
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Autosave failed');
+        },
+      });
+  }
+
+  async submitCbt() {
+    const attempt = this.activeCbt();
+    const child = this.selected();
+    if (!attempt || !child) {
+      return;
+    }
+    const ok = await this.confirm.ask({
+      title: 'Submit exam?',
+      message: 'Once submitted, you cannot change answers for this attempt.',
+      confirmLabel: 'Submit exam',
+      tone: 'warning',
+    });
+    if (!ok) {
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/family/cbt/attempts/${attempt.attemptId}/submit`, {
+        answers: this.cbtAnswers(),
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.activeCbt.set(null);
+          this.paymentNotice.set('CBT attempt submitted.');
+          this.selectChild(child);
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'CBT submit failed');
+        },
+      });
+  }
+
+  payFee(fee: FeeInvoice) {
+    const email = this.auth.user()?.email;
+    if (!email) {
+      this.error.set('Missing account email for checkout');
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post<{
+        authorizationUrl?: string;
+        accessCode?: string;
+        reference: string;
+        publicKey?: string;
+      }>(`${API_BASE}/family/payments/fees/checkout`, {
         invoiceId: fee.id,
         payerEmail: email,
         callbackUrl: `${window.location.origin}${window.location.pathname}`,
       })
       .subscribe({
         next: (result) => {
-          this.busy.set(false);
-          if (result.authorizationUrl) {
-            window.location.href = result.authorizationUrl;
-          } else {
-            this.error.set('Checkout did not return a payment URL');
-          }
+          void this.completeInlineCheckout(result);
         },
         error: (err) => {
           this.busy.set(false);
@@ -553,13 +1442,68 @@ export class HomeComponent implements OnInit {
       });
   }
 
+  private async completeInlineCheckout(result: {
+    authorizationUrl?: string;
+    accessCode?: string;
+    reference: string;
+    publicKey?: string;
+  }) {
+    const outcome = await this.paystackCheckout.open({
+      accessCode: result.accessCode,
+      authorizationUrl: result.authorizationUrl,
+      reference: result.reference,
+      publicKey: result.publicKey,
+    });
+    if (outcome.status === 'redirected') {
+      this.busy.set(false);
+      this.paymentNotice.set('Continue Payment In The Opened Paystack Page. We Will Verify When You Return.');
+      return;
+    }
+    if (outcome.status !== 'success') {
+      this.busy.set(false);
+      if (outcome.status === 'cancelled') {
+        this.error.set('Checkout Was Cancelled');
+      } else {
+        this.error.set(outcome.message || 'Checkout Failed');
+      }
+      return;
+    }
+    this.http.post(`${API_BASE}/family/payments/fees/verify`, { reference: outcome.reference }).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.paymentNotice.set('Payment Verified Successfully.');
+        const child = this.selected();
+        if (child) {
+          this.selectChild(child);
+        }
+        if (!this.auth.isStudent()) {
+          this.loadOpenFees();
+        }
+        this.selectedOpenFeeIds.set(new Set());
+      },
+      error: (err) => {
+        this.busy.set(false);
+        this.error.set(err?.error?.message ?? 'Payment Completed But Verification Failed');
+      },
+    });
+  }
+
   get initials() {
     const name = this.auth.user()?.displayName?.trim() || 'FA';
     const parts = name.split(/\s+/).filter(Boolean);
     return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase();
   }
 
-  logout() {
+  async logout() {
+    const ok = await this.confirm.ask({
+      title: 'Sign out?',
+      message: 'You will need to sign in again to view family records.',
+      confirmLabel: 'Sign out',
+      tone: 'warning',
+    });
+    if (!ok) {
+      return;
+    }
     void this.auth.logout();
   }
 
@@ -573,10 +1517,13 @@ export class HomeComponent implements OnInit {
     this.http.post(`${API_BASE}/family/payments/fees/verify`, { reference }).subscribe({
       next: () => {
         this.busy.set(false);
-        this.paymentNotice.set(`Payment ${reference} verified successfully.`);
+        this.paymentNotice.set('Payment verified successfully.');
         const child = this.selected();
         if (child) {
           this.selectChild(child);
+        }
+        if (!this.auth.isStudent()) {
+          this.loadOpenFees();
         }
         void this.router.navigate([], {
           queryParams: { reference: null, trxref: null },

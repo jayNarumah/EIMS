@@ -1,9 +1,10 @@
 import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { IconComponent, ModalComponent, PageHeaderComponent } from '@plentywise/ui';
+import { ConfirmService, IconComponent, ModalComponent, PageHeaderComponent } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
+import { InstitutionProfileService } from './institution-profile.service';
 import { BranchContextService } from './branch-context.service';
 import { slugifyCode, stableDeviceId } from './form-helpers';
 
@@ -61,6 +62,7 @@ interface StudentOption {
 interface CbtSessionCreated {
   id: string;
   paperId: string;
+  paperTitle?: string;
   opensAt: string;
   closesAt: string;
   durationMinutes: number;
@@ -93,6 +95,29 @@ interface LmsAssignment {
   dueAt: string | null;
 }
 
+interface ResultPeriod {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+}
+
+interface ReportCardRow {
+  id: string;
+  studentName: string;
+  averagePercent: number;
+  gradeLabel: string;
+  issuedAt: string;
+}
+
+interface LmsSubmissionRow {
+  id: string;
+  assignmentTitle: string;
+  studentName: string;
+  status: string;
+  scoreMarks: number | null;
+}
+
 type LearningModal =
   | 'paper'
   | 'result'
@@ -104,6 +129,7 @@ type LearningModal =
   | 'cbtStart'
   | 'notice'
   | 'offline'
+  | 'period'
   | null;
 
 @Component({
@@ -241,7 +267,7 @@ type LearningModal =
           }
         </header>
         @if (lastResult()) {
-          <p class="pw-hint">Saved score {{ lastResult()!.scoreMarks }} for paper {{ lastResult()!.paperId }}</p>
+          <p class="pw-hint">Saved score {{ lastResult()!.scoreMarks }} for {{ lastResult()!.paperTitle }}</p>
         }
         <div class="pw-table-wrap">
           <table class="pw-table">
@@ -256,6 +282,97 @@ type LearningModal =
                 </tr>
               } @empty {
                 <tr><td colspan="4" class="pw-table-empty">No recorded results match these filters.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    @if (auth.hasPermission('exams.report_cards.view') || auth.hasPermission('exams.report_cards.manage')) {
+      <section class="pw-table-section">
+        <header class="pw-table-section-head">
+          <div>
+            <h2>Report cards</h2>
+            <p>{{ reportCards().length }} issued cards</p>
+          </div>
+          @if (auth.hasPermission('exams.report_cards.manage')) {
+            <div class="pw-cell-actions">
+              <button type="button" class="pw-button pw-button-secondary" (click)="openModal('period')">
+                New Period
+              </button>
+              <button
+                type="button"
+                class="pw-button pw-button-primary"
+                (click)="generateReportCards()"
+                [disabled]="!selectedPeriodId() || busy()"
+              >
+                Generate Cards
+              </button>
+            </div>
+          }
+        </header>
+        @if (resultPeriods().length) {
+          <p class="pw-hint">
+            Active period
+            <select
+              [value]="selectedPeriodId()"
+              (change)="onPeriodChange($any($event.target).value)"
+            >
+              @for (period of resultPeriods(); track period.id) {
+                <option [value]="period.id">{{ period.name }}</option>
+              }
+            </select>
+          </p>
+        }
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead><tr><th>Student</th><th>Average</th><th>Grade</th><th>Issued</th></tr></thead>
+            <tbody>
+              @for (card of reportCards(); track card.id) {
+                <tr>
+                  <td>{{ card.studentName }}</td>
+                  <td>{{ card.averagePercent }}%</td>
+                  <td>{{ card.gradeLabel }}</td>
+                  <td>{{ formatDate(card.issuedAt) }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="4" class="pw-table-empty">No report cards yet.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    @if (auth.hasPermission('lms.submissions.view') || auth.hasPermission('lms.submissions.manage')) {
+      <section class="pw-table-section">
+        <header class="pw-table-section-head">
+          <div>
+            <h2>LMS submissions</h2>
+            <p>{{ lmsSubmissions().length }} submissions</p>
+          </div>
+        </header>
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead><tr><th>Assignment</th><th>Student</th><th>Status</th><th>Score</th><th></th></tr></thead>
+            <tbody>
+              @for (row of lmsSubmissions(); track row.id) {
+                <tr>
+                  <td>{{ row.assignmentTitle }}</td>
+                  <td>{{ row.studentName }}</td>
+                  <td>{{ row.status }}</td>
+                  <td>{{ row.scoreMarks ?? '—' }}</td>
+                  <td>
+                    @if (auth.hasPermission('lms.submissions.manage') && row.status !== 'graded') {
+                      <button type="button" class="pw-button pw-button-secondary" (click)="gradeSubmission(row.id)">
+                        Grade
+                      </button>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td colspan="5" class="pw-table-empty">No submissions yet.</td></tr>
               }
             </tbody>
           </table>
@@ -329,7 +446,10 @@ type LearningModal =
       </section>
     }
 
-    @if (auth.hasPermission('islamiyyah.records.view') || auth.hasPermission('islamiyyah.records.manage')) {
+    @if (
+      institution.islamiyyah() &&
+      (auth.hasPermission('islamiyyah.records.view') || auth.hasPermission('islamiyyah.records.manage'))
+    ) {
       <section class="pw-table-section">
         <header class="pw-table-section-head">
           <div>
@@ -410,7 +530,7 @@ type LearningModal =
           }
         </header>
         @if (lastCbtSession()) {
-          <p class="pw-hint">Session {{ lastCbtSession()!.id }} ready · {{ lastCbtSession()!.durationMinutes }} min</p>
+          <p class="pw-hint">CBT session ready · {{ lastCbtSession()!.paperTitle || 'Exam paper' }} · {{ lastCbtSession()!.durationMinutes }} min</p>
         }
         <div class="pw-table-wrap">
           <table class="pw-table">
@@ -446,7 +566,7 @@ type LearningModal =
         </header>
         @if (cbtAttempt()) {
           <p class="pw-muted">
-            Attempt {{ cbtAttempt()!.attemptId }} · deadline {{ cbtAttempt()!.serverDeadlineAt }}
+            Attempt in progress · deadline {{ formatDate(cbtAttempt()!.serverDeadlineAt) }}
           </p>
           <div class="pw-form">
             @for (q of cbtAttempt()!.paper.questions; track q.id) {
@@ -615,9 +735,18 @@ type LearningModal =
       </form>
     </pw-modal>
 
-    <pw-modal [open]="modal() === 'comms'" title="Send comms" subtitle="Tenant-branded outbound message." (closed)="closeModal()">
+    <pw-modal [open]="modal() === 'comms'" title="Send comms" subtitle="School-branded outbound message." (closed)="closeModal()">
       <form class="pw-form" [formGroup]="commsForm" (ngSubmit)="sendComms()">
         <div class="pw-inset">
+          <label class="pw-field">
+            <span>Channel</span>
+            <select formControlName="channel">
+              <option value="email">Email</option>
+              <option value="sms">SMS</option>
+              <option value="whatsapp">WhatsApp</option>
+              <option value="push">Push</option>
+            </select>
+          </label>
           <label class="pw-field"><span>Recipient</span><input formControlName="recipient" /></label>
           <label class="pw-field"><span>Subject</span><input formControlName="subject" /></label>
           <label class="pw-field"><span>Body</span><textarea formControlName="bodyText" rows="3"></textarea></label>
@@ -707,18 +836,44 @@ type LearningModal =
         </div>
       </form>
     </pw-modal>
+
+    <pw-modal
+      [open]="modal() === 'period'"
+      title="Result period"
+      subtitle="Create a grading period for report cards."
+      (closed)="closeModal()"
+    >
+      <form class="pw-form" [formGroup]="periodForm" (ngSubmit)="createResultPeriod()">
+        <div class="pw-inset">
+          <label class="pw-field"><span>Name</span><input formControlName="name" (input)="onPeriodNameInput()" /></label>
+          <label class="pw-field"><span>Code</span><input formControlName="code" /></label>
+        </div>
+        <div class="pw-modal-actions">
+          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+          <button class="pw-button pw-button-primary" type="submit" [disabled]="periodForm.invalid || busy()">
+            Create Period
+          </button>
+        </div>
+      </form>
+    </pw-modal>
   `,
 })
 export class LearningPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly fb = inject(FormBuilder);
   readonly auth = inject(AuthService);
+  private readonly confirm = inject(ConfirmService);
+  readonly institution = inject(InstitutionProfileService);
   readonly branches = inject(BranchContextService);
 
   readonly papers = signal<ExamPaper[]>([]);
   readonly courses = signal<LmsCourse[]>([]);
   readonly assignments = signal<LmsAssignment[]>([]);
   readonly results = signal<ExamResultRow[]>([]);
+  readonly resultPeriods = signal<ResultPeriod[]>([]);
+  readonly selectedPeriodId = signal('');
+  readonly reportCards = signal<ReportCardRow[]>([]);
+  readonly lmsSubmissions = signal<LmsSubmissionRow[]>([]);
   readonly cbtSessions = signal<CbtSessionRow[]>([]);
   readonly hifz = signal<HifzRecord[]>([]);
   readonly outbox = signal<OutboxItem[]>([]);
@@ -726,7 +881,7 @@ export class LearningPageComponent implements OnInit {
   readonly cbtAttempt = signal<CbtAttempt | null>(null);
   readonly cbtAnswers = signal<Record<string, string>>({});
   readonly cbtScore = signal<number | null>(null);
-  readonly lastResult = signal<{ paperId: string; scoreMarks: number } | null>(null);
+  readonly lastResult = signal<{ paperTitle: string; scoreMarks: number } | null>(null);
   readonly lastCbtSession = signal<CbtSessionCreated | null>(null);
   readonly syncResult = signal<{ acceptedCount: number; rejectedCount: number } | null>(null);
   readonly error = signal<string | null>(null);
@@ -816,6 +971,7 @@ export class LearningPageComponent implements OnInit {
   });
 
   readonly commsForm = this.fb.nonNullable.group({
+    channel: ['email' as 'email' | 'sms' | 'whatsapp' | 'push', Validators.required],
     recipient: ['parent@example.com', Validators.required],
     subject: ['School update', Validators.required],
     bodyText: ['Hello from the school.', Validators.required],
@@ -847,6 +1003,11 @@ export class LearningPageComponent implements OnInit {
   readonly noticeForm = this.fb.nonNullable.group({
     title: ['School notice', Validators.required],
     bodyText: ['Important update for families.', Validators.required],
+  });
+
+  readonly periodForm = this.fb.nonNullable.group({
+    name: ['', Validators.required],
+    code: ['', Validators.required],
   });
 
   private defaultLocalDateTime(hoursFromNow: number): string {
@@ -895,9 +1056,8 @@ export class LearningPageComponent implements OnInit {
   }
 
   cbtSessionLabel(session: CbtSessionRow): string {
-    const opens = session.opensAt ? new Date(session.opensAt).toLocaleString() : '';
-    const shortId = session.id.slice(0, 8);
-    return [session.paperTitle, opens, shortId].filter(Boolean).join(' · ');
+    const opens = session.opensAt ? this.formatDate(session.opensAt) : '';
+    return [session.paperTitle || 'Exam paper', opens].filter(Boolean).join(' · ');
   }
 
   reload() {
@@ -955,6 +1115,37 @@ export class LearningPageComponent implements OnInit {
         .subscribe({ next: (rows) => this.outbox.set(rows), error: () => this.outbox.set([]) });
     }
     if (
+      this.auth.hasPermission('exams.report_cards.view') ||
+      this.auth.hasPermission('exams.report_cards.manage')
+    ) {
+      this.http
+        .get<ResultPeriod[]>(`${API_BASE}/tenant/exams/periods`, { params })
+        .subscribe({
+          next: (rows) => {
+            this.resultPeriods.set(rows);
+            if (!this.selectedPeriodId() && rows[0]) {
+              this.selectedPeriodId.set(rows[0].id);
+            }
+            this.loadReportCards();
+          },
+          error: () => {
+            this.resultPeriods.set([]);
+            this.reportCards.set([]);
+          },
+        });
+    }
+    if (
+      this.auth.hasPermission('lms.submissions.view') ||
+      this.auth.hasPermission('lms.submissions.manage')
+    ) {
+      this.http
+        .get<LmsSubmissionRow[]>(`${API_BASE}/tenant/lms/submissions`, { params })
+        .subscribe({
+          next: (rows) => this.lmsSubmissions.set(rows),
+          error: () => this.lmsSubmissions.set([]),
+        });
+    }
+    if (
       this.auth.hasPermission('exams.results.manage') ||
       this.auth.hasPermission('cbt.attempt.take') ||
       this.auth.hasPermission('islamiyyah.records.manage')
@@ -963,6 +1154,115 @@ export class LearningPageComponent implements OnInit {
         .get<StudentOption[]>(`${API_BASE}/tenant/students`, { params })
         .subscribe({ next: (rows) => this.students.set(rows), error: () => this.students.set([]) });
     }
+  }
+
+  onPeriodNameInput() {
+    const name = this.periodForm.controls.name.value;
+    if (!this.periodForm.controls.code.dirty) {
+      this.periodForm.controls.code.setValue(slugifyCode(name));
+    }
+  }
+
+  onPeriodChange(periodId: string) {
+    this.selectedPeriodId.set(periodId);
+    this.loadReportCards();
+  }
+
+  loadReportCards() {
+    const branchId = this.branches.branchId();
+    const periodId = this.selectedPeriodId();
+    if (!branchId || !periodId) {
+      this.reportCards.set([]);
+      return;
+    }
+    this.http
+      .get<ReportCardRow[]>(`${API_BASE}/tenant/exams/report-cards`, {
+        params: { branchId, periodId },
+      })
+      .subscribe({
+        next: (rows) => this.reportCards.set(rows),
+        error: () => this.reportCards.set([]),
+      });
+  }
+
+  createResultPeriod() {
+    if (this.periodForm.invalid) {
+      return;
+    }
+    const branchId = this.branches.branchId();
+    if (!branchId) {
+      this.error.set('Select a branch first');
+      return;
+    }
+    const value = this.periodForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post<ResultPeriod>(`${API_BASE}/tenant/exams/periods`, {
+        branchId,
+        name: value.name,
+        code: value.code,
+      })
+      .subscribe({
+        next: (period) => {
+          this.selectedPeriodId.set(period.id);
+          this.busy.set(false);
+          this.closeModal();
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Period create failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  generateReportCards() {
+    const periodId = this.selectedPeriodId();
+    if (!periodId) {
+      this.error.set('Create or select a result period first');
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post<{ count: number }>(`${API_BASE}/tenant/exams/report-cards/generate`, { periodId })
+      .subscribe({
+        next: (result) => {
+          this.busy.set(false);
+          this.loadReportCards();
+          if (!result.count) {
+            this.error.set('No locked results available for this period');
+          }
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Report card generation failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  gradeSubmission(submissionId: string) {
+    const raw = window.prompt('Score marks', '10');
+    if (raw == null) {
+      return;
+    }
+    const scoreMarks = Number(raw);
+    if (!Number.isFinite(scoreMarks) || scoreMarks < 0) {
+      this.error.set('Enter a valid non-negative score');
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/lms/submissions/${submissionId}/grade`, { scoreMarks })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Grading failed');
+          this.busy.set(false);
+        },
+      });
   }
 
   recordResult() {
@@ -980,7 +1280,9 @@ export class LearningPageComponent implements OnInit {
       })
       .subscribe({
         next: () => {
-          this.lastResult.set({ paperId: value.paperId, scoreMarks: Number(value.scoreMarks) });
+          const paperTitle =
+            this.papers().find((paper) => paper.id === value.paperId)?.title ?? 'Exam paper';
+          this.lastResult.set({ paperTitle, scoreMarks: Number(value.scoreMarks) });
           this.busy.set(false);
           this.closeModal();
           this.reload();
@@ -1009,8 +1311,11 @@ export class LearningPageComponent implements OnInit {
       })
       .subscribe({
         next: (session) => {
+          const paperTitle =
+            this.papers().find((paper) => paper.id === value.paperId)?.title ?? 'Exam paper';
           this.lastCbtSession.set({
             ...session,
+            paperTitle,
             durationMinutes: Number(value.durationMinutes),
           });
           this.cbtForm.patchValue({ sessionId: session.id });
@@ -1159,7 +1464,7 @@ export class LearningPageComponent implements OnInit {
     this.busy.set(true);
     this.http
       .post(`${API_BASE}/tenant/comms/send`, {
-        channel: 'email',
+        channel: value.channel,
         recipient: value.recipient,
         subject: value.subject,
         bodyText: value.bodyText,
@@ -1278,8 +1583,17 @@ export class LearningPageComponent implements OnInit {
       });
   }
 
-  syncOffline() {
+  async syncOffline() {
     if (this.offlineForm.invalid) {
+      return;
+    }
+    const ok = await this.confirm.ask({
+      title: 'Sync offline records?',
+      message: 'Queued records will be validated on the server. Finance writes stay rejected offline.',
+      confirmLabel: 'Sync now',
+      tone: 'warning',
+    });
+    if (!ok) {
       return;
     }
     const value = this.offlineForm.getRawValue();
@@ -1313,7 +1627,15 @@ export class LearningPageComponent implements OnInit {
   }
 
   async flushOfflineLocal() {
-    const value = this.offlineForm.getRawValue();
+    const ok = await this.confirm.ask({
+      title: 'Flush local queue?',
+      message: 'Send every queued offline record to the server for validation.',
+      confirmLabel: 'Flush queue',
+      tone: 'warning',
+    });
+    if (!ok) {
+      return;
+    }
     const { flushOfflineQueue } = await import('./offline-store');
     this.busy.set(true);
     try {

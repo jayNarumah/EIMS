@@ -11,10 +11,13 @@ import { SslIssuanceService } from '../domains/ssl-issuance.service';
 import { ImpersonationService } from './impersonation.service';
 import { OversightController } from './oversight.controller';
 import { OversightService } from './oversight.service';
+import { PlatformBrandingController, PlatformBrandingAuthController } from './platform-branding.controller';
+import { PlatformBrandingService } from './platform-branding.service';
 import { ProvisioningService } from './provisioning.service';
 import { TenantLifecycleService } from './tenant-lifecycle.service';
 import { TenantsController } from './tenants.controller';
 import { WorkerJobsController } from './worker-jobs.controller';
+import { EntitlementsModule } from '../entitlements/entitlements.module';
 
 @Module({
   imports: [
@@ -23,14 +26,23 @@ import { WorkerJobsController } from './worker-jobs.controller';
     forwardRef(() => TenancyModule),
     forwardRef(() => AuthModule),
     forwardRef(() => TenantAuthModule),
+    forwardRef(() => EntitlementsModule),
   ],
-  controllers: [TenantsController, DomainsController, WorkerJobsController, OversightController],
+  controllers: [
+    TenantsController,
+    DomainsController,
+    WorkerJobsController,
+    OversightController,
+    PlatformBrandingController,
+    PlatformBrandingAuthController,
+  ],
   providers: [
     LandlordRegistryService,
     ProvisioningService,
     TenantLifecycleService,
     DomainsService,
     OversightService,
+    PlatformBrandingService,
     ImpersonationService,
     SslIssuanceService,
   ],

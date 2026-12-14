@@ -1,8 +1,9 @@
 # Plentywise Functionality Tracker
 
-Updated: 2026-12-11 (oversight stats/export)  
-Baseline: `docs/IMPLEMENTATION_MASTER.md` v3.1  
-Status values: `not_started` · `partial` · `in_progress` · `blocked` · `done`
+Updated: 2026-12-13 (Horizon A slice: INV-17, STU-02/03, HR-02/03, OPS-02–06, COM-02–04)  
+Baseline: `docs/IMPLEMENTATION_MASTER.md` v3.2  
+Status values: `not_started` · `partial` · `in_progress` · `blocked` · `done`  
+Honesty note: Core-slice `done` is not full master DoD. Horizon B (11–14) is `not_started`. INV-17/18 apply to all new work.
 
 Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm = permissions/authz, Test = automated tests.
 
@@ -41,6 +42,10 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | Portals shell | INV-06 | Platform/school/family portals | done | n/a | done | n/a | done | partial | AUTH-01 | Platform hosts gov/NGO at `/gov` `/ngo`; school + family separate | — |
 | Audit logging | AUDIT-01 | Write platform audit events | partial | done | done | done | done | partial | AUTH-01 | Platform + tenant audit write/read; landlord Audit page | Tenant audit UI polish |
 | Worker jobs | WORK-01 | Async provisioning retries | partial | done | n/a | done | n/a | partial | P01 | Worker polls + API retry-due | SSL/mail jobs later |
+| Platform MFA | AUTH-04b | Platform MFA policy/enforcement | not_started | missing | missing | n/a | missing | missing | AUTH-04 | Platform actors enroll; policy gated | Passkeys exist; MFA policy incomplete |
+| Settings inheritance UI | SET-01b | Branch→user inheritance designer | not_started | partial | missing | done | partial | missing | SET-01 | Resolve chain visible/editable | API resolve exists |
+| SSL/mail jobs | WORK-01b | Worker SSL issue/renew + branded mail | not_started | missing | n/a | n/a | n/a | missing | WORK-01 | Non-blocking jobs | — |
+| Secret vault | SEC-VAULT | Production vault for tenant DB secrets | not_started | missing | n/a | n/a | n/a | missing | P01 | Replace AES-GCM file store | Dev file store only |
 
 ## Phase 3 — Organization, academics, people
 
@@ -48,36 +53,98 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 |--------|--------|-------------|--------|----|----|----|------|------|--------------|---------------------|--------------------|
 | Branches | INV-04 / ORG-01 | Multi-branch + isolation | partial | done | done | done | done | done | LAND-03 | Plan limit + grant-scoped list | Broader record domains continue |
 | Academic structure | ACAD-01 | Sessions/sections/classes/subjects/terms | partial | done | done | done | done | done | ORG-01 | Dynamic names; class groups; terms (V008); branch classes; successors + session promote (V013) | Result periods / report cards later |
-| Admissions / Students | STU-01 | Admissions lifecycle + students | partial | done | done | done | done | done | ACAD-01 | List/detail mockup UI; class+guardian detail API; CSV export | Transfers / dual-programme polish |
-| Staff / HR | HR-01 | Staff directory + scoped roles | partial | done | done | done | done | done | AUTH-03 | Multi-role assign/revoke; role catalogue UI | Recruitment/exit workflows |
+| Admissions / Students | STU-01 | Admissions lifecycle + students | done | done | done | done | done | done | ACAD-01 | Full enrolment profile + disability; create/update; reports include disability series | Transfers / dual-programme polish |
+| Staff / HR | HR-01 | Staff directory + scoped roles | partial | done | done | done | done | done | AUTH-03 | Profile+disability on create/update; reports include gender/category/disability; multi-role assign | Recruitment/exit workflows |
+| Student transfers | STU-02 | Branch/class/session transfers | done | done | done | done | done | done | STU-01 | Audited; branch isolation on both campuses | — |
+| Dual-programme identity | STU-03 | Secular + optional Islamiyyah enrolments | done | done | done | done | done | partial | STU-01 / ISL-01 | Unique per session+programme; Islamiyyah gated | HTTP e2e later |
+| HR recruitment | HR-02 | Vacancy → offer → staff record | partial | done | missing | done | done | missing | HR-01 | API hire path; staff UI still directory-first | Vacancy UI later |
+| HR exit | HR-03 | Offboarding; access revoked | done | done | done | done | done | missing | HR-01 | Sessions revoked; roles ended; history kept | Isolation spec later |
 
 ## Phase 4+ (tracked for planning)
 
 | Module | Req ID | Status | Notes |
 |--------|--------|--------|-------|
-| Attendance + geofence | ATT-01 | done | Geofenced attendance dashboard (metrics/insights/map plane); pickers + geolocation; offline via OFF-01 |
-| Islamiyyah | ISL-01 | done | Optional setting + entitlement; hifz API + Learning UI (INV-07) |
-| Exams / Results | EXAM-01 | done | Papers/questions/results + lock; Learning Enter Scores UI (INV-09) |
-| CBT | CBT-01 | done | Session create + attempts with server deadline grading; Learning UI |
-| LMS | LMS-01 | done | Courses + assignments APIs + Learning UI |
-| Fees / Revenue | FEE-01 | done | Structures + invoices + cash record + Paystack checkout + Family UI + revenue report |
+| Attendance + geofence | ATT-01 | done | Dedicated `/attendance` workspace; staff self-sign + first-login nudge; class register bulk mark; geofence map; offline re-validate on sync |
+| Islamiyyah | ISL-01 | partial | Optional gate + hifz CRUD; RTL/depth later |
+| Exams / Results | EXAM-01 | partial | Papers/results/lock; schemes + class/teacher assignment + bulk score entry + report cards generate/approve (school Assessments); family view; deeper Excel/PDF polish later |
+| CBT | CBT-01 | partial | Server deadline + Learning UI; family start/autosave/submit; offline packages later |
+| LMS | LMS-01 | partial | Courses/assignments CRUD; submissions + grade (school) + family submit; virtual class later |
+| Fees / Revenue | FEE-01 | done | Structures catalog, payment groups, collections desk (cash/Paystack), invoices, methods, settings; webhooks + GL receipt post |
 | Expenses | EXP-01 | done | Claims submit/list/approve (maker ≠ checker) |
-| Accounting | ACC-01 | done | Balanced journal create + trial balance + ledger UI |
-| Payroll | PAY-01 | done | Draft create/approve maker-checker + live Paystack payouts (INV-12) + Operations UI |
-| Ops modules | OPS-01 | done | Inventory list/upsert/movement UI + report; broader ops later |
-| Family/Student portals | FAM-01 | done | Children + fees checkout/verify + exams + attendance + notices; currency-aware money + section nav |
-| Communications | COM-01 | done | Branded outbox + SMTP adapter (queued when unset) |
-| Government | GOV-01 | done | Platform `/gov` dashboard + `/gov/reports` generate builder (metrics/filters/group-by/compare/CSV); school-type rollup |
-| NGO | NGO-01 | done | Platform `/ngo` dashboard + `/ngo/reports` generate builder; programme catalog + composite reports |
-| Education intelligence | INT-01 | partial | Privacy-preserving multi-metric aggregates via oversight dashboard + flexible generate reports (no PII) |
-| Reporting engine | RPT-01 | done | Shared catalog/run/export/schedule; oversight composite metrics + jurisdiction/schoolType filters; branch scope; totals validation; worker delivery |
-| Offline sync | OFF-01 | done | Sync API + school IndexedDB queue/SW; finance rejected (INV-10) |
-| Staff MFA / rate limit | AUTH-04 | done | TOTP enroll/verify + login rate limit foundation |
+| Accounting | ACC-01 | partial | Journals/TB + auto fee receipt journals; bank recon later |
+| Payroll | PAY-01 | partial | Maker-checker + live Paystack transfers; tax/payslips later |
+| Ops modules | OPS-01 | partial | Inventory + transport vehicles/routes/assignments (V024); hostel/clinic/library later |
+| Family/Student portals | FAM-01 | partial | Fees/attendance/exams/report cards/assignments/CBT/notices; deeper student portal later |
+| Communications | COM-01 | partial | Branded email (SMTP); SMS/WhatsApp/push fail honestly until adapters exist |
+| Government | GOV-01 | done | Platform `/gov` dashboard + `/gov/reports` generate builder; school-type rollup |
+| NGO | NGO-01 | done | Platform `/ngo` dashboard + `/ngo/reports`; programme catalog |
+| Education intelligence | INT-01 | partial | Privacy-preserving aggregates; deeper intelligence later |
+| Reporting engine | RPT-01 | partial | Catalog/run/schedule/CSV + PDF (pdfkit); Excel later |
+| Offline sync | OFF-01 | done | IndexedDB + sync; finance rejected; attendance applied with geofence (INV-10/08) |
+| Staff MFA / rate limit | AUTH-04 | partial | Staff TOTP; Redis-backed login rate limit when REDIS_HOST set; platform MFA later |
 | Landlord analytics | LAND-RPT | done | Tenant overview + provisioning health; charts/export in landlord UI |
 | Academic terms | ACAD-01+ | partial | Terms table/API/UI added (V008); session-bound dates |
 | Audit UI | AUDIT-01 | done | Platform + tenant audit read APIs; landlord + school Audit pages |
 | Deploy containers | DEP-01 | done | API/worker/web Dockerfiles; compose hooks commented for optional use |
 | Dev demo seed | DEV-SEED | done | Opt-in `SEED_DEMO_DATA` Gusau Model school + Zamfara oversight orgs; refused in production |
+| Islamiyyah RTL/depth | ISL-02 | not_started | RTL UI + memorization history when module on |
+| Exam moderation | EXAM-02 | partial | Score submit→approve/reject + report-card approve with maker≠approver; period close/publish polish later |
+| CBT offline packages | CBT-02 | not_started | Package + sync; INV-09 |
+| Virtual class | LMS-02 | not_started | Entitlement gated; no placeholder |
+| Bank reconciliation | ACC-02 | not_started | Match statements to journals |
+| Tax / payslips | PAY-02 | not_started | Tenant-branded payslip; tax settings |
+| Student self-service | FAM-01b | not_started | Deeper student flows in family portal only |
+| Hostel | OPS-02 | done | Rooms + allocation; Campus page; capacity enforced |
+| Clinic | OPS-03 | done | School-scoped visits; not in oversight APIs |
+| Library | OPS-04 | done | Catalogue + loans; copies enforced |
+| Procurement | OPS-05 | done | Submit + maker≠checker approve |
+| School website | OPS-06 | done | Staff publish + public `/site` by tenant host |
+| SMS | COM-02 | done | Adapter fails honestly without live provider |
+| WhatsApp | COM-03 | done | Adapter fails honestly without live provider |
+| Push | COM-04 | done | Adapter fails honestly without live provider |
+| Excel reports | RPT-02 | not_started | Same authz/scope as interactive APIs |
+| EMIS adapters | INTG-01 | not_started | Configurable; no assumed approval |
+| Auth HTTP e2e | AUTH-E2E | not_started | Login/session/MFA/passkey against API |
+
+## Horizon B — Phase 11 jurisdiction platform
+
+| Module | Req ID | Status | Notes |
+|--------|--------|--------|-------|
+| Jurisdiction tree | GEO-01 | partial | Parent/rank/org types exist for Zamfara seed; not multi-tree product |
+| Multi-state trees | GEO-02 | not_started | Second state + Zamfara isolation |
+| Unknown jurisdiction deny | GEO-03 | not_started | INV-13 |
+| Maps/labels from data | GEO-04 | partial | INV-17: public `/platform/public/branding`; login/workspace from orgs; map title from state org. LGA geometry still Zamfara seed. |
+| Federal descendant aggregates | GEO-05 | not_started | No cross-tree leakage |
+| Jurisdiction branding | GEO-06 | not_started | Titles, chips, login lists from records |
+
+## Horizon B — Phase 12 education intelligence
+
+| Module | Req ID | Status | Notes |
+|--------|--------|--------|-------|
+| Aggregate cores | INT-01 | partial | Privacy-preserving rollups shipped; packs later |
+| UBE/UBEC packs | INT-02 | not_started | Enrolment/gender/disability/staff category aggregates |
+| At-risk signals | INT-03 | not_started | Attendance+fees+results; oversight sees rates only (INV-18) |
+| NGO vs attendance | INT-04 | not_started | Never school GL amounts |
+| LGA/type compare | INT-05 | not_started | Privacy-preserving exports |
+| Oversight PII tests | INT-06 | not_started | Names/IDs absent from gov/NGO exports |
+
+## Horizon B — Phase 13 school-type policy packs
+
+| Module | Req ID | Status | Notes |
+|--------|--------|--------|-------|
+| Policy packs | TYP-01 | done | Packs hide hostel/clinic/website/Islamiyyah/payroll by school type; APIs + school nav gated; Settings can opt back in |
+| TVET/non-formal structure | TYP-02 | partial | `academics.tvet.enabled` pack flag; enrol `tvet`/`non-formal` gated; no hardcoded class names |
+| Pack inheritance | TYP-03 | done | Provision + school-type change upsert pack settings only; history tables untouched |
+
+## Horizon B — Phase 14 field + family depth
+
+| Module | Req ID | Status | Notes |
+|--------|--------|--------|-------|
+| Inspector visits | FLD-01 | not_started | LGEA/SUBEB; jurisdiction scoped |
+| Visit geofence/offline | FLD-02 | not_started | Same re-validation as attendance |
+| Family admissions | FAM-02 | not_started | Application into school admissions |
+| Family transport | FAM-03 | not_started | Read against route assignments |
+| Multi-school parent | FAM-04 | not_started | Platform identity + per-tenant grants; INV-01 |
 
 ## External blockers
 
@@ -150,3 +217,31 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | 2026-12-11 | Oversight dashboard: removed Quick actions (catalog/run/inline CSV); reporting stays on Generate Report + dashboard Export report. |
 | 2026-12-11 | Dashboard cleanup: oversight shows scope → 6 KPIs → map → attendance/fees/types → schools table; school Home drops nav-duplicate quick actions. |
 | 2026-12-11 | Dashboard polish: quieter KPI/metric chrome, institutional scope/fees/table treatment, school Home tokenised visuals. |
+| 2026-12-11 | Admission numbers: configurable pattern/prefix/sequence scope via Settings (`{PREFIX}/{YYYY}/{SEQ:4}`, branch/session tokens); atomic `number_sequences`; manual override policy. |
+| 2026-12-12 | Oversight finance privacy: stakeholders see collection rate only (no absolute NGN amounts) on dashboard/reports/API; generate-report UI polish. |
+| 2026-12-12 | School branding: public `GET /tenant/branding`; theme CSS vars + boot/preloader/sidebar/login; Settings branding keys; demo MPSG crest theme (V016). |
+| 2026-12-12 | School Settings: Branding studio (names, logos, theme pickers + live preview); policies/security sections; inheritance scope labels; save refreshes tenant branding. |
+| 2026-12-12 | Enrolment expansion (V017): student residence/demographics + disability; staff gender/category/disability; create/update APIs; school forms/detail; reports + oversight inclusion metrics. |
+| 2026-12-12 | Auth pages: shared login shell redesign — split brand/form, quieter feature list, solid form panel, refined fields/agency chips. |
+| 2026-12-12 | School staff profile: `/profile` route (auth only); account/access/security panels + HR employment when `hr.staff.view`; shell avatar links to profile. |
+| 2026-12-12 | UX polish: breadcrumb trail + mobile layout; hide UUIDs (labels/names); school Home inclusion/gender/learning/quick reports; Reports featured cards + highlighted totals. |
+| 2026-12-12 | Family portal: student login by admission number (V018); parent/student login modes; redesigned home hero + child cards. |
+| 2026-12-12 | School dashboard/reports: Home KPI links, inclusion/gender/learning panels, catalog quick launches; Reports featured cards, highlighted totals strip, UUID-safe columns, `?report=` deep link. |
+| 2026-12-12 | Portal polish: shared `pw-portal-hero` + richer metric/KPI cards; school/oversight/tenants/family heroes; login agency/mode chip parity; violet→teal tones. |
+| 2026-12-12 | Fees workspace: dedicated `/fees` page (Structures, Invoices, Payment Methods, Payment Settings); V019 methods table + settings; Title Case UI; ops fees redirected. |
+| 2026-12-12 | Fee payment groups: school Payment Groups tab (create/assign bundles, partial/min rules on invoices, cash amount modal); family Pay For Multiple Children group checkout; family login mode fix retained. |
+| 2026-12-12 | Paystack InlineJS checkout (school/family), configurable channels (`fees.paystack_channels` V021), signed webhooks at `/api/v1/webhooks/paystack` (V014 control index + event log), access-code resume + verify. |
+| 2026-12-12 | Brand palette tokens (primary/secondary/danger/hover) + Title Case buttons; Settings live brand + letter/receipt/invoice preview with QR; V022 school letters; dedicated Attendance page/nav. |
+| 2026-12-12 | Holistic integrity: offline attendance apply + geofence; fee settle idempotency + payment↔intent + GL receipts (V023); family verify ownership; Documents UI; Redis rate-limit; honest SMS failure; tracker honesty pass. |
+| 2026-12-12 | Learning/ops depth (V024): report cards + LMS submissions (school/family); family CBT take; transport vehicles/routes/assignments; PDF export; optional S3/MinIO env; shell/route perms. |
+| 2026-12-13 | Master v3.2: leftover Horizon A IDs (ops, comms, people, vault, EMIS, etc.) + phases 11–14 (`not_started`); INV-17/18; no expansion marked done. |
+| 2026-12-13 | Horizon A slice V025: transfers, HR vacancy/hire/exit, campus ops, website, COM adapters; INV-17 platform branding from oversight orgs. |
+| 2026-12-13 | School-type policy packs (TYP-01/03): government/private/faith/community hide unused campus/Islamiyyah/payroll; APIs + nav gated; type change updates settings only. |
+| 2026-12-14 | Academics sections manage UI: create/edit/status/sort; optional Nursery/Primary/JSS/SS starters; `PUT /tenant/academics/sections/:id`. |
+| 2026-12-14 | Attendance self-sign: staff check-in/out with live GPS only; proxy staff recording blocked; redesigned `/attendance` board (V027). |
+| 2026-12-14 | Assessments workspace (V026): class subjects + teacher assignment + student roster; schemes/grade bands; bulk CA/Exam score entry; submit/approve/reject; report-card generate/approve UI. |
+| 2026-12-14 | Settings/profile/assessments polish; fees catalog + collections desk; class register bulk attendance; shell first-login attendance nudge. |
+| 2026-12-14 | Branding logos: file upload (no URL fields); local disk fallback + optional S3; public `/media/public` serve. |
+| 2026-12-14 | Shared `ConfirmService` / `pw-confirm-host` on school, landlord, family; confirms on destructive finance, HR, exams, lifecycle, security, and sign-out. |
+| 2026-12-14 | Light mode uses full school brand (sidebar/bg/accents); dark mode is generic platform navy; UI copy says School not Tenant. |
+| 2026-12-14 | Family portal: Home / Fees / Exams / Attendance / Notices as true tab panels (sidebar + in-page tabs, `?tab=`). |

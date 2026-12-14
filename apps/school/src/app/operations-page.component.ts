@@ -1,10 +1,18 @@
 import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute } from '@angular/router';
-import { GeofenceMapComponent, IconComponent, ModalComponent, PageHeaderComponent } from '@plentywise/ui';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import {
+  ConfirmService,
+  GeofenceMapComponent,
+  IconComponent,
+  ModalComponent,
+  PageHeaderComponent,
+  PaystackCheckoutService,
+} from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
+import { InstitutionProfileService } from './institution-profile.service';
 import { BranchContextService } from './branch-context.service';
 import { LEDGER_ACCOUNTS, autoRef, slugifyCode } from './form-helpers';
 
@@ -39,6 +47,23 @@ interface InventoryItem {
   name: string;
   quantityOnHand: number;
   branchId: string;
+}
+
+interface TransportVehicle {
+  id: string;
+  plateNumber: string;
+  label: string;
+  capacity: number;
+  active: boolean;
+}
+
+interface TransportRoute {
+  id: string;
+  code: string;
+  name: string;
+  vehicleLabel: string | null;
+  departureTime: string | null;
+  assignedCount: number;
 }
 
 interface GeofenceZone {
@@ -99,12 +124,15 @@ type OperationsModal =
   | 'payroll'
   | 'inventory'
   | 'movement'
+  | 'vehicle'
+  | 'route'
+  | 'transportAssign'
   | null;
 
 @Component({
   selector: 'pw-operations-page',
   standalone: true,
-  imports: [ReactiveFormsModule, PageHeaderComponent, IconComponent, ModalComponent, GeofenceMapComponent],
+  imports: [ReactiveFormsModule, PageHeaderComponent, IconComponent, ModalComponent, GeofenceMapComponent, RouterLink],
   styles: [
     `
       .pw-att-overview {
@@ -224,26 +252,15 @@ type OperationsModal =
 
     <div class="pw-tabs" role="tablist" aria-label="Operations areas">
       @if (auth.hasPermission('attendance.records.view') || auth.hasPermission('attendance.students.record')) {
-        <button type="button" class="pw-tab" [class.is-active]="opsTab() === 'attendance'" (click)="opsTab.set('attendance')">
-          Attendance
-        </button>
+        <a class="pw-tab" routerLink="/attendance">Attendance</a>
       }
       @if (
-        auth.hasPermission('fees.invoices.view') ||
-        auth.hasPermission('fees.structures.view') ||
-        auth.hasPermission('fees.checkout.initiate') ||
-        auth.hasPermission('fees.payments.record')
-      ) {
-        <button type="button" class="pw-tab" [class.is-active]="opsTab() === 'fees'" (click)="opsTab.set('fees')">
-          Fees
-        </button>
-      }
-      @if (
-        auth.hasPermission('expenses.claims.view') ||
-        auth.hasPermission('accounting.journals.view') ||
-        auth.hasPermission('accounting.journals.manage') ||
-        auth.hasPermission('payroll.runs.view') ||
-        auth.hasPermission('payroll.runs.manage')
+        institution.financeOps() &&
+        (auth.hasPermission('expenses.claims.view') ||
+          auth.hasPermission('accounting.journals.view') ||
+          auth.hasPermission('accounting.journals.manage') ||
+          auth.hasPermission('payroll.runs.view') ||
+          auth.hasPermission('payroll.runs.manage'))
       ) {
         <button type="button" class="pw-tab" [class.is-active]="opsTab() === 'finance'" (click)="opsTab.set('finance')">
           Finance
@@ -252,6 +269,11 @@ type OperationsModal =
       @if (auth.hasPermission('ops.inventory.view') || auth.hasPermission('ops.inventory.manage')) {
         <button type="button" class="pw-tab" [class.is-active]="opsTab() === 'inventory'" (click)="opsTab.set('inventory')">
           Inventory
+        </button>
+      }
+      @if (auth.hasPermission('ops.transport.view') || auth.hasPermission('ops.transport.manage')) {
+        <button type="button" class="pw-tab" [class.is-active]="opsTab() === 'transport'" (click)="opsTab.set('transport')">
+          Transport
         </button>
       }
     </div>
@@ -411,155 +433,7 @@ type OperationsModal =
       }
     }
 
-    @if (opsTab() === 'fees') {
-      @if (canViewInvoices()) {
-        <section class="pw-metrics" aria-label="Fee summary">
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="card" /></span>
-            <span class="pw-metric-label">Invoices</span>
-            <strong class="pw-metric-value">{{ invoices().length }}</strong>
-            <span class="pw-metric-hint">{{ openInvoiceCount() }} awaiting payment</span>
-          </article>
-          <article class="pw-metric" data-tone="mint">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-            <span class="pw-metric-label">Billed</span>
-            <strong class="pw-metric-value">{{ formatMoney(invoiceTotal('all')) }}</strong>
-            <span class="pw-metric-hint">All invoices</span>
-          </article>
-          <article class="pw-metric" data-tone="gold">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="heart" /></span>
-            <span class="pw-metric-label">Paid</span>
-            <strong class="pw-metric-value">{{ formatMoney(invoiceTotal('paid')) }}</strong>
-            <span class="pw-metric-hint">Settled invoices</span>
-          </article>
-          <article class="pw-metric" data-tone="blue">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
-            <span class="pw-metric-label">Matching Filters</span>
-            <strong class="pw-metric-value">{{ filteredInvoices().length }}</strong>
-            <span class="pw-metric-hint">Current search result</span>
-          </article>
-        </section>
-      }
-
-      <div class="pw-filters">
-        <label class="pw-search pw-toolbar-grow">
-          <pw-icon name="search" />
-          <input
-            type="search"
-            [value]="feeQuery()"
-            (input)="feeQuery.set($any($event.target).value || '')"
-            placeholder="Search invoices and fee structures..."
-            aria-label="Search fees"
-          />
-        </label>
-        @if (canViewInvoices()) {
-          <select class="pw-filter" [value]="invoiceStatus()" (change)="invoiceStatus.set($any($event.target).value)">
-            <option value="all">All Invoice Status</option>
-            @for (status of invoiceStatusOptions(); track status) {
-              <option [value]="status">{{ status }}</option>
-            }
-          </select>
-        }
-        @if (canViewStructures()) {
-          <select class="pw-filter" [value]="frequencyFilter()" (change)="frequencyFilter.set($any($event.target).value)">
-            <option value="all">All Frequencies</option>
-            @for (frequency of frequencyOptions(); track frequency) {
-              <option [value]="frequency">{{ frequency }}</option>
-            }
-          </select>
-        }
-      </div>
-
-      @if (canViewInvoices()) {
-        <section class="pw-table-section">
-          <header class="pw-table-section-head">
-            <div>
-              <h2>Fee invoices</h2>
-              <p>{{ filteredInvoices().length }} of {{ invoices().length }} invoices</p>
-            </div>
-            @if (auth.hasPermission('fees.invoices.manage')) {
-              <div class="pw-cell-actions">
-                <button type="button" class="pw-button pw-button-primary" (click)="openModal('invoice')">Create invoice</button>
-              </div>
-            }
-          </header>
-          <div class="pw-table-wrap">
-            <table class="pw-table">
-              <thead>
-                <tr><th>Invoice</th><th>Description</th><th>Amount</th><th>Status</th><th></th></tr>
-              </thead>
-              <tbody>
-                @for (invoice of filteredInvoices(); track invoice.id) {
-                  <tr>
-                    <td>{{ invoice.invoiceNumber }}</td>
-                    <td>{{ invoice.description }}</td>
-                    <td>{{ formatMoney(invoice.amountMinor) }}</td>
-                    <td>
-                      <span class="pw-pill" [attr.data-tone]="invoice.status === 'paid' ? 'positive' : invoice.status === 'void' ? 'danger' : 'warning'">
-                        {{ invoice.status }}
-                      </span>
-                    </td>
-                    <td>
-                      @if (invoice.status !== 'paid' && invoice.status !== 'void') {
-                        <div class="pw-cell-actions">
-                          @if (auth.hasPermission('fees.payments.record')) {
-                            <button type="button" class="pw-button pw-button-secondary" (click)="recordCashPayment(invoice)">
-                              Record cash
-                            </button>
-                          }
-                          @if (auth.hasPermission('fees.checkout.initiate')) {
-                            <button type="button" class="pw-button pw-button-secondary" (click)="checkoutInvoice(invoice)">
-                              Pay online
-                            </button>
-                          }
-                        </div>
-                      }
-                    </td>
-                  </tr>
-                } @empty {
-                  <tr><td colspan="5" class="pw-table-empty">No invoices match these filters.</td></tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        </section>
-      }
-
-      @if (canViewStructures()) {
-        <section class="pw-table-section">
-          <header class="pw-table-section-head">
-            <div>
-              <h2>Fee structures</h2>
-              <p>{{ filteredStructures().length }} of {{ structures().length }} structures</p>
-            </div>
-            @if (auth.hasPermission('fees.structures.manage')) {
-              <div class="pw-cell-actions">
-                <button type="button" class="pw-button pw-button-primary" (click)="openModal('structure')">Add structure</button>
-              </div>
-            }
-          </header>
-          <div class="pw-table-wrap">
-            <table class="pw-table">
-              <thead><tr><th>Code</th><th>Name</th><th>Amount</th><th>Frequency</th></tr></thead>
-              <tbody>
-                @for (structure of filteredStructures(); track structure.id) {
-                  <tr>
-                    <td>{{ structure.code }}</td>
-                    <td>{{ structure.name }}</td>
-                    <td>{{ formatMoney(structure.amountMinor) }}</td>
-                    <td><span class="pw-pill">{{ structure.frequency }}</span></td>
-                  </tr>
-                } @empty {
-                  <tr><td colspan="4" class="pw-table-empty">No fee structures match these filters.</td></tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        </section>
-      }
-    }
-
-    @if (opsTab() === 'finance') {
+    @if (opsTab() === 'finance' && institution.financeOps()) {
       <section class="pw-metrics" aria-label="Finance summary">
         @if (canViewExpenses()) {
           <article class="pw-metric" data-tone="gold">
@@ -823,44 +697,97 @@ type OperationsModal =
       </section>
     }
 
+    @if (opsTab() === 'transport' && (auth.hasPermission('ops.transport.view') || auth.hasPermission('ops.transport.manage'))) {
+      <section class="pw-table-section">
+        <header class="pw-table-section-head">
+          <div>
+            <h2>Vehicles</h2>
+            <p>{{ transportVehicles().length }} registered</p>
+          </div>
+          @if (auth.hasPermission('ops.transport.manage')) {
+            <div class="pw-cell-actions">
+              <button type="button" class="pw-button pw-button-primary" (click)="openModal('vehicle')">Add Vehicle</button>
+            </div>
+          }
+        </header>
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead><tr><th>Plate</th><th>Label</th><th>Capacity</th><th>Status</th></tr></thead>
+            <tbody>
+              @for (vehicle of transportVehicles(); track vehicle.id) {
+                <tr>
+                  <td>{{ vehicle.plateNumber }}</td>
+                  <td>{{ vehicle.label }}</td>
+                  <td>{{ vehicle.capacity }}</td>
+                  <td>
+                    <span class="pw-pill" [attr.data-tone]="vehicle.active ? 'positive' : 'warning'">
+                      {{ vehicle.active ? 'Active' : 'Inactive' }}
+                    </span>
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td colspan="4" class="pw-table-empty">No vehicles yet.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="pw-table-section">
+        <header class="pw-table-section-head">
+          <div>
+            <h2>Routes</h2>
+            <p>{{ transportRoutes().length }} routes</p>
+          </div>
+          @if (auth.hasPermission('ops.transport.manage')) {
+            <div class="pw-cell-actions">
+              <button type="button" class="pw-button pw-button-secondary" (click)="openModal('transportAssign')">
+                Assign Student
+              </button>
+              <button type="button" class="pw-button pw-button-primary" (click)="openModal('route')">Add Route</button>
+            </div>
+          }
+        </header>
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead><tr><th>Code</th><th>Name</th><th>Vehicle</th><th>Departure</th><th>Assigned</th></tr></thead>
+            <tbody>
+              @for (route of transportRoutes(); track route.id) {
+                <tr>
+                  <td>{{ route.code }}</td>
+                  <td>{{ route.name }}</td>
+                  <td>{{ route.vehicleLabel || '—' }}</td>
+                  <td>{{ route.departureTime || '—' }}</td>
+                  <td>{{ route.assignedCount }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="5" class="pw-table-empty">No routes yet.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
     <pw-modal
       [open]="modal() === 'attendance'"
-      title="Record attendance"
-      subtitle="Geofenced check-in, check-out, late, or absent."
+      title="Record student attendance"
+      subtitle="Staff must sign themselves on Attendance with live GPS."
       (closed)="closeModal()"
     >
       <form class="pw-form" [formGroup]="attendanceForm" (ngSubmit)="recordAttendance()">
         <div class="pw-inset">
           <label class="pw-field">
-            <span>Subject type</span>
-            <select formControlName="subjectType" (change)="onSubjectTypeChange()">
-              <option value="student">Student</option>
-              <option value="staff">Staff</option>
+            <span>Student</span>
+            <select formControlName="subjectId">
+              <option value="">Select student</option>
+              @for (student of students(); track student.id) {
+                <option [value]="student.id">
+                  {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
+                </option>
+              }
             </select>
           </label>
-          @if (attendanceForm.controls.subjectType.value === 'student') {
-            <label class="pw-field">
-              <span>Student</span>
-              <select formControlName="subjectId">
-                <option value="">Select student</option>
-                @for (student of students(); track student.id) {
-                  <option [value]="student.id">
-                    {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
-                  </option>
-                }
-              </select>
-            </label>
-          } @else {
-            <label class="pw-field">
-              <span>Staff</span>
-              <select formControlName="subjectId">
-                <option value="">Select staff</option>
-                @for (member of staff(); track member.id) {
-                  <option [value]="member.id">{{ member.displayName }} · {{ member.email }}</option>
-                }
-              </select>
-            </label>
-          }
           <label class="pw-field">
             <span>Event</span>
             <select formControlName="eventType">
@@ -870,19 +797,10 @@ type OperationsModal =
               <option value="absent">Absent</option>
             </select>
           </label>
-          <label class="pw-field">
-            <span>Latitude</span>
-            <input type="number" step="any" formControlName="latitude" />
-          </label>
-          <label class="pw-field">
-            <span>Longitude</span>
-            <input type="number" step="any" formControlName="longitude" />
-          </label>
-        </div>
-        <div class="pw-inset">
-          <button type="button" class="pw-button pw-button-secondary" (click)="useMyLocation()" [disabled]="busy()">
-            Use my location
-          </button>
+          <p class="pw-hint">
+            Need to sign yourself in?
+            <a routerLink="/attendance">Open Attendance</a>
+          </p>
         </div>
         <div class="pw-modal-actions">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
@@ -914,54 +832,9 @@ type OperationsModal =
     </pw-modal>
 
     <pw-modal
-      [open]="modal() === 'invoice'"
-      title="Create invoice"
-      subtitle="Branch-scoped fee invoice."
-      (closed)="closeModal()"
-    >
-      <form class="pw-form" [formGroup]="invoiceForm" (ngSubmit)="createInvoice()">
-        <div class="pw-inset">
-          <label class="pw-field"><span>Description</span><input formControlName="description" /></label>
-          <label class="pw-field"><span>Amount (minor)</span><input type="number" formControlName="amountMinor" /></label>
-        </div>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="invoiceForm.invalid || busy()">Create invoice</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal
-      [open]="modal() === 'structure'"
-      title="Add fee structure"
-      subtitle="Reusable fee definition for billing."
-      (closed)="closeModal()"
-    >
-      <form class="pw-form" [formGroup]="structureForm" (ngSubmit)="createStructure()">
-        <div class="pw-inset">
-          <label class="pw-field"><span>Name</span><input formControlName="name" /></label>
-          <label class="pw-field"><span>Amount (minor)</span><input type="number" formControlName="amountMinor" /></label>
-          <label class="pw-field">
-            <span>Frequency</span>
-            <select formControlName="frequency">
-              <option value="once">Once</option>
-              <option value="term">Term</option>
-              <option value="session">Session</option>
-              <option value="month">Month</option>
-            </select>
-          </label>
-        </div>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="structureForm.invalid || busy()">Add structure</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal
       [open]="modal() === 'expense'"
-      title="Submit expense"
-      subtitle="Expense claim for approval."
+      title="Submit Expense"
+      subtitle="Expense Claim For Approval."
       (closed)="closeModal()"
     >
       <form class="pw-form" [formGroup]="expenseForm" (ngSubmit)="createExpense()">
@@ -1089,17 +962,115 @@ type OperationsModal =
         </div>
       </form>
     </pw-modal>
+
+    <pw-modal
+      [open]="modal() === 'vehicle'"
+      title="Add vehicle"
+      subtitle="Register a bus or van for campus routes."
+      (closed)="closeModal()"
+    >
+      <form class="pw-form" [formGroup]="vehicleForm" (ngSubmit)="upsertVehicle()">
+        <div class="pw-inset">
+          <label class="pw-field"><span>Plate</span><input formControlName="plateNumber" /></label>
+          <label class="pw-field"><span>Label</span><input formControlName="label" /></label>
+          <label class="pw-field"><span>Capacity</span><input type="number" formControlName="capacity" /></label>
+        </div>
+        <div class="pw-modal-actions">
+          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+          <button class="pw-button pw-button-primary" type="submit" [disabled]="vehicleForm.invalid || busy()">
+            Save Vehicle
+          </button>
+        </div>
+      </form>
+    </pw-modal>
+
+    <pw-modal
+      [open]="modal() === 'route'"
+      title="Add route"
+      subtitle="Link a pickup corridor to a vehicle."
+      (closed)="closeModal()"
+    >
+      <form class="pw-form" [formGroup]="routeForm" (ngSubmit)="upsertRoute()">
+        <div class="pw-inset">
+          <label class="pw-field"><span>Name</span><input formControlName="name" (input)="onRouteNameInput()" /></label>
+          <label class="pw-field"><span>Code</span><input formControlName="code" /></label>
+          <label class="pw-field">
+            <span>Vehicle</span>
+            <select formControlName="vehicleId">
+              <option value="">Unassigned</option>
+              @for (vehicle of transportVehicles(); track vehicle.id) {
+                <option [value]="vehicle.id">{{ vehicle.plateNumber }} · {{ vehicle.label }}</option>
+              }
+            </select>
+          </label>
+          <label class="pw-field"><span>Departure</span><input formControlName="departureTime" placeholder="07:30" /></label>
+        </div>
+        <div class="pw-modal-actions">
+          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+          <button class="pw-button pw-button-primary" type="submit" [disabled]="routeForm.invalid || busy()">
+            Save Route
+          </button>
+        </div>
+      </form>
+    </pw-modal>
+
+    <pw-modal
+      [open]="modal() === 'transportAssign'"
+      title="Assign student"
+      subtitle="Place a student on an active route."
+      (closed)="closeModal()"
+    >
+      <form class="pw-form" [formGroup]="transportAssignForm" (ngSubmit)="assignTransportStudent()">
+        <div class="pw-inset">
+          <label class="pw-field">
+            <span>Route</span>
+            <select formControlName="routeId">
+              <option value="">Select route</option>
+              @for (route of transportRoutes(); track route.id) {
+                <option [value]="route.id">{{ route.code }} · {{ route.name }}</option>
+              }
+            </select>
+          </label>
+          <label class="pw-field">
+            <span>Student</span>
+            <select formControlName="studentId">
+              <option value="">Select student</option>
+              @for (student of students(); track student.id) {
+                <option [value]="student.id">
+                  {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
+                </option>
+              }
+            </select>
+          </label>
+          <label class="pw-field"><span>Pickup point</span><input formControlName="pickupPoint" /></label>
+        </div>
+        <div class="pw-modal-actions">
+          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+          <button
+            class="pw-button pw-button-primary"
+            type="submit"
+            [disabled]="transportAssignForm.invalid || busy()"
+          >
+            Assign
+          </button>
+        </div>
+      </form>
+    </pw-modal>
   `,
 })
 export class OperationsPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly fb = inject(FormBuilder);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly paystackCheckout = inject(PaystackCheckoutService);
+  private readonly confirm = inject(ConfirmService);
   readonly auth = inject(AuthService);
+  readonly institution = inject(InstitutionProfileService);
   readonly branches = inject(BranchContextService);
   readonly ledgerAccounts = LEDGER_ACCOUNTS;
 
-  readonly opsTab = signal<'attendance' | 'fees' | 'finance' | 'inventory'>('attendance');
+  readonly opsTab = signal<'attendance' | 'finance' | 'inventory' | 'transport'>('attendance');
   readonly attPeriod = signal<'today' | 'week' | 'month'>('today');
   readonly attendance = signal<AttendanceEvent[]>([]);
   readonly geofences = signal<GeofenceZone[]>([]);
@@ -1109,6 +1080,8 @@ export class OperationsPageComponent implements OnInit {
   readonly journals = signal<JournalEntry[]>([]);
   readonly payroll = signal<PayrollRun[]>([]);
   readonly inventory = signal<InventoryItem[]>([]);
+  readonly transportVehicles = signal<TransportVehicle[]>([]);
+  readonly transportRoutes = signal<TransportRoute[]>([]);
   readonly students = signal<StudentOption[]>([]);
   readonly staff = signal<StaffOption[]>([]);
   readonly error = signal<string | null>(null);
@@ -1246,13 +1219,7 @@ export class OperationsPageComponent implements OnInit {
   opsCrumbs() {
     const tab = this.opsTab();
     const tabLabel =
-      tab === 'attendance'
-        ? 'Attendance'
-        : tab === 'fees'
-          ? 'Fees'
-          : tab === 'finance'
-            ? 'Finance'
-            : 'Inventory';
+      tab === 'attendance' ? 'Attendance' : tab === 'finance' ? 'Finance' : 'Inventory';
     return [
       { label: 'Home', link: '/' as const },
       { label: 'Operations' },
@@ -1265,9 +1232,6 @@ export class OperationsPageComponent implements OnInit {
     if (tab === 'attendance') {
       return 'Attendance (Geofenced)';
     }
-    if (tab === 'fees') {
-      return 'Fees & revenue';
-    }
     if (tab === 'finance') {
       return 'Finance';
     }
@@ -1277,15 +1241,12 @@ export class OperationsPageComponent implements OnInit {
   opsSubtitle() {
     const tab = this.opsTab();
     if (tab === 'attendance') {
-      return 'Real-time attendance within an approved school location.';
-    }
-    if (tab === 'fees') {
-      return 'Invoices, fee structures, and checkout for the working campus.';
+      return 'Real-Time Attendance Within An Approved School Location.';
     }
     if (tab === 'finance') {
-      return 'Expenses, ledger journals, and payroll for the working campus.';
+      return 'Expenses, Ledger Journals, And Payroll For The Working Campus.';
     }
-    return 'Stock items and movements for the working campus.';
+    return 'Stock Items And Movements For The Working Campus.';
   }
 
   readonly todayLabel = new Intl.DateTimeFormat('en', {
@@ -1418,11 +1379,8 @@ export class OperationsPageComponent implements OnInit {
   }
 
   readonly attendanceForm = this.fb.nonNullable.group({
-    subjectType: ['student' as 'student' | 'staff', Validators.required],
     subjectId: ['', Validators.required],
     eventType: ['check_in', Validators.required],
-    latitude: [12.1704 as number | null],
-    longitude: [6.6641 as number | null],
   });
 
   readonly geofenceForm = this.fb.nonNullable.group({
@@ -1473,6 +1431,25 @@ export class OperationsPageComponent implements OnInit {
     quantity: [1, Validators.required],
   });
 
+  readonly vehicleForm = this.fb.nonNullable.group({
+    plateNumber: ['', Validators.required],
+    label: ['', Validators.required],
+    capacity: [30, Validators.required],
+  });
+
+  readonly routeForm = this.fb.nonNullable.group({
+    name: ['', Validators.required],
+    code: ['', Validators.required],
+    vehicleId: [''],
+    departureTime: [''],
+  });
+
+  readonly transportAssignForm = this.fb.nonNullable.group({
+    routeId: ['', Validators.required],
+    studentId: ['', Validators.required],
+    pickupPoint: [''],
+  });
+
   constructor() {
     effect(() => {
       const branchId = this.branches.branchId();
@@ -1485,20 +1462,22 @@ export class OperationsPageComponent implements OnInit {
   ngOnInit() {
     void this.branches.ensureLoaded();
     const tab = this.route.snapshot.queryParamMap.get('tab');
-    if (tab === 'fees' || tab === 'finance' || tab === 'inventory' || tab === 'attendance') {
+    if (tab === 'fees') {
+      void this.router.navigate(['/fees']);
+      return;
+    }
+    if (tab === 'attendance') {
+      void this.router.navigate(['/attendance']);
+      return;
+    }
+    if (tab === 'finance' || tab === 'inventory' || tab === 'transport') {
       this.opsTab.set(tab);
     } else {
       this.opsTab.set(this.defaultOpsTab());
     }
   }
 
-  private defaultOpsTab(): 'attendance' | 'fees' | 'finance' | 'inventory' {
-    if (this.auth.hasPermission('attendance.records.view') || this.auth.hasPermission('attendance.students.record')) {
-      return 'attendance';
-    }
-    if (this.auth.hasPermission('fees.invoices.view') || this.auth.hasPermission('fees.structures.view')) {
-      return 'fees';
-    }
+  private defaultOpsTab(): 'attendance' | 'finance' | 'inventory' | 'transport' {
     if (
       this.auth.hasPermission('expenses.claims.view') ||
       this.auth.hasPermission('accounting.journals.view') ||
@@ -1506,7 +1485,13 @@ export class OperationsPageComponent implements OnInit {
     ) {
       return 'finance';
     }
-    return 'inventory';
+    if (this.auth.hasPermission('ops.inventory.view')) {
+      return 'inventory';
+    }
+    if (this.auth.hasPermission('ops.transport.view')) {
+      return 'transport';
+    }
+    return 'finance';
   }
 
   reload() {
@@ -1553,7 +1538,25 @@ export class OperationsPageComponent implements OnInit {
         .get<InventoryItem[]>(`${API_BASE}/tenant/ops/inventory/items`, { params })
         .subscribe({ next: (rows) => this.inventory.set(rows) });
     }
-    if (this.auth.hasPermission('attendance.students.record') || this.auth.hasPermission('fees.invoices.manage')) {
+    if (this.auth.hasPermission('ops.transport.view') || this.auth.hasPermission('ops.transport.manage')) {
+      this.http
+        .get<TransportVehicle[]>(`${API_BASE}/tenant/ops/transport/vehicles`, { params })
+        .subscribe({
+          next: (rows) => this.transportVehicles.set(rows),
+          error: () => this.transportVehicles.set([]),
+        });
+      this.http
+        .get<TransportRoute[]>(`${API_BASE}/tenant/ops/transport/routes`, { params })
+        .subscribe({
+          next: (rows) => this.transportRoutes.set(rows),
+          error: () => this.transportRoutes.set([]),
+        });
+    }
+    if (
+      this.auth.hasPermission('attendance.students.record') ||
+      this.auth.hasPermission('fees.invoices.manage') ||
+      this.auth.hasPermission('ops.transport.manage')
+    ) {
       this.http
         .get<StudentOption[]>(`${API_BASE}/tenant/students`, { params })
         .subscribe({ next: (rows) => this.students.set(rows), error: () => this.students.set([]) });
@@ -1577,27 +1580,6 @@ export class OperationsPageComponent implements OnInit {
     this.modal.set(null);
   }
 
-  onSubjectTypeChange() {
-    this.attendanceForm.patchValue({ subjectId: '' });
-  }
-
-  useMyLocation() {
-    if (!navigator.geolocation) {
-      this.error.set('Geolocation is not available in this browser');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        this.attendanceForm.patchValue({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        });
-      },
-      () => this.error.set('Unable to read current location'),
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
-  }
-
   recordAttendance() {
     const branchId = this.branches.branchId();
     if (!branchId || this.attendanceForm.invalid) {
@@ -1608,11 +1590,9 @@ export class OperationsPageComponent implements OnInit {
     this.http
       .post(`${API_BASE}/tenant/attendance/events`, {
         branchId,
-        subjectType: value.subjectType,
+        subjectType: 'student',
         subjectId: value.subjectId,
         eventType: value.eventType,
-        latitude: value.latitude ?? undefined,
-        longitude: value.longitude ?? undefined,
       })
       .subscribe({
         next: () => {
@@ -1731,7 +1711,15 @@ export class OperationsPageComponent implements OnInit {
       });
   }
 
-  approveExpense(claimId: string) {
+  async approveExpense(claimId: string) {
+    const ok = await this.confirm.ask({
+      title: 'Approve expense?',
+      message: 'Approving posts this claim for reimbursement. The submitter cannot approve their own claim.',
+      confirmLabel: 'Approve expense',
+    });
+    if (!ok) {
+      return;
+    }
     this.busy.set(true);
     this.http.post(`${API_BASE}/tenant/expenses/claims/${claimId}/approve`, {}).subscribe({
       next: () => {
@@ -1745,7 +1733,16 @@ export class OperationsPageComponent implements OnInit {
     });
   }
 
-  approvePayroll(runId: string) {
+  async approvePayroll(runId: string) {
+    const ok = await this.confirm.ask({
+      title: 'Approve payroll run?',
+      message: 'Approved runs can be paid out. This cannot be undone from the desk.',
+      confirmLabel: 'Approve payroll',
+      tone: 'warning',
+    });
+    if (!ok) {
+      return;
+    }
     this.busy.set(true);
     this.http.post(`${API_BASE}/tenant/payroll/runs/${runId}/approve`, {}).subscribe({
       next: () => {
@@ -1767,19 +1764,53 @@ export class OperationsPageComponent implements OnInit {
     }
     this.busy.set(true);
     this.http
-      .post<{ authorizationUrl: string }>(`${API_BASE}/tenant/payments/fees/checkout`, {
+      .post<{
+        authorizationUrl?: string;
+        accessCode?: string;
+        reference: string;
+        publicKey?: string;
+      }>(`${API_BASE}/tenant/payments/fees/checkout`, {
         invoiceId: invoice.id,
         payerEmail: email,
         callbackUrl: window.location.href,
       })
       .subscribe({
         next: (result) => {
-          this.busy.set(false);
-          if (result.authorizationUrl) {
-            window.location.href = result.authorizationUrl;
-          } else {
-            this.error.set('Checkout did not return a payment URL');
-          }
+          void this.paystackCheckout
+            .open({
+              accessCode: result.accessCode,
+              authorizationUrl: result.authorizationUrl,
+              reference: result.reference,
+              publicKey: result.publicKey,
+            })
+            .then((outcome) => {
+              if (outcome.status === 'redirected') {
+                this.busy.set(false);
+                return;
+              }
+              if (outcome.status === 'success') {
+                this.http
+                  .post(`${API_BASE}/tenant/payments/fees/verify`, { reference: outcome.reference })
+                  .subscribe({
+                    next: () => {
+                      this.busy.set(false);
+                      this.reload();
+                    },
+                    error: (err) => {
+                      this.error.set(err?.error?.message ?? 'Payment completed but verification failed');
+                      this.busy.set(false);
+                      this.reload();
+                    },
+                  });
+                return;
+              }
+              this.busy.set(false);
+              if (outcome.status === 'cancelled') {
+                this.error.set('Checkout was cancelled');
+              } else {
+                this.error.set(outcome.message || 'Checkout failed');
+              }
+            });
         },
         error: (err) => {
           this.error.set(err?.error?.message ?? 'Checkout failed');
@@ -1881,7 +1912,16 @@ export class OperationsPageComponent implements OnInit {
       });
   }
 
-  executePayout(runId: string) {
+  async executePayout(runId: string) {
+    const ok = await this.confirm.ask({
+      title: 'Pay out payroll?',
+      message: 'This sends live transfer instructions for the approved run. Only continue if bank details are correct.',
+      confirmLabel: 'Pay out now',
+      tone: 'danger',
+    });
+    if (!ok) {
+      return;
+    }
     this.busy.set(true);
     this.http.post(`${API_BASE}/tenant/payments/payroll/payouts`, { runId }).subscribe({
       next: () => {
@@ -1944,6 +1984,96 @@ export class OperationsPageComponent implements OnInit {
         },
         error: (err) => {
           this.error.set(err?.error?.message ?? 'Movement failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  onRouteNameInput() {
+    const name = this.routeForm.controls.name.value;
+    this.routeForm.controls.code.setValue(slugifyCode(name, 'route'));
+  }
+
+  upsertVehicle() {
+    const branchId = this.branches.branchId();
+    if (!branchId || this.vehicleForm.invalid) {
+      return;
+    }
+    const value = this.vehicleForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/ops/transport/vehicles`, {
+        branchId,
+        plateNumber: value.plateNumber.trim(),
+        label: value.label.trim(),
+        capacity: Number(value.capacity),
+        active: true,
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.vehicleForm.reset({ plateNumber: '', label: '', capacity: 30 });
+          this.closeModal();
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Vehicle save failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  upsertRoute() {
+    const branchId = this.branches.branchId();
+    if (!branchId || this.routeForm.invalid) {
+      return;
+    }
+    const value = this.routeForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/ops/transport/routes`, {
+        branchId,
+        code: value.code.trim() || slugifyCode(value.name, 'route'),
+        name: value.name.trim(),
+        vehicleId: value.vehicleId || undefined,
+        ...(value.departureTime.trim() ? { departureTime: value.departureTime.trim() } : {}),
+        active: true,
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.routeForm.reset({ name: '', code: '', vehicleId: '', departureTime: '' });
+          this.closeModal();
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Route save failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  assignTransportStudent() {
+    if (this.transportAssignForm.invalid) {
+      return;
+    }
+    const value = this.transportAssignForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/ops/transport/assignments`, {
+        routeId: value.routeId,
+        studentId: value.studentId,
+        ...(value.pickupPoint.trim() ? { pickupPoint: value.pickupPoint.trim() } : {}),
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.transportAssignForm.reset({ routeId: '', studentId: '', pickupPoint: '' });
+          this.closeModal();
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Transport assign failed');
           this.busy.set(false);
         },
       });

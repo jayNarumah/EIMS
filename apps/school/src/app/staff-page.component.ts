@@ -1,7 +1,14 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import {
+  AbstractControl,
+  FormBuilder,
+  ReactiveFormsModule,
+  ValidationErrors,
+  ValidatorFn,
+  Validators,
+} from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { IconComponent, ModalComponent, PageHeaderComponent } from '@plentywise/ui';
+import { ConfirmService, IconComponent, PageHeaderComponent } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
 import { slugifyCode } from './form-helpers';
@@ -24,7 +31,46 @@ interface StaffMember {
   employeeCode: string | null;
   employmentStatus: string;
   homeBranchId: string | null;
+  phone?: string | null;
+  hireDate?: string | null;
+  dateOfBirth?: string | null;
+  gender?: string;
+  staffCategory?: string;
+  jobTitle?: string | null;
+  hasDisability?: boolean;
+  disabilityCategory?: string | null;
+  disabilityNotes?: string | null;
 }
+
+const GENDER_OPTIONS = [
+  { value: 'female', label: 'Female' },
+  { value: 'male', label: 'Male' },
+  { value: 'other', label: 'Other' },
+  { value: 'unspecified', label: 'Prefer not to say' },
+] as const;
+
+const STAFF_CATEGORY_OPTIONS = [
+  { value: 'teaching', label: 'Teaching' },
+  { value: 'non_teaching', label: 'Non-teaching' },
+] as const;
+
+const DISABILITY_OPTIONS = [
+  { value: 'visual', label: 'Visual' },
+  { value: 'hearing', label: 'Hearing' },
+  { value: 'physical', label: 'Physical / mobility' },
+  { value: 'intellectual', label: 'Intellectual' },
+  { value: 'speech', label: 'Speech' },
+  { value: 'multiple', label: 'Multiple' },
+  { value: 'other', label: 'Other' },
+  { value: 'unspecified', label: 'Not specified' },
+] as const;
+
+/** A recorded disability must carry a category. */
+const disabilityCategoryRequired: ValidatorFn = (group: AbstractControl): ValidationErrors | null => {
+  const hasDisability = group.get('hasDisability')?.value === true;
+  const category = group.get('disabilityCategory')?.value;
+  return hasDisability && !category ? { disabilityCategoryRequired: true } : null;
+};
 
 interface StaffRoleAssignment {
   id: string;
@@ -44,9 +90,9 @@ interface StaffReport {
 @Component({
   selector: 'pw-staff-page',
   standalone: true,
-  imports: [ReactiveFormsModule, PageHeaderComponent, IconComponent, ModalComponent],
+  imports: [ReactiveFormsModule, PageHeaderComponent, IconComponent],
   template: `
-    @if (selectedMember(); as member) {
+    @if (!modal() && selectedMember(); as member) {
       <pw-page-header
         [crumbs]="[
           { label: 'Home', link: '/' },
@@ -60,6 +106,16 @@ interface StaffReport {
         <button type="button" class="pw-button pw-button-secondary" (click)="clearSelection()">
           Back to Staff
         </button>
+        @if (auth.hasPermission('hr.staff.manage')) {
+          <button type="button" class="pw-button pw-button-secondary" (click)="openEdit(member)">
+            Edit staff
+          </button>
+        }
+        @if (auth.hasPermission('hr.exit.manage') && member.employmentStatus !== 'terminated') {
+          <button type="button" class="pw-button pw-button-secondary" (click)="openExit(member)">
+            Offboard
+          </button>
+        }
         @if (auth.hasPermission('hr.roles.assign')) {
           <button type="button" class="pw-button pw-button-primary" (click)="openModal('assign')">
             Assign role
@@ -113,6 +169,9 @@ interface StaffReport {
             <div class="pw-kv">
               <div class="pw-kv-row"><span>Employee code</span><strong>{{ member.employeeCode || '—' }}</strong></div>
               <div class="pw-kv-row"><span>Status</span><strong>{{ member.employmentStatus }}</strong></div>
+              <div class="pw-kv-row"><span>Category</span><strong>{{ categoryLabel(member.staffCategory) }}</strong></div>
+              <div class="pw-kv-row"><span>Job title</span><strong>{{ member.jobTitle || '—' }}</strong></div>
+              <div class="pw-kv-row"><span>Hire date</span><strong>{{ formatDateOnly(member.hireDate) }}</strong></div>
               <div class="pw-kv-row">
                 <span>Home branch</span>
                 <strong>{{ member.homeBranchId ? branchLabel(member.homeBranchId) : 'Institution-wide' }}</strong>
@@ -120,10 +179,29 @@ interface StaffReport {
             </div>
           </section>
           <section class="pw-panel">
-            <header class="pw-panel-head"><h2>Contact</h2></header>
+            <header class="pw-panel-head"><h2>Personal and contact</h2></header>
             <div class="pw-kv">
               <div class="pw-kv-row"><span>Display name</span><strong>{{ member.displayName }}</strong></div>
               <div class="pw-kv-row"><span>Email</span><strong>{{ member.email || '—' }}</strong></div>
+              <div class="pw-kv-row"><span>Phone</span><strong>{{ member.phone || '—' }}</strong></div>
+              <div class="pw-kv-row"><span>Date of birth</span><strong>{{ formatDateOnly(member.dateOfBirth) }}</strong></div>
+              <div class="pw-kv-row"><span>Gender</span><strong>{{ genderLabel(member.gender) }}</strong></div>
+            </div>
+          </section>
+          <section class="pw-panel">
+            <header class="pw-panel-head"><h2>Disability</h2></header>
+            <div class="pw-kv">
+              <div class="pw-kv-row">
+                <span>Has disability</span>
+                <strong>{{ member.hasDisability ? 'Yes' : 'No' }}</strong>
+              </div>
+              @if (member.hasDisability) {
+                <div class="pw-kv-row">
+                  <span>Category</span>
+                  <strong>{{ disabilityLabel(member.disabilityCategory) }}</strong>
+                </div>
+                <div class="pw-kv-row"><span>Notes</span><strong>{{ member.disabilityNotes || '—' }}</strong></div>
+              }
             </div>
           </section>
         </div>
@@ -164,7 +242,7 @@ interface StaffReport {
           </div>
         </section>
       }
-    } @else {
+    } @else if (!modal()) {
       <pw-page-header
         [crumbs]="[
           { label: 'Home', link: '/' },
@@ -313,105 +391,249 @@ interface StaffReport {
           </div>
         </section>
       }
-    }
+    } @else if (modal() === 'create' || modal() === 'edit') {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Staff', action: 'list' },
+          { label: modal() === 'edit' ? 'Edit staff' : 'New staff' }
+        ]"
+        [title]="modal() === 'edit' ? 'Edit staff member' : 'New staff member'"
+        [subtitle]="
+          modal() === 'edit'
+            ? 'Update the employment profile. Login and roles are managed separately.'
+            : 'Create an employment profile, sign-in account and optional initial role.'
+        "
+        (crumbAction)="closeModal()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+      </pw-page-header>
 
-    <pw-modal
-      [open]="modal() === 'create'"
-      title="New staff member"
-      subtitle="Create an employment profile and optional initial role."
-      (closed)="closeModal()"
-    >
-      <form class="pw-form" [formGroup]="form" (ngSubmit)="create()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Display name</span>
-            <input formControlName="displayName" />
-          </label>
-          <label class="pw-field">
-            <span>Email</span>
-            <input type="email" formControlName="email" />
-          </label>
-          <label class="pw-field">
-            <span>Temporary password</span>
-            <input type="password" formControlName="password" />
-          </label>
-          <label class="pw-field">
-            <span>Home branch</span>
-            <select formControlName="homeBranchId">
-              <option value="">Institution-wide</option>
-              @for (branch of branches(); track branch.id) {
-                <option [value]="branch.id">{{ branch.name }}</option>
-              }
-            </select>
-          </label>
-          <label class="pw-field">
-            <span>Initial role</span>
-            <select formControlName="roleCode">
-              <option value="">None</option>
-              @for (role of roles(); track role.id) {
-                <option [value]="role.code">{{ role.name }}</option>
-              }
-            </select>
-          </label>
-        </div>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="form.invalid || busy()">
-            Create staff
-          </button>
-        </div>
-      </form>
-    </pw-modal>
+      @if (error()) {
+        <p class="pw-banner" role="alert">{{ error() }}</p>
+      }
 
-    <pw-modal
-      [open]="modal() === 'assign'"
-      title="Assign role"
-      subtitle="Grant a scoped role without hardcoding role names in the UI."
-      (closed)="closeModal()"
-    >
-      <form class="pw-form" [formGroup]="assignForm" (ngSubmit)="assign()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Role</span>
-            <select formControlName="roleCode">
-              @for (role of roles(); track role.id) {
-                <option [value]="role.code">{{ role.name }}</option>
+      <section class="pw-form-panel" aria-label="Staff form">
+        <form class="pw-form" [formGroup]="form" (ngSubmit)="save()">
+          <fieldset class="pw-form-section">
+            <legend>Personal</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field pw-span-2">
+                <span>Display name</span>
+                <input formControlName="displayName" autocomplete="off" />
+              </label>
+              <label class="pw-field">
+                <span>Date of birth</span>
+                <input type="date" formControlName="dateOfBirth" [max]="today" />
+              </label>
+              <label class="pw-field">
+                <span>Gender</span>
+                <select formControlName="gender">
+                  @for (opt of genderOptions; track opt.value) {
+                    <option [value]="opt.value">{{ opt.label }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field">
+                <span>Phone</span>
+                <input type="tel" formControlName="phone" autocomplete="off" />
+              </label>
+              @if (modal() === 'create') {
+                <label class="pw-field">
+                  <span>Email</span>
+                  <input type="email" formControlName="email" autocomplete="off" />
+                </label>
               }
-            </select>
-          </label>
-          <label class="pw-field">
-            <span>Scope</span>
-            <select formControlName="scopeType">
-              <option value="institution">Institution</option>
-              <option value="branch">Branch</option>
-            </select>
-          </label>
-          @if (assignForm.controls.scopeType.value === 'branch') {
-            <label class="pw-field">
-              <span>Branch</span>
-              <select formControlName="scopeId">
-                <option value="">Select branch</option>
-                @for (branch of branches(); track branch.id) {
-                  <option [value]="branch.id">{{ branch.name }}</option>
-                }
-              </select>
+            </div>
+          </fieldset>
+
+          <fieldset class="pw-form-section">
+            <legend>Role and employment</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Staff category</span>
+                <select formControlName="staffCategory">
+                  @for (opt of categoryOptions; track opt.value) {
+                    <option [value]="opt.value">{{ opt.label }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field">
+                <span>Job title</span>
+                <input formControlName="jobTitle" autocomplete="off" />
+              </label>
+              <label class="pw-field">
+                <span>Hire date</span>
+                <input type="date" formControlName="hireDate" />
+              </label>
+              <label class="pw-field">
+                <span>Home branch</span>
+                <select formControlName="homeBranchId">
+                  <option value="">Institution-wide</option>
+                  @for (branch of branches(); track branch.id) {
+                    <option [value]="branch.id">{{ branch.name }}</option>
+                  }
+                </select>
+              </label>
+              @if (modal() === 'create') {
+                <label class="pw-field">
+                  <span>Initial role</span>
+                  <select formControlName="roleCode">
+                    <option value="">None</option>
+                    @for (role of roles(); track role.id) {
+                      <option [value]="role.code">{{ role.name }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field">
+                  <span>Temporary password</span>
+                  <input type="password" formControlName="password" autocomplete="new-password" />
+                </label>
+              }
+            </div>
+          </fieldset>
+
+          <fieldset class="pw-form-section">
+            <legend>Disability</legend>
+            <label class="pw-check">
+              <input type="checkbox" formControlName="hasDisability" />
+              <span>This staff member has a disability</span>
             </label>
-          }
-        </div>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="assignForm.invalid || busy()">
-            Assign role
-          </button>
-        </div>
-      </form>
-    </pw-modal>
+            @if (form.controls.hasDisability.value) {
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Category</span>
+                  <select formControlName="disabilityCategory">
+                    <option value="">Select category</option>
+                    @for (opt of disabilityOptions; track opt.value) {
+                      <option [value]="opt.value">{{ opt.label }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field pw-span-2">
+                  <span>Notes</span>
+                  <textarea rows="2" formControlName="disabilityNotes" placeholder="Workplace adjustments or support needs"></textarea>
+                </label>
+              </div>
+            }
+          </fieldset>
+
+          <div class="pw-form-actions">
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="form.invalid || busy()">
+              {{ modal() === 'edit' ? 'Save changes' : 'Create staff' }}
+            </button>
+          </div>
+        </form>
+      </section>
+    } @else if (modal() === 'assign') {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Staff', action: 'list' },
+          { label: 'Assign role' }
+        ]"
+        title="Assign role"
+        subtitle="Grant a scoped role without hardcoding role names in the UI."
+        (crumbAction)="closeModal()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+      </pw-page-header>
+
+      <section class="pw-form-panel" aria-label="Assign role form">
+        <form class="pw-form" [formGroup]="assignForm" (ngSubmit)="assign()">
+          <fieldset class="pw-form-section">
+            <legend>Assignment</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Role</span>
+                <select formControlName="roleCode">
+                  @for (role of roles(); track role.id) {
+                    <option [value]="role.code">{{ role.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field">
+                <span>Scope</span>
+                <select formControlName="scopeType">
+                  <option value="institution">Institution</option>
+                  <option value="branch">Branch</option>
+                </select>
+              </label>
+              @if (assignForm.controls.scopeType.value === 'branch') {
+                <label class="pw-field">
+                  <span>Branch</span>
+                  <select formControlName="scopeId">
+                    <option value="">Select branch</option>
+                    @for (branch of branches(); track branch.id) {
+                      <option [value]="branch.id">{{ branch.name }}</option>
+                    }
+                  </select>
+                </label>
+              }
+            </div>
+          </fieldset>
+          <div class="pw-form-actions">
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="assignForm.invalid || busy()">
+              Assign role
+            </button>
+          </div>
+        </form>
+      </section>
+    } @else if (modal() === 'exit') {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Staff', action: 'list' },
+          { label: 'Offboard' }
+        ]"
+        title="Offboard staff"
+        subtitle="Revokes access and keeps the employment history."
+        (crumbAction)="closeModal()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+      </pw-page-header>
+
+      <section class="pw-form-panel" aria-label="Offboard form">
+        <form class="pw-form" [formGroup]="exitForm" (ngSubmit)="submitExit()">
+          <fieldset class="pw-form-section">
+            <legend>Exit</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field pw-span-2"><span>Reason</span><textarea rows="3" formControlName="reason"></textarea></label>
+            </div>
+          </fieldset>
+          <div class="pw-form-actions">
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="exitForm.invalid || busy()">
+              Confirm offboard
+            </button>
+          </div>
+        </form>
+      </section>
+    }
+  `,
+  styles: `
+    .pw-check {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      color: var(--pw-label);
+      cursor: pointer;
+    }
+    .pw-check input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--pw-accent);
+    }
   `,
 })
 export class StaffPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly fb = inject(FormBuilder);
   readonly auth = inject(AuthService);
+  private readonly confirm = inject(ConfirmService);
 
   readonly branches = signal<BranchSummary[]>([]);
   readonly roles = signal<RoleTemplate[]>([]);
@@ -421,7 +643,12 @@ export class StaffPageComponent implements OnInit {
   readonly report = signal<StaffReport | null>(null);
   readonly busy = signal(false);
   readonly error = signal('');
-  readonly modal = signal<'create' | 'assign' | null>(null);
+  readonly modal = signal<'create' | 'edit' | 'assign' | 'exit' | null>(null);
+  readonly editingStaffId = signal<string | null>(null);
+  readonly genderOptions = GENDER_OPTIONS;
+  readonly categoryOptions = STAFF_CATEGORY_OPTIONS;
+  readonly disabilityOptions = DISABILITY_OPTIONS;
+  readonly today = new Date().toISOString().slice(0, 10);
   readonly detailTab = signal<'overview' | 'roles'>('overview');
   readonly query = signal('');
   readonly branchFilter = signal('all');
@@ -457,18 +684,53 @@ export class StaffPageComponent implements OnInit {
     });
   });
 
-  readonly form = this.fb.nonNullable.group({
-    displayName: ['', Validators.required],
-    email: ['', [Validators.required, Validators.email]],
-    password: ['', [Validators.required, Validators.minLength(8)]],
-    homeBranchId: [''],
-    roleCode: [''],
-  });
+  private static formDefaults() {
+    return {
+      displayName: '',
+      email: '',
+      password: '',
+      homeBranchId: '',
+      roleCode: '',
+      phone: '',
+      hireDate: '',
+      dateOfBirth: '',
+      gender: 'unspecified',
+      staffCategory: 'teaching',
+      jobTitle: '',
+      hasDisability: false,
+      disabilityCategory: '',
+      disabilityNotes: '',
+    };
+  }
+
+  readonly form = this.fb.nonNullable.group(
+    {
+      displayName: ['', [Validators.required, Validators.minLength(2)]],
+      email: ['', [Validators.required, Validators.email]],
+      password: ['', [Validators.required, Validators.minLength(8)]],
+      homeBranchId: [''],
+      roleCode: [''],
+      phone: [''],
+      hireDate: [''],
+      dateOfBirth: [''],
+      gender: ['unspecified'],
+      staffCategory: ['teaching'],
+      jobTitle: [''],
+      hasDisability: [false],
+      disabilityCategory: [''],
+      disabilityNotes: [''],
+    },
+    { validators: disabilityCategoryRequired },
+  );
 
   readonly assignForm = this.fb.nonNullable.group({
     roleCode: ['branch_admin', Validators.required],
     scopeType: ['institution' as 'institution' | 'branch', Validators.required],
     scopeId: [''],
+  });
+
+  readonly exitForm = this.fb.nonNullable.group({
+    reason: ['', [Validators.required, Validators.minLength(2)]],
   });
 
   ngOnInit() {
@@ -477,11 +739,88 @@ export class StaffPageComponent implements OnInit {
 
   openModal(kind: 'create' | 'assign') {
     this.error.set('');
+    if (kind === 'create') {
+      this.editingStaffId.set(null);
+      this.setAccountValidators(true);
+      this.form.reset(StaffPageComponent.formDefaults());
+    }
     this.modal.set(kind);
+  }
+
+  openExit(member: StaffMember) {
+    this.error.set('');
+    this.selectedStaffId.set(member.id);
+    this.exitForm.reset({ reason: '' });
+    this.modal.set('exit');
+  }
+
+  openEdit(member: StaffMember) {
+    this.error.set('');
+    this.editingStaffId.set(member.id);
+    this.setAccountValidators(false);
+    this.form.reset({
+      ...StaffPageComponent.formDefaults(),
+      displayName: member.displayName,
+      homeBranchId: member.homeBranchId ?? '',
+      phone: member.phone ?? '',
+      hireDate: member.hireDate ? member.hireDate.slice(0, 10) : '',
+      dateOfBirth: member.dateOfBirth ? member.dateOfBirth.slice(0, 10) : '',
+      gender: member.gender || 'unspecified',
+      staffCategory: member.staffCategory || 'teaching',
+      jobTitle: member.jobTitle ?? '',
+      hasDisability: Boolean(member.hasDisability),
+      disabilityCategory: member.disabilityCategory ?? '',
+      disabilityNotes: member.disabilityNotes ?? '',
+    });
+    this.modal.set('edit');
   }
 
   closeModal() {
     this.modal.set(null);
+    this.editingStaffId.set(null);
+  }
+
+  /** Email and password only apply when creating a sign-in account. */
+  private setAccountValidators(creating: boolean) {
+    const { email, password } = this.form.controls;
+    if (creating) {
+      email.setValidators([Validators.required, Validators.email]);
+      password.setValidators([Validators.required, Validators.minLength(8)]);
+    } else {
+      email.clearValidators();
+      password.clearValidators();
+    }
+    email.updateValueAndValidity({ emitEvent: false });
+    password.updateValueAndValidity({ emitEvent: false });
+  }
+
+  genderLabel(gender?: string | null) {
+    if (!gender || gender === 'unspecified') {
+      return '—';
+    }
+    return gender.charAt(0).toUpperCase() + gender.slice(1);
+  }
+
+  categoryLabel(category?: string | null) {
+    return this.categoryOptions.find((opt) => opt.value === category)?.label ?? '—';
+  }
+
+  disabilityLabel(category?: string | null) {
+    if (!category) {
+      return '—';
+    }
+    return this.disabilityOptions.find((opt) => opt.value === category)?.label ?? category;
+  }
+
+  formatDateOnly(value?: string | null) {
+    if (!value) {
+      return '—';
+    }
+    const date = new Date(value.includes('T') ? value : `${value}T00:00:00`);
+    if (Number.isNaN(date.getTime())) {
+      return value;
+    }
+    return new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
   }
 
   activeCount() {
@@ -512,7 +851,7 @@ export class StaffPageComponent implements OnInit {
   }
 
   branchLabel(branchId: string): string {
-    return this.branches().find((b) => b.id === branchId)?.name ?? branchId.slice(0, 8);
+    return this.branches().find((b) => b.id === branchId)?.name ?? 'Unknown';
   }
 
   reload() {
@@ -539,12 +878,46 @@ export class StaffPageComponent implements OnInit {
     }
   }
 
-  create() {
+  save() {
     if (this.form.invalid) {
       return;
     }
-    this.busy.set(true);
+    const editingId = this.editingStaffId();
     const raw = this.form.getRawValue();
+    const hasDisability = raw.hasDisability;
+    const disabilityCategory = hasDisability ? raw.disabilityCategory : null;
+    const disabilityNotes = hasDisability ? raw.disabilityNotes.trim() || null : null;
+    this.busy.set(true);
+
+    if (editingId) {
+      this.http
+        .put(`${API_BASE}/tenant/hr/staff/${editingId}`, {
+          displayName: raw.displayName.trim(),
+          phone: raw.phone.trim() || null,
+          hireDate: raw.hireDate || null,
+          dateOfBirth: raw.dateOfBirth || null,
+          gender: raw.gender,
+          staffCategory: raw.staffCategory,
+          jobTitle: raw.jobTitle.trim() || null,
+          homeBranchId: raw.homeBranchId || null,
+          hasDisability,
+          disabilityCategory,
+          disabilityNotes,
+        })
+        .subscribe({
+          next: () => {
+            this.busy.set(false);
+            this.closeModal();
+            this.reload();
+          },
+          error: (err) => {
+            this.busy.set(false);
+            this.error.set(err?.error?.message ?? 'Staff update failed');
+          },
+        });
+      return;
+    }
+
     const roleAssignments =
       raw.roleCode && this.auth.hasPermission('hr.roles.assign')
         ? [
@@ -557,23 +930,26 @@ export class StaffPageComponent implements OnInit {
         : [];
     this.http
       .post(`${API_BASE}/tenant/hr/staff`, {
-        displayName: raw.displayName,
-        email: raw.email,
+        displayName: raw.displayName.trim(),
+        email: raw.email.trim(),
         password: raw.password,
         employeeCode: slugifyCode(raw.displayName, 'staff'),
+        phone: raw.phone.trim() || undefined,
+        hireDate: raw.hireDate || undefined,
+        dateOfBirth: raw.dateOfBirth || null,
+        gender: raw.gender,
+        staffCategory: raw.staffCategory,
+        jobTitle: raw.jobTitle.trim() || null,
         homeBranchId: raw.homeBranchId || null,
+        hasDisability,
+        disabilityCategory,
+        disabilityNotes,
         roleAssignments,
       })
       .subscribe({
         next: () => {
           this.busy.set(false);
-          this.form.reset({
-            displayName: '',
-            email: '',
-            password: '',
-            homeBranchId: '',
-            roleCode: '',
-          });
+          this.form.reset(StaffPageComponent.formDefaults());
           this.closeModal();
           this.reload();
         },
@@ -590,6 +966,36 @@ export class StaffPageComponent implements OnInit {
       next: (rows) => this.assignments.set(rows),
       error: (err) => this.error.set(err?.error?.message ?? 'Failed to load roles'),
     });
+  }
+
+  async submitExit() {
+    const staffId = this.selectedStaffId();
+    if (!staffId || this.exitForm.invalid) {
+      return;
+    }
+    const ok = await this.confirm.ask({
+      title: 'Offboard staff member?',
+      message: 'This ends their employment access, revokes sessions, and closes active role assignments.',
+      confirmLabel: 'Confirm offboard',
+      tone: 'danger',
+    });
+    if (!ok) {
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/hr/staff/${staffId}/exit`, this.exitForm.getRawValue())
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.closeModal();
+          this.reload();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Offboard failed');
+        },
+      });
   }
 
   assign() {
@@ -622,9 +1028,18 @@ export class StaffPageComponent implements OnInit {
       });
   }
 
-  revoke(assignmentId: string) {
+  async revoke(assignmentId: string) {
     const staffId = this.selectedStaffId();
     if (!staffId) {
+      return;
+    }
+    const ok = await this.confirm.ask({
+      title: 'Revoke role?',
+      message: 'This staff member will lose the permissions from this role assignment immediately.',
+      confirmLabel: 'Revoke role',
+      tone: 'danger',
+    });
+    if (!ok) {
       return;
     }
     this.busy.set(true);

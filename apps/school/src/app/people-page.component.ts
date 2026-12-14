@@ -1,9 +1,23 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import {
+  AbstractControl,
+  FormBuilder,
+  ReactiveFormsModule,
+  ValidationErrors,
+  ValidatorFn,
+  Validators,
+} from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { IconComponent, ModalComponent, PageHeaderComponent } from '@plentywise/ui';
+import {
+  IconComponent,
+  NIGERIA_STATES,
+  PageHeaderComponent,
+  nigeriaLgaOptions,
+  nigeriaStateName,
+} from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
+import { InstitutionProfileService } from './institution-profile.service';
 import { BranchContextService } from './branch-context.service';
 import { PROGRAMME_OPTIONS } from './form-helpers';
 
@@ -40,6 +54,15 @@ interface StudentSummary {
   homeBranchId: string;
   className?: string | null;
   classId?: string | null;
+  nationality?: string | null;
+  stateOfOriginCode?: string | null;
+  lgaOfOrigin?: string | null;
+  addressLine?: string | null;
+  religion?: string | null;
+  bloodGroup?: string | null;
+  hasDisability?: boolean;
+  disabilityCategory?: string | null;
+  disabilityNotes?: string | null;
 }
 
 interface StudentGuardian {
@@ -49,12 +72,51 @@ interface StudentGuardian {
   phone: string | null;
   relationship: string;
   isPrimary: boolean;
+  addressLine?: string | null;
 }
 
 interface StudentDetail extends StudentSummary {
   currentClass: { id: string; name: string; code: string } | null;
   guardians: StudentGuardian[];
 }
+
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] as const;
+
+const GENDER_OPTIONS = [
+  { value: 'female', label: 'Female' },
+  { value: 'male', label: 'Male' },
+  { value: 'other', label: 'Other' },
+  { value: 'unspecified', label: 'Prefer not to say' },
+] as const;
+
+const DISABILITY_OPTIONS = [
+  { value: 'visual', label: 'Visual' },
+  { value: 'hearing', label: 'Hearing' },
+  { value: 'physical', label: 'Physical / mobility' },
+  { value: 'intellectual', label: 'Intellectual' },
+  { value: 'speech', label: 'Speech' },
+  { value: 'multiple', label: 'Multiple' },
+  { value: 'other', label: 'Other' },
+  { value: 'unspecified', label: 'Not specified' },
+] as const;
+
+const RELATIONSHIP_OPTIONS = [
+  { value: 'father', label: 'Father' },
+  { value: 'mother', label: 'Mother' },
+  { value: 'guardian', label: 'Guardian' },
+  { value: 'grandparent', label: 'Grandparent' },
+  { value: 'sibling', label: 'Sibling' },
+  { value: 'uncle', label: 'Uncle' },
+  { value: 'aunt', label: 'Aunt' },
+  { value: 'other', label: 'Other' },
+] as const;
+
+/** A recorded disability must carry a category. */
+const disabilityCategoryRequired: ValidatorFn = (group: AbstractControl): ValidationErrors | null => {
+  const hasDisability = group.get('hasDisability')?.value === true;
+  const category = group.get('disabilityCategory')?.value;
+  return hasDisability && !category ? { disabilityCategoryRequired: true } : null;
+};
 
 interface StudentReport {
   totalStudents: number;
@@ -94,9 +156,9 @@ interface StudentExamRow {
 @Component({
   selector: 'pw-people-page',
   standalone: true,
-  imports: [ReactiveFormsModule, PageHeaderComponent, IconComponent, ModalComponent],
+  imports: [ReactiveFormsModule, PageHeaderComponent, IconComponent],
   template: `
-    @if (selected(); as student) {
+    @if (!modal() && selected(); as student) {
       <pw-page-header
         [crumbs]="[
           { label: 'Home', link: '/' },
@@ -110,6 +172,11 @@ interface StudentExamRow {
         <button type="button" class="pw-button pw-button-secondary" (click)="clearSelection()">
           Back to Students
         </button>
+        @if (auth.hasPermission('students.records.manage')) {
+          <button type="button" class="pw-button pw-button-primary" (click)="openEditStudent(student)">
+            Edit student
+          </button>
+        }
       </pw-page-header>
 
       @if (error()) {
@@ -164,11 +231,29 @@ interface StudentExamRow {
             <div class="pw-kv">
               <div class="pw-kv-row"><span>Date of Birth</span><strong>{{ formatDateOnly(student.dateOfBirth) }}</strong></div>
               <div class="pw-kv-row"><span>Gender</span><strong>{{ genderLabel(student.gender) }}</strong></div>
-              <div class="pw-kv-row"><span>State of Origin</span><strong class="pw-dash">—</strong></div>
-              <div class="pw-kv-row"><span>Address</span><strong class="pw-dash">—</strong></div>
-              <div class="pw-kv-row"><span>Nationality</span><strong class="pw-dash">—</strong></div>
-              <div class="pw-kv-row"><span>Religion</span><strong class="pw-dash">—</strong></div>
-              <div class="pw-kv-row"><span>Blood Group</span><strong class="pw-dash">—</strong></div>
+              <div class="pw-kv-row"><span>Other Names</span><strong>{{ student.otherNames || '—' }}</strong></div>
+              <div class="pw-kv-row"><span>Nationality</span><strong>{{ student.nationality || '—' }}</strong></div>
+              <div class="pw-kv-row"><span>State of Origin</span><strong>{{ stateLabel(student.stateOfOriginCode) }}</strong></div>
+              <div class="pw-kv-row"><span>LGA of Origin</span><strong>{{ student.lgaOfOrigin || '—' }}</strong></div>
+              <div class="pw-kv-row"><span>Address</span><strong>{{ student.addressLine || '—' }}</strong></div>
+              <div class="pw-kv-row"><span>Religion</span><strong>{{ student.religion || '—' }}</strong></div>
+              <div class="pw-kv-row"><span>Blood Group</span><strong>{{ student.bloodGroup || '—' }}</strong></div>
+            </div>
+          </section>
+          <section class="pw-panel">
+            <header class="pw-panel-head"><h2>Disability</h2></header>
+            <div class="pw-kv">
+              <div class="pw-kv-row">
+                <span>Has disability</span>
+                <strong>{{ student.hasDisability ? 'Yes' : 'No' }}</strong>
+              </div>
+              @if (student.hasDisability) {
+                <div class="pw-kv-row">
+                  <span>Category</span>
+                  <strong>{{ disabilityLabel(student.disabilityCategory) }}</strong>
+                </div>
+                <div class="pw-kv-row"><span>Notes</span><strong>{{ student.disabilityNotes || '—' }}</strong></div>
+              }
             </div>
           </section>
           <section class="pw-panel">
@@ -176,10 +261,10 @@ interface StudentExamRow {
             @if (primaryGuardian(); as guardian) {
               <div class="pw-kv">
                 <div class="pw-kv-row"><span>Full Name</span><strong>{{ guardian.fullName }}</strong></div>
-                <div class="pw-kv-row"><span>Relationship</span><strong>{{ guardian.relationship }}</strong></div>
+                <div class="pw-kv-row"><span>Relationship</span><strong>{{ relationshipLabel(guardian.relationship) }}</strong></div>
                 <div class="pw-kv-row"><span>Phone</span><strong>{{ guardian.phone || '—' }}</strong></div>
                 <div class="pw-kv-row"><span>Email</span><strong>{{ guardian.email || '—' }}</strong></div>
-                <div class="pw-kv-row"><span>Address</span><strong class="pw-dash">—</strong></div>
+                <div class="pw-kv-row"><span>Address</span><strong>{{ guardian.addressLine || '—' }}</strong></div>
               </div>
             } @else {
               <p class="pw-hint">No guardian linked to this student.</p>
@@ -230,6 +315,9 @@ interface StudentExamRow {
           </div>
           @if (auth.hasPermission('students.records.manage')) {
             <div class="pw-panel-actions">
+              <button type="button" class="pw-button pw-button-secondary" (click)="openModal('transfer')">
+                Transfer
+              </button>
               <button type="button" class="pw-button pw-button-primary" (click)="openModal('enrol')">
                 Enrol in class
               </button>
@@ -308,7 +396,7 @@ interface StudentExamRow {
           </div>
         </section>
       }
-    } @else {
+    } @else if (!modal()) {
       <pw-page-header
         [crumbs]="[
           { label: 'Home', link: '/' },
@@ -517,149 +605,395 @@ interface StudentExamRow {
           </table>
         </div>
       </section>
-    }
+    } @else if (modal() === 'student') {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Students', action: 'list' },
+          { label: editingStudentId() ? 'Edit student' : 'Add student' }
+        ]"
+        [title]="editingStudentId() ? 'Edit student' : 'Add student'"
+        [subtitle]="
+          editingStudentId()
+            ? 'Update the enrolment record. Guardian details are managed separately.'
+            : 'Register a student with full enrolment details and a primary guardian.'
+        "
+        (crumbAction)="closeModal()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+      </pw-page-header>
 
-    <pw-modal
-      [open]="modal() === 'student'"
-      title="Add Student"
-      subtitle="Register a student with guardian contact."
-      size="lg"
-      (closed)="closeModal()"
-    >
-      <div class="pw-modal-stepper" aria-hidden="true">
-        <div class="pw-modal-step is-active"><strong>1. Personal</strong><span>Name and campus</span></div>
-        <div class="pw-modal-step"><strong>2. Academic</strong><span>Assigned after enrol</span></div>
-        <div class="pw-modal-step"><strong>3. Guardian</strong><span>Primary contact</span></div>
-      </div>
-      <form class="pw-form" [formGroup]="studentForm" (ngSubmit)="createStudent()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Branch</span>
-            <select formControlName="homeBranchId">
-              <option value="">Select branch</option>
-              @for (branch of branches(); track branch.id) {
-                <option [value]="branch.id">{{ branch.name }}</option>
-              }
-            </select>
-          </label>
-          <label class="pw-field"><span>First name</span><input formControlName="firstName" /></label>
-          <label class="pw-field"><span>Last name</span><input formControlName="lastName" /></label>
-          <label class="pw-field"><span>Guardian name</span><input formControlName="guardianName" /></label>
-        </div>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="studentForm.invalid || busy()">
-            Create student
-          </button>
-        </div>
-      </form>
-    </pw-modal>
+      @if (error()) {
+        <p class="pw-banner" role="alert">{{ error() }}</p>
+      }
 
-    <pw-modal
-      [open]="modal() === 'admission'"
-      title="New admission"
-      subtitle="Submit an application into the admissions pipeline."
-      (closed)="closeModal()"
-    >
-      <form class="pw-form" [formGroup]="admissionForm" (ngSubmit)="createAdmission()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Branch</span>
-            <select formControlName="branchId">
-              <option value="">Select branch</option>
-              @for (branch of branches(); track branch.id) {
-                <option [value]="branch.id">{{ branch.name }}</option>
-              }
-            </select>
-          </label>
-          <label class="pw-field"><span>First name</span><input formControlName="firstName" /></label>
-          <label class="pw-field"><span>Last name</span><input formControlName="lastName" /></label>
-          <label class="pw-field"><span>Guardian name</span><input formControlName="guardianName" /></label>
-          <label class="pw-field">
-            <span>Target class</span>
-            <select formControlName="targetClassId">
-              <option value="">Optional</option>
-              @for (klass of classesForBranch(admissionForm.controls.branchId.value); track klass.id) {
-                <option [value]="klass.id">{{ klass.name }}</option>
-              }
-            </select>
-          </label>
-        </div>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="admissionForm.invalid || busy()">
-            Submit application
-          </button>
-        </div>
-      </form>
-    </pw-modal>
+      <section class="pw-form-panel" aria-label="Student form">
+        <form class="pw-form" [formGroup]="studentForm" (ngSubmit)="saveStudent()">
+          <fieldset class="pw-form-section">
+            <legend>Personal</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Branch</span>
+                <select formControlName="homeBranchId">
+                  <option value="">Select branch</option>
+                  @for (branch of branches(); track branch.id) {
+                    <option [value]="branch.id">{{ branch.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field">
+                <span>Gender</span>
+                <select formControlName="gender">
+                  @for (opt of genderOptions; track opt.value) {
+                    <option [value]="opt.value">{{ opt.label }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field"><span>First name</span><input formControlName="firstName" autocomplete="off" /></label>
+              <label class="pw-field"><span>Last name</span><input formControlName="lastName" autocomplete="off" /></label>
+              <label class="pw-field"><span>Other names</span><input formControlName="otherNames" autocomplete="off" /></label>
+              <label class="pw-field">
+                <span>Date of birth</span>
+                <input type="date" formControlName="dateOfBirth" [max]="today" />
+              </label>
+              <label class="pw-field">
+                <span>Blood group</span>
+                <select formControlName="bloodGroup">
+                  <option value="">Not recorded</option>
+                  @for (group of bloodGroups; track group) {
+                    <option [value]="group">{{ group }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field"><span>Religion</span><input formControlName="religion" autocomplete="off" /></label>
+            </div>
+          </fieldset>
 
-    <pw-modal
-      [open]="modal() === 'family'"
-      title="Grant family access"
-      subtitle="Create a guardian login linked to a student."
-      (closed)="closeModal()"
-    >
-      <form class="pw-form" [formGroup]="familyForm" (ngSubmit)="grantFamily()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Student</span>
-            <select formControlName="studentId">
-              <option value="">Select student</option>
-              @for (student of students(); track student.id) {
-                <option [value]="student.id">{{ student.firstName }} {{ student.lastName }}</option>
-              }
-            </select>
-          </label>
-          <label class="pw-field"><span>Guardian display name</span><input formControlName="displayName" /></label>
-          <label class="pw-field"><span>Guardian email</span><input type="email" formControlName="email" /></label>
-          <label class="pw-field"><span>Temporary password</span><input type="password" formControlName="password" /></label>
-        </div>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="familyForm.invalid || busy()">
-            Grant access
-          </button>
-        </div>
-      </form>
-    </pw-modal>
+          <fieldset class="pw-form-section">
+            <legend>Residence and origin</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field"><span>Nationality</span><input formControlName="nationality" autocomplete="off" /></label>
+              <label class="pw-field">
+                <span>State of origin</span>
+                <select formControlName="stateOfOriginCode" (change)="onOriginStateChange()">
+                  <option value="">Not recorded</option>
+                  @for (state of states; track state.code) {
+                    <option [value]="state.code">{{ state.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field">
+                <span>LGA of origin</span>
+                <select formControlName="lgaOfOrigin" [disabled]="!studentForm.controls.stateOfOriginCode.value">
+                  <option value="">{{ studentForm.controls.stateOfOriginCode.value ? 'Select LGA' : 'Select state first' }}</option>
+                  @for (lga of originLgaOptions(); track lga) {
+                    <option [value]="lga">{{ lga }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field pw-span-2">
+                <span>Home address</span>
+                <textarea rows="2" formControlName="addressLine"></textarea>
+              </label>
+            </div>
+          </fieldset>
 
-    <pw-modal
-      [open]="modal() === 'enrol'"
-      title="Enrol student"
-      subtitle="Place this student into a class for the current structure."
-      (closed)="closeModal()"
-    >
-      @if (selected(); as student) {
-        <form class="pw-form" [formGroup]="enrollForm" (ngSubmit)="enrollStudent(student)">
-          <div class="pw-inset">
-            <label class="pw-field">
-              <span>Class</span>
-              <select formControlName="classId">
-                <option value="">Select class</option>
-                @for (klass of classesForBranch(student.homeBranchId); track klass.id) {
-                  <option [value]="klass.id">{{ klass.name }}</option>
-                }
-              </select>
+          <fieldset class="pw-form-section">
+            <legend>Disability</legend>
+            <label class="pw-check">
+              <input type="checkbox" formControlName="hasDisability" />
+              <span>This student has a disability</span>
             </label>
-            <label class="pw-field">
-              <span>Programme</span>
-              <select formControlName="programmeCode">
-                @for (opt of programmeOptions; track opt.code) {
-                  <option [value]="opt.code">{{ opt.label }}</option>
-                }
-              </select>
-            </label>
-          </div>
-          <div class="pw-modal-actions">
+            @if (studentForm.controls.hasDisability.value) {
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Category</span>
+                  <select formControlName="disabilityCategory">
+                    <option value="">Select category</option>
+                    @for (opt of disabilityOptions; track opt.value) {
+                      <option [value]="opt.value">{{ opt.label }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field pw-span-2">
+                  <span>Notes</span>
+                  <textarea rows="2" formControlName="disabilityNotes" placeholder="Support needs, assistive devices, medical advice"></textarea>
+                </label>
+              </div>
+            }
+          </fieldset>
+
+          @if (!editingStudentId()) {
+            <fieldset class="pw-form-section">
+              <legend>Guardian</legend>
+              <div class="pw-form-grid">
+                <label class="pw-field"><span>Full name</span><input formControlName="guardianName" autocomplete="off" /></label>
+                <label class="pw-field">
+                  <span>Relationship</span>
+                  <select formControlName="guardianRelationship">
+                    @for (opt of relationshipOptions; track opt.value) {
+                      <option [value]="opt.value">{{ opt.label }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field"><span>Phone</span><input type="tel" formControlName="guardianPhone" autocomplete="off" /></label>
+                <label class="pw-field"><span>Email</span><input type="email" formControlName="guardianEmail" autocomplete="off" /></label>
+                <label class="pw-field pw-span-2">
+                  <span>Address</span>
+                  <textarea rows="2" formControlName="guardianAddressLine"></textarea>
+                </label>
+              </div>
+            </fieldset>
+          }
+
+          <div class="pw-form-actions">
             <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-            <button class="pw-button pw-button-primary" type="submit" [disabled]="enrollForm.invalid || busy()">
-              Enrol student
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="studentForm.invalid || busy()">
+              {{ editingStudentId() ? 'Save changes' : 'Create student' }}
             </button>
           </div>
         </form>
+      </section>
+    } @else if (modal() === 'admission') {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Students', action: 'list' },
+          { label: 'New admission' }
+        ]"
+        title="New admission"
+        subtitle="Submit an application into the admissions pipeline."
+        (crumbAction)="closeModal()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+      </pw-page-header>
+
+      @if (error()) {
+        <p class="pw-banner" role="alert">{{ error() }}</p>
       }
-    </pw-modal>
+
+      <section class="pw-form-panel" aria-label="Admission form">
+        <form class="pw-form" [formGroup]="admissionForm" (ngSubmit)="createAdmission()">
+          <fieldset class="pw-form-section">
+            <legend>Applicant</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Branch</span>
+                <select formControlName="branchId">
+                  <option value="">Select branch</option>
+                  @for (branch of branches(); track branch.id) {
+                    <option [value]="branch.id">{{ branch.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field">
+                <span>Target class</span>
+                <select formControlName="targetClassId">
+                  <option value="">Optional</option>
+                  @for (klass of classesForBranch(admissionForm.controls.branchId.value); track klass.id) {
+                    <option [value]="klass.id">{{ klass.name }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field"><span>First name</span><input formControlName="firstName" autocomplete="off" /></label>
+              <label class="pw-field"><span>Last name</span><input formControlName="lastName" autocomplete="off" /></label>
+              <label class="pw-field">
+                <span>Date of birth</span>
+                <input type="date" formControlName="dateOfBirth" [max]="today" />
+              </label>
+              <label class="pw-field">
+                <span>Gender</span>
+                <select formControlName="gender">
+                  @for (opt of genderOptions; track opt.value) {
+                    <option [value]="opt.value">{{ opt.label }}</option>
+                  }
+                </select>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="pw-form-section">
+            <legend>Guardian</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field"><span>Full name</span><input formControlName="guardianName" autocomplete="off" /></label>
+              <label class="pw-field">
+                <span>Relationship</span>
+                <select formControlName="guardianRelationship">
+                  @for (opt of relationshipOptions; track opt.value) {
+                    <option [value]="opt.value">{{ opt.label }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field"><span>Phone</span><input type="tel" formControlName="guardianPhone" autocomplete="off" /></label>
+              <label class="pw-field"><span>Email</span><input type="email" formControlName="guardianEmail" autocomplete="off" /></label>
+            </div>
+          </fieldset>
+
+          <div class="pw-form-actions">
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="admissionForm.invalid || busy()">
+              Submit application
+            </button>
+          </div>
+        </form>
+      </section>
+    } @else if (modal() === 'family') {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Students', action: 'list' },
+          { label: 'Family access' }
+        ]"
+        title="Grant family access"
+        subtitle="Create a guardian login linked to a student."
+        (crumbAction)="closeModal()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+      </pw-page-header>
+
+      <section class="pw-form-panel" aria-label="Family access form">
+        <form class="pw-form" [formGroup]="familyForm" (ngSubmit)="grantFamily()">
+          <fieldset class="pw-form-section">
+            <legend>Guardian account</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Student</span>
+                <select formControlName="studentId">
+                  <option value="">Select student</option>
+                  @for (student of students(); track student.id) {
+                    <option [value]="student.id">{{ student.firstName }} {{ student.lastName }}</option>
+                  }
+                </select>
+              </label>
+              <label class="pw-field"><span>Guardian display name</span><input formControlName="displayName" /></label>
+              <label class="pw-field"><span>Guardian email</span><input type="email" formControlName="email" /></label>
+              <label class="pw-field"><span>Temporary password</span><input type="password" formControlName="password" /></label>
+            </div>
+          </fieldset>
+          <div class="pw-form-actions">
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+            <button class="pw-button pw-button-primary" type="submit" [disabled]="familyForm.invalid || busy()">
+              Grant access
+            </button>
+          </div>
+        </form>
+      </section>
+    } @else if (modal() === 'enrol') {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Students', action: 'list' },
+          { label: 'Enrol student' }
+        ]"
+        title="Enrol student"
+        subtitle="Place this student into a class for the current structure."
+        (crumbAction)="closeModal()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+      </pw-page-header>
+
+      @if (selected(); as student) {
+        <section class="pw-form-panel" aria-label="Enrolment form">
+          <form class="pw-form" [formGroup]="enrollForm" (ngSubmit)="enrollStudent(student)">
+            <fieldset class="pw-form-section">
+              <legend>Placement</legend>
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Class</span>
+                  <select formControlName="classId">
+                    <option value="">Select class</option>
+                    @for (klass of classesForBranch(student.homeBranchId); track klass.id) {
+                      <option [value]="klass.id">{{ klass.name }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field">
+                  <span>Programme</span>
+                  <select formControlName="programmeCode">
+                    @for (opt of programmeOptions(); track opt.code) {
+                      <option [value]="opt.code">{{ opt.label }}</option>
+                    }
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+            <div class="pw-form-actions">
+              <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+              <button class="pw-button pw-button-primary" type="submit" [disabled]="enrollForm.invalid || busy()">
+                Enrol student
+              </button>
+            </div>
+          </form>
+        </section>
+      }
+    } @else if (modal() === 'transfer') {
+      <pw-page-header
+        [crumbs]="[
+          { label: 'Home', link: '/' },
+          { label: 'Students', action: 'list' },
+          { label: 'Transfer student' }
+        ]"
+        title="Transfer student"
+        subtitle="Move the student to another campus class. Both branches must be in your scope."
+        (crumbAction)="closeModal()"
+      >
+        <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+      </pw-page-header>
+
+      @if (selected(); as student) {
+        <section class="pw-form-panel" aria-label="Transfer form">
+          <form class="pw-form" [formGroup]="transferForm" (ngSubmit)="transferStudent(student)">
+            <fieldset class="pw-form-section">
+              <legend>Destination</legend>
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Destination campus</span>
+                  <select formControlName="toBranchId">
+                    <option value="">Select campus</option>
+                    @for (branch of branches(); track branch.id) {
+                      @if (branch.id !== student.homeBranchId) {
+                        <option [value]="branch.id">{{ branch.name }}</option>
+                      }
+                    }
+                  </select>
+                </label>
+                <label class="pw-field">
+                  <span>Destination class</span>
+                  <select formControlName="toClassId">
+                    <option value="">Select class</option>
+                    @for (klass of classesForBranch(transferForm.controls.toBranchId.value); track klass.id) {
+                      <option [value]="klass.id">{{ klass.name }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field pw-span-2"><span>Reason</span><input formControlName="reason" /></label>
+              </div>
+            </fieldset>
+            <div class="pw-form-actions">
+              <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
+              <button class="pw-button pw-button-primary" type="submit" [disabled]="transferForm.invalid || busy()">
+                Transfer student
+              </button>
+            </div>
+          </form>
+        </section>
+      }
+    }
+  `,
+  styles: `
+    .pw-check {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      color: var(--pw-label);
+      cursor: pointer;
+    }
+    .pw-check input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--pw-accent);
+    }
   `,
 })
 export class PeoplePageComponent implements OnInit {
@@ -668,7 +1002,22 @@ export class PeoplePageComponent implements OnInit {
   readonly auth = inject(AuthService);
   private readonly branchContext = inject(BranchContextService);
 
-  readonly programmeOptions = PROGRAMME_OPTIONS;
+  readonly institution = inject(InstitutionProfileService);
+  readonly programmeOptions = computed(() => {
+    const options: Array<{ code: string; label: string }> = PROGRAMME_OPTIONS.filter(
+      (opt) => opt.code !== 'islamiyyah' || this.institution.islamiyyah(),
+    ).map((opt) => ({ code: opt.code, label: opt.label }));
+    if (this.institution.tvet()) {
+      options.push({ code: 'tvet', label: 'TVET / non-formal' });
+    }
+    return options;
+  });
+  readonly states = NIGERIA_STATES;
+  readonly bloodGroups = BLOOD_GROUPS;
+  readonly genderOptions = GENDER_OPTIONS;
+  readonly disabilityOptions = DISABILITY_OPTIONS;
+  readonly relationshipOptions = RELATIONSHIP_OPTIONS;
+  readonly today = new Date().toISOString().slice(0, 10);
 
   readonly branches = signal<BranchSummary[]>([]);
   readonly classes = signal<ClassSummary[]>([]);
@@ -677,7 +1026,8 @@ export class PeoplePageComponent implements OnInit {
   readonly report = signal<StudentReport | null>(null);
   readonly busy = signal(false);
   readonly error = signal('');
-  readonly modal = signal<'student' | 'admission' | 'family' | 'enrol' | null>(null);
+  readonly modal = signal<'student' | 'admission' | 'family' | 'enrol' | 'transfer' | null>(null);
+  readonly editingStudentId = signal<string | null>(null);
   readonly selected = signal<StudentSummary | null>(null);
   readonly detail = signal<StudentDetail | null>(null);
   readonly detailTab = signal<'overview' | 'academics' | 'attendance' | 'exams'>('overview');
@@ -745,16 +1095,65 @@ export class PeoplePageComponent implements OnInit {
     branchId: ['', Validators.required],
     firstName: ['', Validators.required],
     lastName: ['', Validators.required],
-    guardianName: ['', Validators.required],
+    dateOfBirth: [''],
+    gender: ['unspecified'],
+    guardianName: ['', [Validators.required, Validators.minLength(2)]],
+    guardianRelationship: ['guardian'],
+    guardianPhone: [''],
+    guardianEmail: ['', Validators.email],
     targetClassId: [''],
   });
 
-  readonly studentForm = this.fb.nonNullable.group({
-    homeBranchId: ['', Validators.required],
-    firstName: ['', Validators.required],
-    lastName: ['', Validators.required],
-    guardianName: ['', Validators.required],
-  });
+  private static studentFormDefaults() {
+    return {
+      homeBranchId: '',
+      firstName: '',
+      lastName: '',
+      otherNames: '',
+      dateOfBirth: '',
+      gender: 'unspecified',
+      nationality: 'Nigerian',
+      stateOfOriginCode: '',
+      lgaOfOrigin: '',
+      addressLine: '',
+      religion: '',
+      bloodGroup: '',
+      hasDisability: false,
+      disabilityCategory: '',
+      disabilityNotes: '',
+      guardianName: '',
+      guardianRelationship: 'guardian',
+      guardianPhone: '',
+      guardianEmail: '',
+      guardianAddressLine: '',
+    };
+  }
+
+  readonly studentForm = this.fb.nonNullable.group(
+    {
+      homeBranchId: ['', Validators.required],
+      firstName: ['', Validators.required],
+      lastName: ['', Validators.required],
+      otherNames: [''],
+      dateOfBirth: [''],
+      gender: ['unspecified'],
+      nationality: ['Nigerian', Validators.minLength(2)],
+      stateOfOriginCode: [''],
+      lgaOfOrigin: [''],
+      addressLine: [''],
+      religion: [''],
+      bloodGroup: [''],
+      hasDisability: [false],
+      disabilityCategory: [''],
+      disabilityNotes: [''],
+      guardianName: ['', [Validators.required, Validators.minLength(2)]],
+      guardianRelationship: ['guardian'],
+      guardianPhone: [''],
+      guardianEmail: ['', Validators.email],
+      guardianAddressLine: [''],
+    },
+    { validators: disabilityCategoryRequired },
+  );
 
   readonly familyForm = this.fb.nonNullable.group({
     studentId: ['', Validators.required],
@@ -766,6 +1165,12 @@ export class PeoplePageComponent implements OnInit {
   readonly enrollForm = this.fb.nonNullable.group({
     classId: ['', Validators.required],
     programmeCode: [''],
+  });
+
+  readonly transferForm = this.fb.nonNullable.group({
+    toBranchId: ['', Validators.required],
+    toClassId: ['', Validators.required],
+    reason: [''],
   });
 
   pageStart() {
@@ -787,13 +1192,62 @@ export class PeoplePageComponent implements OnInit {
     return Math.max(0, this.students().length - this.activeStudentCount());
   }
 
-  openModal(kind: 'student' | 'admission' | 'family' | 'enrol') {
+  openModal(kind: 'student' | 'admission' | 'family' | 'enrol' | 'transfer') {
     this.error.set('');
+    if (kind === 'student') {
+      this.editingStudentId.set(null);
+      this.studentForm.reset(PeoplePageComponent.studentFormDefaults());
+      const preferred = this.branchContext.branchId();
+      if (preferred) {
+        this.studentForm.patchValue({ homeBranchId: preferred });
+      }
+    }
     this.modal.set(kind);
+  }
+
+  openEditStudent(student: StudentSummary) {
+    this.error.set('');
+    this.editingStudentId.set(student.id);
+    this.studentForm.reset({
+      ...PeoplePageComponent.studentFormDefaults(),
+      homeBranchId: student.homeBranchId,
+      firstName: student.firstName,
+      lastName: student.lastName,
+      otherNames: student.otherNames ?? '',
+      dateOfBirth: student.dateOfBirth ? student.dateOfBirth.slice(0, 10) : '',
+      gender: student.gender || 'unspecified',
+      nationality: student.nationality ?? '',
+      stateOfOriginCode: student.stateOfOriginCode ?? '',
+      lgaOfOrigin: student.lgaOfOrigin ?? '',
+      addressLine: student.addressLine ?? '',
+      religion: student.religion ?? '',
+      bloodGroup: student.bloodGroup ?? '',
+      hasDisability: Boolean(student.hasDisability),
+      disabilityCategory: student.disabilityCategory ?? '',
+      disabilityNotes: student.disabilityNotes ?? '',
+    });
+    this.originLgaTick.update((n) => n + 1);
+    this.modal.set('student');
   }
 
   closeModal() {
     this.modal.set(null);
+    this.editingStudentId.set(null);
+  }
+
+  readonly originLgaTick = signal(0);
+
+  originLgaOptions() {
+    this.originLgaTick();
+    return nigeriaLgaOptions(
+      this.studentForm.controls.stateOfOriginCode.value,
+      this.studentForm.controls.lgaOfOrigin.value,
+    );
+  }
+
+  onOriginStateChange() {
+    this.studentForm.patchValue({ lgaOfOrigin: '' });
+    this.originLgaTick.update((n) => n + 1);
   }
 
   onQueryInput(value: string) {
@@ -847,6 +1301,27 @@ export class PeoplePageComponent implements OnInit {
     return gender.charAt(0).toUpperCase() + gender.slice(1);
   }
 
+  stateLabel(code?: string | null) {
+    return nigeriaStateName(code);
+  }
+
+  disabilityLabel(category?: string | null) {
+    if (!category) {
+      return '—';
+    }
+    return this.disabilityOptions.find((opt) => opt.value === category)?.label ?? category;
+  }
+
+  relationshipLabel(value?: string | null) {
+    if (!value) {
+      return '—';
+    }
+    return (
+      this.relationshipOptions.find((opt) => opt.value === value.toLowerCase())?.label ??
+      value.charAt(0).toUpperCase() + value.slice(1)
+    );
+  }
+
   formatDateOnly(value?: string | null) {
     if (!value) {
       return '—';
@@ -868,7 +1343,16 @@ export class PeoplePageComponent implements OnInit {
 
   exportStudentsCsv() {
     const rows = this.filteredStudents();
-    const header = ['admissionNumber', 'firstName', 'lastName', 'className', 'gender', 'status'];
+    const header = [
+      'admissionNumber',
+      'firstName',
+      'lastName',
+      'className',
+      'gender',
+      'hasDisability',
+      'disabilityCategory',
+      'status',
+    ];
     const lines = [
       header.join(','),
       ...rows.map((student) =>
@@ -878,6 +1362,8 @@ export class PeoplePageComponent implements OnInit {
           student.lastName,
           student.className || '',
           student.gender || '',
+          student.hasDisability ? 'yes' : 'no',
+          student.hasDisability ? (student.disabilityCategory ?? '') : '',
           student.status,
         ]
           .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
@@ -947,7 +1433,7 @@ export class PeoplePageComponent implements OnInit {
   }
 
   branchLabel(branchId: string): string {
-    return this.branches().find((b) => b.id === branchId)?.name ?? branchId.slice(0, 8);
+    return this.branches().find((b) => b.id === branchId)?.name ?? 'Unknown';
   }
 
   reload() {
@@ -996,9 +1482,14 @@ export class PeoplePageComponent implements OnInit {
     this.http
       .post(`${API_BASE}/tenant/admissions`, {
         branchId: raw.branchId,
-        firstName: raw.firstName,
-        lastName: raw.lastName,
-        guardianName: raw.guardianName,
+        firstName: raw.firstName.trim(),
+        lastName: raw.lastName.trim(),
+        dateOfBirth: raw.dateOfBirth || undefined,
+        gender: raw.gender || 'unspecified',
+        guardianName: raw.guardianName.trim(),
+        guardianRelationship: raw.guardianRelationship || undefined,
+        guardianPhone: raw.guardianPhone.trim() || undefined,
+        guardianEmail: raw.guardianEmail.trim() || undefined,
         targetClassId: raw.targetClassId || undefined,
         submit: true,
       })
@@ -1009,7 +1500,12 @@ export class PeoplePageComponent implements OnInit {
             branchId: '',
             firstName: '',
             lastName: '',
+            dateOfBirth: '',
+            gender: 'unspecified',
             guardianName: '',
+            guardianRelationship: 'guardian',
+            guardianPhone: '',
+            guardianEmail: '',
             targetClassId: '',
           });
           this.closeModal();
@@ -1022,28 +1518,84 @@ export class PeoplePageComponent implements OnInit {
       });
   }
 
-  createStudent() {
+  saveStudent() {
     if (this.studentForm.invalid) {
       return;
     }
+    const editingId = this.editingStudentId();
     this.busy.set(true);
     const raw = this.studentForm.getRawValue();
+    const text = (value: string) => value.trim();
+    const hasDisability = raw.hasDisability;
+    const disabilityCategory = hasDisability ? raw.disabilityCategory : null;
+    const disabilityNotes = hasDisability ? text(raw.disabilityNotes) || null : null;
+
+    if (editingId) {
+      this.http
+        .put(`${API_BASE}/tenant/students/${editingId}`, {
+          homeBranchId: raw.homeBranchId,
+          firstName: text(raw.firstName),
+          lastName: text(raw.lastName),
+          otherNames: text(raw.otherNames) || null,
+          dateOfBirth: raw.dateOfBirth || null,
+          gender: raw.gender,
+          nationality: text(raw.nationality) || null,
+          stateOfOriginCode: raw.stateOfOriginCode || null,
+          lgaOfOrigin: text(raw.lgaOfOrigin) || null,
+          addressLine: text(raw.addressLine) || null,
+          religion: text(raw.religion) || null,
+          bloodGroup: raw.bloodGroup || null,
+          hasDisability,
+          disabilityCategory,
+          disabilityNotes,
+        })
+        .subscribe({
+          next: () => {
+            this.busy.set(false);
+            this.closeModal();
+            const current = this.selected();
+            if (current && current.id === editingId) {
+              this.refreshSelected(current);
+            }
+            this.reload();
+          },
+          error: (err) => {
+            this.busy.set(false);
+            this.error.set(err?.error?.message ?? 'Student update failed');
+          },
+        });
+      return;
+    }
+
     this.http
       .post(`${API_BASE}/tenant/students`, {
         homeBranchId: raw.homeBranchId,
-        firstName: raw.firstName,
-        lastName: raw.lastName,
-        guardian: { fullName: raw.guardianName, relationship: 'guardian' },
+        firstName: text(raw.firstName),
+        lastName: text(raw.lastName),
+        otherNames: text(raw.otherNames) || undefined,
+        dateOfBirth: raw.dateOfBirth || undefined,
+        gender: raw.gender,
+        nationality: text(raw.nationality) || undefined,
+        stateOfOriginCode: raw.stateOfOriginCode || null,
+        lgaOfOrigin: text(raw.lgaOfOrigin) || null,
+        addressLine: text(raw.addressLine) || null,
+        religion: text(raw.religion) || null,
+        bloodGroup: raw.bloodGroup || null,
+        hasDisability,
+        disabilityCategory,
+        disabilityNotes,
+        guardian: {
+          fullName: text(raw.guardianName),
+          relationship: raw.guardianRelationship || 'guardian',
+          phone: text(raw.guardianPhone) || undefined,
+          email: text(raw.guardianEmail) || undefined,
+          addressLine: text(raw.guardianAddressLine) || null,
+        },
       })
       .subscribe({
         next: () => {
           this.busy.set(false);
-          this.studentForm.reset({
-            homeBranchId: '',
-            firstName: '',
-            lastName: '',
-            guardianName: '',
-          });
+          this.studentForm.reset(PeoplePageComponent.studentFormDefaults());
           this.closeModal();
           this.reload();
         },
@@ -1052,6 +1604,16 @@ export class PeoplePageComponent implements OnInit {
           this.error.set(err?.error?.message ?? 'Student create failed');
         },
       });
+  }
+
+  private refreshSelected(student: StudentSummary) {
+    this.http.get<StudentDetail>(`${API_BASE}/tenant/students/${student.id}`).subscribe({
+      next: (detail) => {
+        this.detail.set(detail);
+        this.selected.set(detail);
+      },
+      error: () => undefined,
+    });
   }
 
   transition(id: string, action: string) {
@@ -1136,6 +1698,34 @@ export class PeoplePageComponent implements OnInit {
         error: (err) => {
           this.busy.set(false);
           this.error.set(err?.error?.message ?? 'Enrolment failed');
+        },
+      });
+  }
+
+  transferStudent(student: StudentSummary) {
+    if (this.transferForm.invalid) {
+      return;
+    }
+    const value = this.transferForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/students/${student.id}/transfers`, {
+        toBranchId: value.toBranchId,
+        toClassId: value.toClassId,
+        reason: value.reason || undefined,
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.transferForm.reset({ toBranchId: '', toClassId: '', reason: '' });
+          this.error.set('');
+          this.closeModal();
+          this.reload();
+          this.loadEnrollments(student.id);
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Transfer failed');
         },
       });
   }

@@ -9,6 +9,7 @@ import { InternalReportingJobsController } from './internal-reporting-jobs.contr
 import { OperationsService } from './operations.service';
 import { PlatformReportingController } from './platform-reporting.controller';
 import { ReportingService } from './reporting.service';
+import { PublicWebsiteController } from './public-website.controller';
 import { TenantOperationsController } from './tenant-operations.controller';
 import { TenantReportingController } from './tenant-reporting.controller';
 
@@ -24,6 +25,7 @@ import { TenantReportingController } from './tenant-reporting.controller';
   controllers: [
     TenantReportingController,
     TenantOperationsController,
+    PublicWebsiteController,
     PlatformReportingController,
     InternalReportingJobsController,
   ],

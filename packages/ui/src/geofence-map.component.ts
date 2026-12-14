@@ -105,11 +105,21 @@ import {
               />
             </g>
           </g>
+
+          @if (hasLivePosition()) {
+            <g [attr.transform]="'translate(' + liveX() + ' ' + liveY() + ')'">
+              <circle class="pw-geofence-map-live-ring" r="18" fill="none" />
+              <circle class="pw-geofence-map-live-dot" r="7" />
+            </g>
+          }
         </svg>
 
         <div class="pw-geofence-map-badge">
           <strong>{{ label || 'Campus' }}</strong>
           <span>Geofence: {{ radiusMeters | number }} m</span>
+          @if (hasLivePosition()) {
+            <span>Your live position</span>
+          }
         </div>
       </div>
       <p class="pw-geofence-map-credit">{{ attribution }}</p>
@@ -123,6 +133,9 @@ export class GeofenceMapComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() longitude = 6.6641;
   @Input() radiusMeters = 300;
   @Input() label = '';
+  /** Optional live device position shown as a second marker. */
+  @Input() userLatitude: number | null = null;
+  @Input() userLongitude: number | null = null;
   /** Hint only — zoom is auto-fitted so the fence fills the frame nicely. */
   @Input() zoom = 16;
   @Input() height = 320;
@@ -209,6 +222,35 @@ export class GeofenceMapComponent implements AfterViewInit, OnChanges, OnDestroy
     const px = this.radiusMeters / Math.max(mpp, 0.01);
     const maxR = Math.min(this.mapWidth, this.height) * 0.38;
     return Math.max(48, Math.min(px, maxR));
+  }
+
+  hasLivePosition() {
+    return (
+      this.userLatitude != null &&
+      this.userLongitude != null &&
+      Number.isFinite(this.userLatitude) &&
+      Number.isFinite(this.userLongitude)
+    );
+  }
+
+  liveX() {
+    if (!this.hasLivePosition()) {
+      return this.cx;
+    }
+    const z = this.fitZoom;
+    const centre = projectLonLat(this.longitude, this.latitude, z, this.tileSize);
+    const live = projectLonLat(this.userLongitude!, this.userLatitude!, z, this.tileSize);
+    return this.cx + (live.x - centre.x);
+  }
+
+  liveY() {
+    if (!this.hasLivePosition()) {
+      return this.cy;
+    }
+    const z = this.fitZoom;
+    const centre = projectLonLat(this.longitude, this.latitude, z, this.tileSize);
+    const live = projectLonLat(this.userLongitude!, this.userLatitude!, z, this.tileSize);
+    return this.cy + (live.y - centre.y);
   }
 
   zonePath() {

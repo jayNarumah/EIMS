@@ -18,10 +18,12 @@ export class TenantHostMiddleware implements NestMiddleware {
     const rawPath = (req.originalUrl ?? req.url ?? req.path ?? '').split('?')[0];
     const isHealth = rawPath.includes('/health');
     const isPlatform = rawPath.includes('/platform');
+    const isWebhook = rawPath.includes('/webhooks/');
+    const isPublicMedia = rawPath.includes('/media/public/');
     const isTenantApi = rawPath.includes('/tenant');
     const isFamilyApi = rawPath.includes('/family');
 
-    if (isHealth || isPlatform) {
+    if (isHealth || isPlatform || isWebhook || isPublicMedia) {
       return requestTenantStorage.run(null, () => next());
     }
 

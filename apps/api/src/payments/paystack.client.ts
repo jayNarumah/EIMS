@@ -1,5 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { resolvePaystackCredentials } from './ecms-payment-keys';
+
+export const PAYSTACK_CHANNELS = [
+  'card',
+  'bank',
+  'ussd',
+  'qr',
+  'mobile_money',
+  'bank_transfer',
+] as const;
+
+export type PaystackChannel = (typeof PAYSTACK_CHANNELS)[number];
 
 export interface PaystackInitResult {
   reference: string;
@@ -14,6 +26,7 @@ export interface PaystackVerifyResult {
   currency: string;
   reference: string;
   paidAt: string | null;
+  channel: string | null;
   raw: Record<string, unknown>;
 }
 
@@ -36,7 +49,41 @@ export class PaystackClient {
       baseUrl: creds.baseUrl,
       source: creds.source,
       configured: Boolean(creds.secretKey?.startsWith('sk_')),
+      channels: [...PAYSTACK_CHANNELS],
+      webhookPath: '/api/v1/webhooks/paystack',
     };
+  }
+
+  normalizeChannels(input?: unknown): PaystackChannel[] | undefined {
+    if (!Array.isArray(input) || !input.length) {
+      return undefined;
+    }
+    const allowed = new Set<string>(PAYSTACK_CHANNELS);
+    const channels = input
+      .map((value) => String(value).trim().toLowerCase())
+      .filter((value): value is PaystackChannel => allowed.has(value));
+    return channels.length ? [...new Set(channels)] : undefined;
+  }
+
+  verifyWebhookSignature(rawBody: Buffer | string, signatureHeader: string | undefined): boolean {
+    const creds = resolvePaystackCredentials();
+    if (!signatureHeader?.trim() || !creds.secretKey.startsWith('sk_')) {
+      return false;
+    }
+    const expected = createHmac('sha512', creds.secretKey)
+      .update(typeof rawBody === 'string' ? rawBody : rawBody)
+      .digest('hex');
+    const provided = signatureHeader.trim();
+    try {
+      const expectedBuf = Buffer.from(expected, 'utf8');
+      const providedBuf = Buffer.from(provided, 'utf8');
+      if (expectedBuf.length !== providedBuf.length) {
+        return false;
+      }
+      return timingSafeEqual(expectedBuf, providedBuf);
+    } catch {
+      return false;
+    }
   }
 
   async initializeTransaction(input: {
@@ -44,6 +91,7 @@ export class PaystackClient {
     amountMinor: number;
     reference: string;
     callbackUrl?: string;
+    channels?: PaystackChannel[];
     metadata?: Record<string, unknown>;
   }): Promise<PaystackInitResult> {
     const creds = resolvePaystackCredentials();
@@ -57,6 +105,9 @@ export class PaystackClient {
     const callback = input.callbackUrl ?? creds.callbackUrl;
     if (callback) {
       body.callback_url = callback;
+    }
+    if (input.channels?.length) {
+      body.channels = input.channels;
     }
     const data = await this.request<Record<string, unknown>>('POST', '/transaction/initialize', body);
     return {
@@ -87,6 +138,7 @@ export class PaystackClient {
       currency: String(data.currency ?? 'NGN'),
       reference: String(data.reference ?? reference),
       paidAt: data.paid_at ? String(data.paid_at) : null,
+      channel: data.channel ? String(data.channel) : null,
       raw: data,
     };
   }

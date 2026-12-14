@@ -25,6 +25,7 @@ import {
           [attr.aria-describedby]="subtitle ? subtitleId : null"
           (click)="$event.stopPropagation()"
         >
+          <div class="pw-modal-accent" aria-hidden="true"></div>
           <header class="pw-modal-head">
             <div class="pw-modal-head-copy">
               <h2 [id]="titleId">{{ title }}</h2>
@@ -38,7 +39,14 @@ import {
               aria-label="Close dialog"
               (click)="requestClose()"
             >
-              ×
+              <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none">
+                <path
+                  d="M5 5l10 10M15 5L5 15"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                />
+              </svg>
             </button>
           </header>
           <div class="pw-modal-body">

@@ -38,7 +38,16 @@ interface SectionSummary {
   code: string;
   name: string;
   sortOrder: number;
+  status: 'active' | 'inactive' | 'archived';
 }
+
+/** Optional starters — schools may rename, reorder, or add any other labels. */
+const SECTION_STARTERS: ReadonlyArray<{ code: string; name: string; sortOrder: number }> = [
+  { code: 'nursery', name: 'Nursery', sortOrder: 10 },
+  { code: 'primary', name: 'Primary', sortOrder: 20 },
+  { code: 'jss', name: 'Junior Secondary (JSS)', sortOrder: 30 },
+  { code: 'ss', name: 'Senior Secondary (SS)', sortOrder: 40 },
+];
 
 interface SubjectSummary {
   id: string;
@@ -75,7 +84,6 @@ interface PromoteResult {
 type AcademicModal =
   | 'session'
   | 'term'
-  | 'section'
   | 'subject'
   | 'classGroup'
   | 'class'
@@ -83,6 +91,8 @@ type AcademicModal =
   | 'groupSuccessor'
   | 'promote'
   | null;
+
+type SectionEditor = 'closed' | 'create' | 'edit';
 
 type AcademicTab = 'classes' | 'sessions' | 'terms' | 'sections' | 'groups' | 'subjects';
 
@@ -102,7 +112,7 @@ type AcademicTab = 'classes' | 'sessions' | 'terms' | 'sections' | 'groups' | 's
       @if (auth.hasPermission('academics.structure.manage')) {
         <button type="button" class="pw-button pw-button-secondary" (click)="openModal('session')">Session</button>
         <button type="button" class="pw-button pw-button-secondary" (click)="openModal('term')">Term</button>
-        <button type="button" class="pw-button pw-button-secondary" (click)="openModal('section')">Section</button>
+        <button type="button" class="pw-button pw-button-secondary" (click)="openCreateSection()">Section</button>
         <button type="button" class="pw-button pw-button-secondary" (click)="openModal('subject')">Subject</button>
         <button type="button" class="pw-button pw-button-secondary" (click)="openModal('classGroup')">Class group</button>
       }
@@ -189,7 +199,7 @@ type AcademicTab = 'classes' | 'sessions' | 'terms' | 'sections' | 'groups' | 's
           }
         </select>
       }
-      @if (tab() === 'classes' || tab() === 'sessions' || tab() === 'terms') {
+      @if (tab() === 'classes' || tab() === 'sessions' || tab() === 'terms' || tab() === 'sections') {
         <select class="pw-filter" [value]="statusFilter()" (change)="statusFilter.set($any($event.target).value)">
           <option value="all">All Status</option>
           @for (status of statusOptions(); track status) {
@@ -274,18 +284,150 @@ type AcademicTab = 'classes' | 'sessions' | 'terms' | 'sections' | 'groups' | 's
         <div class="pw-pagination"><span>Showing {{ filteredTerms().length }} of {{ terms().length }} terms</span></div>
       }
       @case ('sections') {
+        @if (auth.hasPermission('academics.structure.manage') && missingSectionStarters().length) {
+          <section class="pw-form-panel" aria-label="Suggested sections">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Suggested school levels</h2>
+                <p>Add Nursery, Primary, JSS or SS when your institution uses them. Labels stay editable.</p>
+              </div>
+              <button
+                type="button"
+                class="pw-button pw-button-secondary"
+                [disabled]="busy()"
+                (click)="addMissingSectionStarters()"
+              >
+                Add all missing
+              </button>
+            </div>
+            <div class="pw-cell-actions">
+              @for (starter of missingSectionStarters(); track starter.code) {
+                <button
+                  type="button"
+                  class="pw-button pw-button-secondary"
+                  [disabled]="busy()"
+                  (click)="addSectionStarter(starter)"
+                >
+                  + {{ starter.name }}
+                </button>
+              }
+            </div>
+          </section>
+        }
+
+        @if (sectionEditor() !== 'closed') {
+          <section class="pw-form-panel" aria-label="Section form">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>{{ sectionEditor() === 'edit' ? 'Edit section' : 'New section' }}</h2>
+                <p>
+                  {{
+                    sectionEditor() === 'edit'
+                      ? 'Rename, reorder or change status. The system code stays fixed.'
+                      : 'Define a school level such as Nursery, Primary, JSS or SS — or any label your school uses.'
+                  }}
+                </p>
+              </div>
+              <button type="button" class="pw-button pw-button-secondary" (click)="closeSectionEditor()">Cancel</button>
+            </div>
+            <form class="pw-form" [formGroup]="sectionForm" (ngSubmit)="saveSection()">
+              <fieldset class="pw-form-section">
+                <legend>Details</legend>
+                <div class="pw-form-grid">
+                  <label class="pw-field pw-span-2">
+                    <span>Name</span>
+                    <input formControlName="name" autocomplete="off" placeholder="e.g. Nursery, Primary, JSS, SS" />
+                  </label>
+                  <label class="pw-field">
+                    <span>Display order</span>
+                    <input type="number" formControlName="sortOrder" min="0" step="1" />
+                  </label>
+                  @if (sectionEditor() === 'edit') {
+                    <label class="pw-field">
+                      <span>Status</span>
+                      <select formControlName="status">
+                        <option value="active">Active</option>
+                        <option value="inactive">Inactive</option>
+                        <option value="archived">Archived</option>
+                      </select>
+                    </label>
+                    <p class="pw-hint pw-span-2">Code: <strong>{{ editingSectionCode() }}</strong></p>
+                  }
+                </div>
+              </fieldset>
+              <div class="pw-form-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="closeSectionEditor()">Cancel</button>
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="sectionForm.invalid || busy()">
+                  {{ sectionEditor() === 'edit' ? 'Save section' : 'Create section' }}
+                </button>
+              </div>
+            </form>
+          </section>
+        } @else if (auth.hasPermission('academics.structure.manage')) {
+          <div class="pw-cell-actions" style="margin-bottom: 12px">
+            <button type="button" class="pw-button pw-button-primary" (click)="openCreateSection()">+ New section</button>
+          </div>
+        }
+
         <div class="pw-table-wrap">
           <table class="pw-table">
-            <thead><tr><th>Section</th><th>Code</th><th>Class groups</th></tr></thead>
+            <thead>
+              <tr>
+                <th>Section</th>
+                <th>Code</th>
+                <th>Order</th>
+                <th>Status</th>
+                <th>Class groups</th>
+                <th></th>
+              </tr>
+            </thead>
             <tbody>
               @for (section of filteredSections(); track section.id) {
                 <tr>
                   <td>{{ section.name }}</td>
                   <td>{{ section.code }}</td>
+                  <td>{{ section.sortOrder }}</td>
+                  <td><span class="pw-pill" [attr.data-tone]="sectionStatusTone(section.status)">{{ section.status }}</span></td>
                   <td>{{ groupCountForSection(section.id) }}</td>
+                  <td>
+                    @if (auth.hasPermission('academics.structure.manage')) {
+                      <div class="pw-cell-actions">
+                        <button type="button" class="pw-button pw-button-secondary" (click)="openEditSection(section)">
+                          Edit
+                        </button>
+                        @if (section.status === 'active') {
+                          <button
+                            type="button"
+                            class="pw-button pw-button-secondary"
+                            [disabled]="busy()"
+                            (click)="setSectionStatus(section, 'inactive')"
+                          >
+                            Deactivate
+                          </button>
+                        } @else if (section.status !== 'archived') {
+                          <button
+                            type="button"
+                            class="pw-button pw-button-secondary"
+                            [disabled]="busy()"
+                            (click)="setSectionStatus(section, 'active')"
+                          >
+                            Activate
+                          </button>
+                        }
+                      </div>
+                    }
+                  </td>
                 </tr>
               } @empty {
-                <tr><td colspan="3" class="pw-table-empty">No sections match these filters.</td></tr>
+                <tr>
+                  <td colspan="6" class="pw-table-empty">
+                    {{
+                      sections().length
+                        ? 'No sections match these filters.'
+                        : 'No sections yet. Add Nursery, Primary, JSS, SS, or create your own labels.'
+                    }}
+                  </td>
+                </tr>
               }
             </tbody>
           </table>
@@ -375,18 +517,6 @@ type AcademicTab = 'classes' | 'sessions' | 'terms' | 'sections' | 'groups' | 's
         <div class="pw-modal-actions">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
           <button class="pw-button pw-button-primary" type="submit" [disabled]="termForm.invalid || busy()">Create term</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal [open]="modal() === 'section'" title="New section" subtitle="Configurable section labels (never hardcoded)." (closed)="closeModal()">
-      <form class="pw-form" [formGroup]="sectionForm" (ngSubmit)="createSection()">
-        <div class="pw-inset">
-          <label class="pw-field"><span>Name</span><input formControlName="name" placeholder="Primary" /></label>
-        </div>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="sectionForm.invalid || busy()">Create section</button>
         </div>
       </form>
     </pw-modal>
@@ -602,6 +732,9 @@ export class AcademicsPageComponent implements OnInit {
   readonly modal = signal<AcademicModal>(null);
   readonly editingSessionId = signal('');
   readonly editingGroupId = signal('');
+  readonly editingSectionId = signal('');
+  readonly editingSectionCode = signal('');
+  readonly sectionEditor = signal<SectionEditor>('closed');
   readonly promoteResult = signal<PromoteResult | null>(null);
   readonly tab = signal<AcademicTab>('classes');
   readonly query = signal('');
@@ -612,8 +745,34 @@ export class AcademicsPageComponent implements OnInit {
 
   readonly statusOptions = computed(() => {
     const source =
-      this.tab() === 'sessions' ? this.sessions() : this.tab() === 'terms' ? this.terms() : this.classes();
+      this.tab() === 'sessions'
+        ? this.sessions()
+        : this.tab() === 'terms'
+          ? this.terms()
+          : this.tab() === 'sections'
+            ? this.sections()
+            : this.classes();
     return Array.from(new Set(source.map((row) => row.status))).sort();
+  });
+
+  readonly missingSectionStarters = computed(() => {
+    const rows = this.sections();
+    const covered = (starter: (typeof SECTION_STARTERS)[number]) =>
+      rows.some((section) => {
+        const code = section.code.toLowerCase();
+        const name = section.name.trim().toLowerCase();
+        if (code === starter.code || name === starter.name.toLowerCase()) {
+          return true;
+        }
+        if (starter.code === 'jss') {
+          return code === 'jss' || name.includes('junior secondary') || name === 'jss';
+        }
+        if (starter.code === 'ss') {
+          return code === 'ss' || code === 'sss' || name.includes('senior secondary');
+        }
+        return false;
+      });
+    return SECTION_STARTERS.filter((starter) => !covered(starter));
   });
 
   readonly filteredClasses = computed(() => {
@@ -663,8 +822,11 @@ export class AcademicsPageComponent implements OnInit {
 
   readonly filteredSections = computed(() => {
     const q = this.query().trim().toLowerCase();
+    const status = this.statusFilter();
     return this.sections().filter(
-      (section) => !q || `${section.name} ${section.code}`.toLowerCase().includes(q),
+      (section) =>
+        (status === 'all' || section.status === status) &&
+        (!q || `${section.name} ${section.code}`.toLowerCase().includes(q)),
     );
   });
 
@@ -700,6 +862,8 @@ export class AcademicsPageComponent implements OnInit {
 
   readonly sectionForm = this.fb.nonNullable.group({
     name: ['', Validators.required],
+    sortOrder: [10, Validators.required],
+    status: this.fb.nonNullable.control<'active' | 'inactive' | 'archived'>('active'),
   });
 
   readonly subjectForm = this.fb.nonNullable.group({
@@ -795,25 +959,25 @@ export class AcademicsPageComponent implements OnInit {
   }
 
   branchLabel(branchId: string): string {
-    return this.branches().find((b) => b.id === branchId)?.name ?? branchId.slice(0, 8);
+    return this.branches().find((b) => b.id === branchId)?.name ?? 'Unknown';
   }
 
   sectionLabel(sectionId: string): string {
-    return this.sections().find((s) => s.id === sectionId)?.name ?? sectionId.slice(0, 8);
+    return this.sections().find((s) => s.id === sectionId)?.name ?? 'Unknown';
   }
 
   sessionLabel(sessionId: string): string {
     if (!sessionId) {
       return '—';
     }
-    return this.sessions().find((s) => s.id === sessionId)?.name ?? sessionId.slice(0, 8);
+    return this.sessions().find((s) => s.id === sessionId)?.name ?? 'Unknown';
   }
 
   groupLabel(groupId: string): string {
     if (!groupId) {
       return '—';
     }
-    return this.classGroups().find((g) => g.id === groupId)?.name ?? groupId.slice(0, 8);
+    return this.classGroups().find((g) => g.id === groupId)?.name ?? 'Unknown';
   }
 
   openSessionSuccessor(session: SessionSummary) {
@@ -935,26 +1099,184 @@ export class AcademicsPageComponent implements OnInit {
     });
   }
 
-  createSection() {
+  nextSectionSortOrder(): number {
+    const max = this.sections().reduce((acc, section) => Math.max(acc, section.sortOrder), 0);
+    return max + 10;
+  }
+
+  openCreateSection() {
+    this.error.set('');
+    this.modal.set(null);
+    this.tab.set('sections');
+    this.editingSectionId.set('');
+    this.editingSectionCode.set('');
+    this.sectionForm.reset({
+      name: '',
+      sortOrder: this.nextSectionSortOrder(),
+      status: 'active',
+    });
+    this.sectionEditor.set('create');
+  }
+
+  openEditSection(section: SectionSummary) {
+    this.error.set('');
+    this.modal.set(null);
+    this.tab.set('sections');
+    this.editingSectionId.set(section.id);
+    this.editingSectionCode.set(section.code);
+    this.sectionForm.reset({
+      name: section.name,
+      sortOrder: section.sortOrder,
+      status: section.status,
+    });
+    this.sectionEditor.set('edit');
+  }
+
+  closeSectionEditor() {
+    this.sectionEditor.set('closed');
+    this.editingSectionId.set('');
+    this.editingSectionCode.set('');
+  }
+
+  sectionStatusTone(status: SectionSummary['status']): string {
+    if (status === 'active') {
+      return 'green';
+    }
+    if (status === 'inactive') {
+      return 'amber';
+    }
+    return 'slate';
+  }
+
+  saveSection() {
     if (this.sectionForm.invalid) {
       return;
     }
-    this.busy.set(true);
     const raw = this.sectionForm.getRawValue();
+    this.busy.set(true);
+    this.error.set('');
+
+    if (this.sectionEditor() === 'edit') {
+      const id = this.editingSectionId();
+      this.http
+        .put(`${API_BASE}/tenant/academics/sections/${id}`, {
+          name: raw.name,
+          sortOrder: Number(raw.sortOrder),
+          status: raw.status,
+        })
+        .subscribe({
+          next: () => {
+            this.busy.set(false);
+            this.closeSectionEditor();
+            this.reload();
+          },
+          error: (err) => {
+            this.busy.set(false);
+            this.error.set(err?.error?.message ?? 'Section update failed');
+          },
+        });
+      return;
+    }
+
     this.http
-      .post(`${API_BASE}/tenant/academics/sections`, { ...raw, code: slugifyCode(raw.name, 'section') })
+      .post(`${API_BASE}/tenant/academics/sections`, {
+        name: raw.name,
+        code: slugifyCode(raw.name, 'section'),
+        sortOrder: Number(raw.sortOrder),
+      })
       .subscribe({
-      next: () => {
-        this.busy.set(false);
-        this.sectionForm.reset({ name: '' });
-        this.closeModal();
-        this.reload();
-      },
-      error: (err) => {
-        this.busy.set(false);
-        this.error.set(err?.error?.message ?? 'Section create failed');
-      },
-    });
+        next: () => {
+          this.busy.set(false);
+          this.closeSectionEditor();
+          this.reload();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Section create failed');
+        },
+      });
+  }
+
+  setSectionStatus(section: SectionSummary, status: SectionSummary['status']) {
+    this.busy.set(true);
+    this.error.set('');
+    this.http
+      .put(`${API_BASE}/tenant/academics/sections/${section.id}`, {
+        name: section.name,
+        sortOrder: section.sortOrder,
+        status,
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Section status update failed');
+        },
+      });
+  }
+
+  addSectionStarter(starter: { code: string; name: string; sortOrder: number }) {
+    this.busy.set(true);
+    this.error.set('');
+    this.http
+      .post(`${API_BASE}/tenant/academics/sections`, {
+        code: starter.code,
+        name: starter.name,
+        sortOrder: starter.sortOrder,
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? `Could not add ${starter.name}`);
+        },
+      });
+  }
+
+  addMissingSectionStarters() {
+    const missing = this.missingSectionStarters();
+    if (!missing.length) {
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    let remaining = missing.length;
+    let failed = '';
+    for (const starter of missing) {
+      this.http
+        .post(`${API_BASE}/tenant/academics/sections`, {
+          code: starter.code,
+          name: starter.name,
+          sortOrder: starter.sortOrder,
+        })
+        .subscribe({
+          next: () => {
+            remaining -= 1;
+            if (remaining === 0) {
+              this.busy.set(false);
+              if (failed) {
+                this.error.set(failed);
+              }
+              this.reload();
+            }
+          },
+          error: (err) => {
+            remaining -= 1;
+            failed = err?.error?.message ?? `Could not add ${starter.name}`;
+            if (remaining === 0) {
+              this.busy.set(false);
+              this.error.set(failed);
+              this.reload();
+            }
+          },
+        });
+    }
   }
 
   createSubject() {

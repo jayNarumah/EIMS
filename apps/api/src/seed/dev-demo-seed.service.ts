@@ -3,6 +3,7 @@ import type { DataSource } from 'typeorm';
 import { hashPassword } from '../auth/password.util';
 import { ControlDataSourceService } from '../control-plane/control-data-source.service';
 import { ProvisioningService } from '../control-plane/provisioning.service';
+import { studentPortalEmail } from '../family/family-login.util';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 import {
   DEMO_BRANCHES,
@@ -170,7 +171,7 @@ export class DevDemoSeedService implements OnModuleInit {
         return { id: recovered.id, slug: recovered.slug };
       }
       const registry: Array<{ id: string }> = await ds.query(
-        `SELECT id::text AS id FROM tenant_database_registry WHERE tenant_id = $1::uuid`,
+        `SELECT tenant_id::text AS id FROM tenant_database_registry WHERE tenant_id = $1::uuid`,
         [existing[0].id],
       );
       if (!registry[0]) {
@@ -196,6 +197,8 @@ export class DevDemoSeedService implements OnModuleInit {
     const ds = await this.tenantRuntime.getDataSource(tenantId);
     await this.ensureJurisdictionSetting(ds);
     await this.ensureSchoolTypeSetting(ds);
+    await this.ensureBrandingSettings(ds);
+    await this.ensureAdmissionNumberSettings(ds);
     await this.ensureControlSchoolType(tenantId);
     const branchIds = await this.ensureBranches(ds);
     const sessionId = await this.ensureSession(ds);
@@ -267,6 +270,87 @@ export class DevDemoSeedService implements OnModuleInit {
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       if (!/organization\.school_type|settings/.test(text)) {
+        throw error;
+      }
+    }
+  }
+
+  private async ensureBrandingSettings(ds: DataSource): Promise<void> {
+    const upsert = async (key: string, valueJson: string, valueType: string) => {
+      await ds.query(
+        `
+        INSERT INTO settings (key, scope_type, value_json, value_type)
+        SELECT $1::text, 'tenant', $2::jsonb, $3::text
+        WHERE NOT EXISTS (
+          SELECT 1 FROM settings
+          WHERE key = $1::text AND scope_type = 'tenant' AND is_active
+        )
+        `,
+        [key, valueJson, valueType],
+      );
+      await ds.query(
+        `
+        UPDATE settings
+        SET value_json = $2::jsonb, value_type = $3::text, updated_at = NOW()
+        WHERE key = $1::text AND scope_type = 'tenant' AND is_active
+        `,
+        [key, valueJson, valueType],
+      );
+    };
+    try {
+      await upsert('branding.display_name', JSON.stringify(DEMO_TENANT.displayName), 'string');
+      await upsert('branding.short_name', '"MPSG"', 'string');
+      await upsert('branding.logo_mark_url', '"/brand/school-mark.svg"', 'string');
+      await upsert('branding.logo_url', '"/brand/school-logo.svg"', 'string');
+      await upsert(
+        'branding.theme',
+        JSON.stringify({
+          deepGreen: '#0B3A5B',
+          green: '#0F5C8C',
+          gold: '#E8B84A',
+          light: '#F4F7FA',
+        }),
+        'object',
+      );
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (!/branding\.|settings/.test(text)) {
+        throw error;
+      }
+    }
+  }
+
+  private async ensureAdmissionNumberSettings(ds: DataSource): Promise<void> {
+    const upsert = async (key: string, valueJson: string, valueType: string) => {
+      await ds.query(
+        `
+        INSERT INTO settings (key, scope_type, value_json, value_type)
+        SELECT $1::text, 'tenant', $2::jsonb, $3::text
+        WHERE NOT EXISTS (
+          SELECT 1 FROM settings
+          WHERE key = $1::text AND scope_type = 'tenant' AND is_active
+        )
+        `,
+        [key, valueJson, valueType],
+      );
+      await ds.query(
+        `
+        UPDATE settings
+        SET value_json = $2::jsonb, value_type = $3::text, updated_at = NOW()
+        WHERE key = $1::text AND scope_type = 'tenant' AND is_active
+        `,
+        [key, valueJson, valueType],
+      );
+    };
+    try {
+      await upsert('admissions.auto_admission_number', 'true', 'boolean');
+      await upsert('admissions.allow_manual_admission_number', 'true', 'boolean');
+      await upsert('admissions.number_prefix', '"MPSG"', 'string');
+      await upsert('admissions.number_pattern', '"{PREFIX}/{YYYY}/{SEQ:4}"', 'string');
+      await upsert('admissions.number_sequence_scope', '"year"', 'string');
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (!/admissions\.|settings|number_sequences/.test(text)) {
         throw error;
       }
     }
@@ -610,13 +694,15 @@ export class DevDemoSeedService implements OnModuleInit {
       );
       let userId = existing[0]?.id;
       if (!userId) {
+        const isTeacher = /teacher/i.test(staff.title);
         const inserted: Array<{ id: string }> = await ds.query(
           `
           INSERT INTO staff_users (
             email, display_name, password_hash, status, employee_code, phone, hire_date,
+            gender, staff_category, job_title,
             employment_status, home_branch_id
           )
-          VALUES ($1, $2, $3, 'active', $4, $5, $6::date, 'active', $7)
+          VALUES ($1, $2, $3, 'active', $4, $5, $6::date, $7, $8, $9, 'active', $10)
           RETURNING id::text AS id
           `,
           [
@@ -626,6 +712,9 @@ export class DevDemoSeedService implements OnModuleInit {
             staff.employeeCode,
             staff.phone,
             staff.hireDate,
+            /Hajiya|Mrs|Amina|Aisha/i.test(staff.displayName) ? 'female' : 'male',
+            isTeacher ? 'teaching' : 'non_teaching',
+            staff.title,
             homeBranchId,
           ],
         );
@@ -639,10 +728,23 @@ export class DevDemoSeedService implements OnModuleInit {
               phone = COALESCE(phone, $4),
               home_branch_id = COALESCE(home_branch_id, $5),
               password_hash = $6,
+              job_title = COALESCE(job_title, $7),
+              staff_category = $8,
+              gender = CASE WHEN gender = 'unspecified' THEN $9 ELSE gender END,
               updated_at = NOW()
           WHERE id = $1
           `,
-          [userId, staff.displayName, staff.employeeCode, staff.phone, homeBranchId, passwordHash],
+          [
+            userId,
+            staff.displayName,
+            staff.employeeCode,
+            staff.phone,
+            homeBranchId,
+            passwordHash,
+            staff.title,
+            /teacher/i.test(staff.title) ? 'teaching' : 'non_teaching',
+            /Hajiya|Mrs|Amina|Aisha/i.test(staff.displayName) ? 'female' : 'male',
+          ],
         );
       }
 
@@ -703,13 +805,20 @@ export class DevDemoSeedService implements OnModuleInit {
       );
       let studentId = existing[0]?.id;
       if (!studentId) {
+        const hasDisability = student.admissionNumber.endsWith('0142');
         const inserted: Array<{ id: string }> = await ds.query(
           `
           INSERT INTO students (
             admission_number, first_name, last_name, other_names, date_of_birth, gender,
-            home_branch_id, status, programme_code
+            home_branch_id, status, programme_code,
+            nationality, state_of_origin_code, lga_of_origin, address_line, religion,
+            has_disability, disability_category, disability_notes
           )
-          VALUES ($1, $2, $3, $4, $5::date, $6, $7, 'active', 'conventional')
+          VALUES (
+            $1, $2, $3, $4, $5::date, $6, $7, 'active', 'conventional',
+            'Nigerian', 'NG-ZA', 'Gusau', $8, 'Islam',
+            $9, $10, $11
+          )
           RETURNING id::text AS id
           `,
           [
@@ -720,9 +829,36 @@ export class DevDemoSeedService implements OnModuleInit {
             student.dateOfBirth,
             student.gender,
             branchId,
+            `${student.firstName} family residence, Gusau`,
+            hasDisability,
+            hasDisability ? 'hearing' : null,
+            hasDisability ? 'Uses classroom preferential seating' : null,
           ],
         );
         studentId = inserted[0].id;
+      } else {
+        await ds.query(
+          `
+          UPDATE students SET
+            nationality = COALESCE(nationality, 'Nigerian'),
+            state_of_origin_code = COALESCE(state_of_origin_code, 'NG-ZA'),
+            lga_of_origin = COALESCE(lga_of_origin, 'Gusau'),
+            address_line = COALESCE(address_line, $2),
+            has_disability = CASE WHEN admission_number LIKE '%0142' THEN TRUE ELSE has_disability END,
+            disability_category = CASE
+              WHEN admission_number LIKE '%0142' THEN COALESCE(disability_category, 'hearing')
+              ELSE disability_category
+            END,
+            disability_notes = CASE
+              WHEN admission_number LIKE '%0142'
+                THEN COALESCE(disability_notes, 'Uses classroom preferential seating')
+              ELSE disability_notes
+            END,
+            updated_at = NOW()
+          WHERE id = $1::uuid
+          `,
+          [studentId, `${student.firstName} family residence, Gusau`],
+        );
       }
 
       let guardianId: string | null = null;
@@ -801,8 +937,8 @@ export class DevDemoSeedService implements OnModuleInit {
       if (!familyUserId) {
         const inserted: Array<{ id: string }> = await ds.query(
           `
-          INSERT INTO family_users (email, display_name, password_hash, status)
-          VALUES ($1, $2, $3, 'active')
+          INSERT INTO family_users (email, display_name, password_hash, status, account_kind)
+          VALUES ($1, $2, $3, 'active', 'guardian')
           RETURNING id::text AS id
           `,
           [family.email.toLowerCase(), family.displayName, passwordHash],
@@ -812,7 +948,7 @@ export class DevDemoSeedService implements OnModuleInit {
         await ds.query(
           `
           UPDATE family_users
-          SET display_name = $2, password_hash = $3, updated_at = NOW()
+          SET display_name = $2, password_hash = $3, account_kind = 'guardian', updated_at = NOW()
           WHERE id = $1
           `,
           [familyUserId, family.displayName, passwordHash],
@@ -835,6 +971,64 @@ export class DevDemoSeedService implements OnModuleInit {
           [familyUserId, student.id, student.guardianId, family.relationship],
         );
       }
+    }
+
+    // Student self-service accounts: admission number + shared demo password.
+    for (const [admission, student] of students.entries()) {
+      const portalEmail = studentPortalEmail(admission);
+      const nameRows: Array<{ first_name: string; last_name: string }> = await ds.query(
+        `SELECT first_name, last_name FROM students WHERE id = $1::uuid`,
+        [student.id],
+      );
+      const displayName = nameRows[0]
+        ? `${nameRows[0].first_name} ${nameRows[0].last_name}`.trim()
+        : admission;
+      const existing: Array<{ id: string }> = await ds.query(
+        `
+        SELECT id::text AS id FROM family_users
+        WHERE linked_student_id = $1::uuid OR lower(email) = lower($2)
+        LIMIT 1
+        `,
+        [student.id, portalEmail],
+      );
+      let studentUserId = existing[0]?.id;
+      if (!studentUserId) {
+        const inserted: Array<{ id: string }> = await ds.query(
+          `
+          INSERT INTO family_users (
+            email, display_name, password_hash, status, account_kind, linked_student_id
+          )
+          VALUES ($1, $2, $3, 'active', 'student', $4::uuid)
+          RETURNING id::text AS id
+          `,
+          [portalEmail, displayName, passwordHash, student.id],
+        );
+        studentUserId = inserted[0].id;
+      } else {
+        await ds.query(
+          `
+          UPDATE family_users
+          SET display_name = $2,
+              password_hash = $3,
+              email = $4,
+              account_kind = 'student',
+              linked_student_id = $5::uuid,
+              updated_at = NOW()
+          WHERE id = $1
+          `,
+          [studentUserId, displayName, passwordHash, portalEmail, student.id],
+        );
+      }
+      await ds.query(
+        `
+        INSERT INTO family_student_links (
+          family_user_id, student_id, guardian_id, relationship, verified_at
+        )
+        VALUES ($1, $2, $3, 'self', NOW())
+        ON CONFLICT (family_user_id, student_id) DO NOTHING
+        `,
+        [studentUserId, student.id, student.guardianId],
+      );
     }
   }
 

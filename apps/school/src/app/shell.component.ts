@@ -1,10 +1,18 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { FrameComponent, IconComponent } from '@plentywise/ui';
+import {
+  BrandingService,
+  ConfirmHostComponent,
+  ConfirmService,
+  FrameComponent,
+  IconComponent,
+} from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
+import { InstitutionProfileService } from './institution-profile.service';
 import { BranchContextService } from './branch-context.service';
+import { TenantBrandingLoader } from './tenant-branding.loader';
 
 interface SearchHit {
   kind: 'student' | 'staff' | 'class';
@@ -17,9 +25,15 @@ interface SearchHit {
 @Component({
   selector: 'pw-shell',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, FrameComponent, IconComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, FrameComponent, IconComponent, ConfirmHostComponent],
   template: `
-    <pw-frame product="Plentywise" workspace="Campus" [short]="shortNav()">
+    <pw-confirm-host />
+    <pw-frame
+      [product]="branding.branding().shortName"
+      workspace="Campus"
+      [markSrc]="branding.branding().logoMarkUrl"
+      [short]="shortNav()"
+    >
       <nav pwNav aria-label="Primary">
         <a
           routerLink="/"
@@ -50,14 +64,35 @@ interface SearchHit {
           </a>
         }
         @if (
+          auth.hasPermission('academics.assignments.view') ||
+          auth.hasPermission('academics.assignments.manage') ||
+          auth.hasPermission('exams.schemes.view') ||
+          auth.hasPermission('exams.results.view') ||
+          auth.hasPermission('exams.results.manage') ||
+          auth.hasPermission('exams.results.approve') ||
+          auth.hasPermission('exams.report_cards.view') ||
+          auth.hasPermission('exams.report_cards.manage')
+        ) {
+          <a routerLink="/assessments" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Assessments">
+            <pw-icon name="chart" />
+            <span>Assessments</span>
+          </a>
+        }
+        @if (
           auth.hasPermission('exams.papers.view') ||
           auth.hasPermission('exams.results.view') ||
           auth.hasPermission('exams.results.manage') ||
-          auth.hasPermission('lms.courses.view') ||
-          auth.hasPermission('islamiyyah.records.view') ||
-          auth.hasPermission('cbt.sessions.view') ||
-          auth.hasPermission('cbt.sessions.manage') ||
-          auth.hasPermission('cbt.attempt.take') ||
+          auth.hasPermission('exams.report_cards.view') ||
+          auth.hasPermission('exams.report_cards.manage') ||
+          (institution.lms() &&
+            (auth.hasPermission('lms.courses.view') ||
+              auth.hasPermission('lms.submissions.view') ||
+              auth.hasPermission('lms.submissions.manage'))) ||
+          (institution.islamiyyah() && auth.hasPermission('islamiyyah.records.view')) ||
+          (institution.cbt() &&
+            (auth.hasPermission('cbt.sessions.view') ||
+              auth.hasPermission('cbt.sessions.manage') ||
+              auth.hasPermission('cbt.attempt.take'))) ||
           auth.hasPermission('comms.send') ||
           auth.hasPermission('offline.sync')
         ) {
@@ -67,21 +102,61 @@ interface SearchHit {
           </a>
         }
         @if (
-          auth.hasPermission('attendance.records.view') ||
-          auth.hasPermission('attendance.students.record') ||
           auth.hasPermission('fees.invoices.view') ||
           auth.hasPermission('fees.structures.view') ||
+          auth.hasPermission('fees.methods.view') ||
           auth.hasPermission('fees.checkout.initiate') ||
-          auth.hasPermission('fees.payments.record') ||
-          auth.hasPermission('expenses.claims.view') ||
-          auth.hasPermission('accounting.journals.view') ||
-          auth.hasPermission('payroll.runs.view') ||
-          auth.hasPermission('payroll.payouts.execute') ||
-          auth.hasPermission('ops.inventory.view')
+          auth.hasPermission('fees.payments.record')
+        ) {
+          <a routerLink="/fees" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Fees">
+            <pw-icon name="card" />
+            <span>Fees</span>
+          </a>
+        }
+        @if (
+          auth.hasPermission('attendance.records.view') ||
+          auth.hasPermission('attendance.students.record') ||
+          auth.hasPermission('attendance.zones.configure') ||
+          auth.hasPermission('attendance.self.checkin') ||
+          auth.hasPermission('attendance.self.checkout')
+        ) {
+          <a routerLink="/attendance" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Attendance">
+            <pw-icon name="people" />
+            <span>Attendance</span>
+          </a>
+        }
+        @if (auth.hasPermission('documents.letters.view') || auth.hasPermission('documents.letters.manage')) {
+          <a routerLink="/documents" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Documents">
+            <pw-icon name="mail" />
+            <span>Documents</span>
+          </a>
+        }
+        @if (
+          (institution.financeOps() &&
+            (auth.hasPermission('expenses.claims.view') ||
+              auth.hasPermission('accounting.journals.view') ||
+              auth.hasPermission('payroll.runs.view') ||
+              auth.hasPermission('payroll.payouts.execute'))) ||
+          auth.hasPermission('ops.inventory.view') ||
+          auth.hasPermission('ops.transport.view') ||
+          auth.hasPermission('ops.transport.manage')
         ) {
           <a routerLink="/operations" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Operations">
-            <pw-icon name="card" />
+            <pw-icon name="building" />
             <span>Operations</span>
+          </a>
+        }
+        @if (
+          institution.campusOps() &&
+          (auth.hasPermission('ops.hostel.view') ||
+            auth.hasPermission('ops.clinic.view') ||
+            auth.hasPermission('ops.library.view') ||
+            auth.hasPermission('ops.procurement.view') ||
+            auth.hasPermission('ops.website.view'))
+        ) {
+          <a routerLink="/campus" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Campus">
+            <pw-icon name="building" />
+            <span>Campus</span>
           </a>
         }
         @if (auth.hasPermission('reports.catalog.view') || auth.hasPermission('reports.run')) {
@@ -96,7 +171,7 @@ interface SearchHit {
             <span>Branches</span>
           </a>
         }
-        @if (auth.hasPermission('settings.values.view')) {
+        @if (auth.hasPermission('settings.values.view') || auth.hasPermission('settings.values.update')) {
           <a routerLink="/audit" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Audit">
             <pw-icon name="chart" />
             <span>Audit</span>
@@ -170,11 +245,13 @@ interface SearchHit {
             <span class="pw-topbar-dot" aria-hidden="true"></span>
           }
         </button>
-        <span class="pw-topbar-avatar" aria-hidden="true">{{ initials }}</span>
-        <div class="pw-topbar-meta">
-          <strong>{{ auth.user()?.displayName || 'Signed in' }}</strong>
-          <span>{{ roleHint }}</span>
-        </div>
+        <a routerLink="/profile" class="pw-topbar-profile" title="Your profile" aria-label="Open your profile">
+          <span class="pw-topbar-avatar" aria-hidden="true">{{ initials }}</span>
+          <div class="pw-topbar-meta">
+            <strong>{{ auth.user()?.displayName || 'Signed in' }}</strong>
+            <span>{{ roleHint }}</span>
+          </div>
+        </a>
         <button type="button" class="pw-topbar-action" (click)="logout()" aria-label="Sign out" title="Sign out">
           <pw-icon name="lock" />
         </button>
@@ -185,11 +262,59 @@ interface SearchHit {
           Support impersonation is active. Actions are audited against the impersonated staff account.
         </p>
       }
+      @if (attendanceNudge()) {
+        <div class="pw-att-nudge" role="status">
+          <div class="pw-att-nudge-copy">
+            <strong>Mark your attendance</strong>
+            <span>You haven’t signed in for today yet. Take a moment to check in.</span>
+          </div>
+          <div class="pw-att-nudge-actions">
+            <button type="button" class="pw-button pw-button-primary pw-button-sm" (click)="goAttendance()">
+              Check in now
+            </button>
+            <button type="button" class="pw-button pw-button-ghost pw-button-sm" (click)="dismissAttendanceNudge()">
+              Later
+            </button>
+          </div>
+        </div>
+      }
       <router-outlet />
     </pw-frame>
   `,
   styles: [
     `
+      .pw-att-nudge {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 16px;
+        margin: 0 0 16px;
+        padding: 14px 16px;
+        border-radius: 14px;
+        border: 1px solid color-mix(in srgb, var(--pw-accent, #0f766e) 28%, var(--pw-border, #e5e7eb));
+        background:
+          linear-gradient(135deg, color-mix(in srgb, var(--pw-accent, #0f766e) 10%, transparent), transparent 60%),
+          var(--pw-surface, #fff);
+      }
+      .pw-att-nudge-copy {
+        display: grid;
+        gap: 2px;
+        min-width: min(100%, 280px);
+      }
+      .pw-att-nudge-copy strong {
+        font-size: 0.95rem;
+        color: var(--pw-ink, #111827);
+      }
+      .pw-att-nudge-copy span {
+        font-size: 0.875rem;
+        color: var(--pw-muted, #6b7280);
+      }
+      .pw-att-nudge-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
       .pw-topbar-search-wrap {
         position: relative;
         width: min(420px, 100%);
@@ -250,6 +375,24 @@ interface SearchHit {
         border-radius: 999px;
         background: #c2410c;
       }
+      .pw-topbar-profile {
+        display: flex;
+        align-items: center;
+        gap: 0.85rem;
+        min-width: 0;
+        color: inherit;
+        text-decoration: none;
+        border-radius: 999px;
+        padding: 2px 4px 2px 0;
+        margin: -2px 0;
+      }
+      .pw-topbar-profile:hover strong {
+        color: var(--pw-accent-deep);
+      }
+      .pw-topbar-profile:focus-visible {
+        outline: 2px solid var(--pw-accent);
+        outline-offset: 2px;
+      }
     `,
   ],
 })
@@ -257,12 +400,23 @@ export class ShellComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   readonly auth = inject(AuthService);
+  readonly institution = inject(InstitutionProfileService);
   readonly branches = inject(BranchContextService);
+  readonly branding = inject(BrandingService);
+  private readonly brandingLoader = inject(TenantBrandingLoader);
+  private readonly confirm = inject(ConfirmService);
 
   readonly searchQuery = signal('');
   readonly searchOpen = signal(false);
   readonly searchHits = signal<SearchHit[]>([]);
   readonly auditPreview = signal<Array<{ id: string; action: string }>>([]);
+  readonly attendanceNudge = signal(false);
+
+  private readonly attendanceNudgeKey = () => {
+    const userId = this.auth.user()?.id || 'anon';
+    const day = new Date().toISOString().slice(0, 10);
+    return `pw.attendance.nudge.${userId}.${day}`;
+  };
 
   private studentsCache: Array<{ id: string; admissionNumber: string; firstName: string; lastName: string }> = [];
   private staffCache: Array<{ id: string; displayName: string; email: string }> = [];
@@ -278,7 +432,11 @@ export class ShellComponent implements OnInit {
       this.auth.hasPermission('exams.papers.view') ||
       this.auth.hasPermission('exams.results.view') ||
       this.auth.hasPermission('exams.results.manage') ||
+      this.auth.hasPermission('exams.report_cards.view') ||
+      this.auth.hasPermission('exams.report_cards.manage') ||
       this.auth.hasPermission('lms.courses.view') ||
+      this.auth.hasPermission('lms.submissions.view') ||
+      this.auth.hasPermission('lms.submissions.manage') ||
       this.auth.hasPermission('islamiyyah.records.view') ||
       this.auth.hasPermission('cbt.sessions.view') ||
       this.auth.hasPermission('cbt.sessions.manage') ||
@@ -289,23 +447,48 @@ export class ShellComponent implements OnInit {
       count += 1;
     }
     if (
-      this.auth.hasPermission('attendance.records.view') ||
-      this.auth.hasPermission('attendance.students.record') ||
       this.auth.hasPermission('fees.invoices.view') ||
       this.auth.hasPermission('fees.structures.view') ||
       this.auth.hasPermission('fees.checkout.initiate') ||
-      this.auth.hasPermission('fees.payments.record') ||
+      this.auth.hasPermission('fees.payments.record')
+    ) {
+      count += 1;
+    }
+    if (
+      this.auth.hasPermission('attendance.records.view') ||
+      this.auth.hasPermission('attendance.students.record') ||
+      this.auth.hasPermission('attendance.zones.configure') ||
+      this.auth.hasPermission('attendance.self.checkin') ||
+      this.auth.hasPermission('attendance.self.checkout')
+    ) {
+      count += 1;
+    }
+    if (
       this.auth.hasPermission('expenses.claims.view') ||
       this.auth.hasPermission('accounting.journals.view') ||
       this.auth.hasPermission('payroll.runs.view') ||
       this.auth.hasPermission('payroll.payouts.execute') ||
-      this.auth.hasPermission('ops.inventory.view')
+      this.auth.hasPermission('ops.inventory.view') ||
+      this.auth.hasPermission('ops.transport.view') ||
+      this.auth.hasPermission('ops.transport.manage')
+    ) {
+      count += 1;
+    }
+    if (
+      this.institution.campusOps() &&
+      (this.auth.hasPermission('ops.hostel.view') ||
+        this.auth.hasPermission('ops.clinic.view') ||
+        this.auth.hasPermission('ops.library.view') ||
+        this.auth.hasPermission('ops.procurement.view') ||
+        this.auth.hasPermission('ops.website.view'))
     ) {
       count += 1;
     }
     if (this.auth.hasPermission('reports.catalog.view') || this.auth.hasPermission('reports.run')) count += 1;
     if (this.auth.hasPermission('organization.branches.view')) count += 1;
-    if (this.auth.hasPermission('settings.values.view')) count += 2; // audit + settings
+    if (this.auth.hasPermission('settings.values.view') || this.auth.hasPermission('settings.values.update')) {
+      count += 2; // audit + settings
+    }
     return count;
   });
 
@@ -331,14 +514,70 @@ export class ShellComponent implements OnInit {
   }
 
   ngOnInit() {
-    void this.branches.ensureLoaded();
+    void this.brandingLoader.refreshFromSession();
+    void this.branches.ensureLoaded().then(() => this.checkAttendanceNudge());
     this.warmSearchCaches();
-    if (this.auth.hasPermission('settings.values.view')) {
+    if (this.auth.hasPermission('settings.values.view') || this.auth.hasPermission('settings.values.update')) {
       this.http.get<Array<{ id: string; action: string }>>(`${API_BASE}/tenant/audit`, { params: { limit: '5' } }).subscribe({
         next: (rows) => this.auditPreview.set(rows),
         error: () => this.auditPreview.set([]),
       });
     }
+  }
+
+  goAttendance() {
+    this.dismissAttendanceNudge();
+    void this.router.navigateByUrl('/attendance');
+  }
+
+  dismissAttendanceNudge() {
+    this.attendanceNudge.set(false);
+    try {
+      sessionStorage.setItem(this.attendanceNudgeKey(), 'dismissed');
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private checkAttendanceNudge() {
+    if (!this.auth.hasPermission('attendance.self.checkin')) {
+      return;
+    }
+    try {
+      if (sessionStorage.getItem(this.attendanceNudgeKey()) === 'dismissed') {
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+    const branchId = this.branches.branchId();
+    const params = branchId ? { branchId } : undefined;
+    this.http
+      .get<Array<{ subjectType: string; subjectId: string; eventType: string; occurredAt: string }>>(
+        `${API_BASE}/tenant/attendance/events`,
+        { params },
+      )
+      .subscribe({
+        next: (rows) => {
+          const me = this.auth.user()?.id;
+          if (!me) {
+            return;
+          }
+          const start = new Date();
+          start.setHours(0, 0, 0, 0);
+          const signedToday = rows.some(
+            (row) =>
+              row.subjectType === 'staff' &&
+              row.subjectId === me &&
+              (row.eventType === 'check_in' || row.eventType === 'check_out') &&
+              new Date(row.occurredAt) >= start,
+          );
+          this.attendanceNudge.set(!signedToday);
+        },
+        error: () => {
+          /* silent — nudge is advisory */
+        },
+      });
   }
 
   onBranchChange(event: Event) {
@@ -369,12 +608,21 @@ export class ShellComponent implements OnInit {
   }
 
   openAudit() {
-    if (this.auth.hasPermission('settings.values.view')) {
+    if (this.auth.hasPermission('settings.values.view') || this.auth.hasPermission('settings.values.update')) {
       void this.router.navigateByUrl('/audit');
     }
   }
 
-  logout() {
+  async logout() {
+    const ok = await this.confirm.ask({
+      title: 'Sign out?',
+      message: 'You will need to sign in again to continue working in the school portal.',
+      confirmLabel: 'Sign out',
+      tone: 'warning',
+    });
+    if (!ok) {
+      return;
+    }
     void this.auth.logout();
   }
 

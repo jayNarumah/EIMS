@@ -16,6 +16,7 @@
     <script>
       (function () {
         try {
+          document.documentElement.dataset.portal = 'School';
           var stored = localStorage.getItem('pw-theme');
           var mode =
             stored === 'light' || stored === 'dark'
@@ -25,6 +26,24 @@
                 : 'light';
           document.documentElement.dataset.theme = mode;
           document.documentElement.style.colorScheme = mode;
+
+          var raw = localStorage.getItem('pw-tenant-branding');
+          if (!raw) return;
+          var brand = JSON.parse(raw);
+          var theme = brand && brand.theme ? brand.theme : null;
+          if (theme && theme.green) {
+            var root = document.documentElement.style;
+            root.setProperty('--pw-accent', theme.green);
+            root.setProperty('--pw-accent-deep', theme.deepGreen || theme.green);
+            root.setProperty('--pw-button', theme.green);
+            root.setProperty('--pw-green', theme.green);
+            root.setProperty('--pw-deep-green', theme.deepGreen || theme.green);
+            root.setProperty('--pw-gold', theme.gold || '#d97706');
+            root.setProperty('--pw-sidebar', theme.deepGreen || theme.green);
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', theme.green);
+          }
+          window.__pwBootBrand = brand;
         } catch (e) {}
       })();
     </script>
@@ -65,8 +84,8 @@
         position: absolute;
         inset: 0;
         border-radius: 50%;
-        border: 2px solid rgba(21, 92, 54, 0.22);
-        border-top-color: #155c36;
+        border: 2px solid color-mix(in srgb, var(--pw-accent, #155c36) 22%, transparent);
+        border-top-color: var(--pw-accent, #155c36);
         animation: pw-boot-spin 0.85s linear infinite;
       }
       html[data-theme='dark'] .pw-boot-spinner {
@@ -103,11 +122,23 @@
   <body>
     <div id="pw-boot" class="pw-boot" aria-live="polite" aria-busy="true">
       <div class="pw-boot-mark" aria-hidden="true">
-        <img src="/brand/plentywise-mark.svg" alt="" width="56" height="56" />
+        <img id="pw-boot-mark-img" src="/brand/plentywise-mark.svg" alt="" width="56" height="56" />
         <span class="pw-boot-spinner"></span>
       </div>
-      <p class="pw-boot-label">Plentywise</p>
+      <p class="pw-boot-label" id="pw-boot-label">Plentywise</p>
     </div>
+    <script>
+      (function () {
+        try {
+          var brand = window.__pwBootBrand;
+          if (!brand) return;
+          var img = document.getElementById('pw-boot-mark-img');
+          var label = document.getElementById('pw-boot-label');
+          if (img && brand.logoMarkUrl) img.src = brand.logoMarkUrl;
+          if (label) label.textContent = brand.shortName || brand.displayName || 'Plentywise';
+        } catch (e) {}
+      })();
+    </script>
     <pw-root></pw-root>
   </body>
 </html>

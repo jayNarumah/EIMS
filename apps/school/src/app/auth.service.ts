@@ -3,6 +3,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { API_BASE } from './api-base';
+import { InstitutionProfileService } from './institution-profile.service';
 
 export interface AuthUser {
   id: string;
@@ -28,6 +29,7 @@ const IMPERSONATION_KEY = 'pw.school.impersonation';
 export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
+  private readonly institution = inject(InstitutionProfileService);
 
   private readonly userSignal = signal<AuthUser | null>(this.readStoredUser());
   private readonly tokenSignal = signal<string | null>(this.readStoredToken());
@@ -190,6 +192,7 @@ export class AuthService {
       );
       this.userSignal.set(me);
       sessionStorage.setItem(USER_KEY, JSON.stringify(me));
+      await this.institution.refresh();
       return true;
     } catch {
       this.clear();
@@ -203,6 +206,7 @@ export class AuthService {
     sessionStorage.setItem(USER_KEY, JSON.stringify(response.user));
     this.tokenSignal.set(response.accessToken);
     this.userSignal.set(response.user);
+    void this.institution.refresh();
   }
 
   private clear() {
@@ -214,6 +218,7 @@ export class AuthService {
     this.tokenSignal.set(null);
     this.userSignal.set(null);
     this.tenantHostSignal.set(null);
+    this.institution.clear();
   }
 
   private readStoredToken(): string | null {
