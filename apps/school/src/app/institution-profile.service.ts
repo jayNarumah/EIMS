@@ -23,6 +23,7 @@ const FEATURE = {
   accounting: 'modules.accounting.enabled',
   expenses: 'modules.expenses.enabled',
   lms: 'modules.lms.enabled',
+  virtualClass: 'modules.lms.virtual_class.enabled',
   cbt: 'modules.cbt.enabled',
   tvet: 'academics.tvet.enabled',
 } as const;
@@ -77,6 +78,7 @@ export class InstitutionProfileService {
   readonly accounting = computed(() => this.hasFeature(FEATURE.accounting));
   readonly expenses = computed(() => this.hasFeature(FEATURE.expenses));
   readonly lms = computed(() => this.hasFeature(FEATURE.lms));
+  readonly virtualClass = computed(() => this.hasFeature(FEATURE.virtualClass));
   readonly cbt = computed(() => this.hasFeature(FEATURE.cbt));
   readonly tvet = computed(() => this.hasFeature(FEATURE.tvet));
   readonly campusOps = computed(

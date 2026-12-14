@@ -5,10 +5,23 @@ import { LandlordRegistryService } from '../control-plane/landlord-registry.serv
 import { requestTenantStorage } from './request-tenant.context';
 
 const PLATFORM_HOSTS = new Set(
-  (process.env.PLATFORM_HOSTS ?? 'localhost,127.0.0.1,landlord.plentywise.local')
+  (process.env.PLATFORM_HOSTS ?? 'localhost,127.0.0.1,landlord.plentywise.local,landlord.localhost')
     .split(',')
-    .map((value) => value.trim().toLowerCase()),
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean),
 );
+
+function requestHostname(req: Request): string {
+  const trustProxy = (process.env.TRUST_PROXY ?? '').toLowerCase() === 'true';
+  if (trustProxy) {
+    const forwarded = req.headers['x-forwarded-host'];
+    const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    if (typeof raw === 'string' && raw.trim()) {
+      return normalizeHostname(raw.split(',')[0] ?? raw);
+    }
+  }
+  return normalizeHostname(req.headers.host);
+}
 
 @Injectable()
 export class TenantHostMiddleware implements NestMiddleware {
@@ -28,7 +41,7 @@ export class TenantHostMiddleware implements NestMiddleware {
     }
 
     try {
-      const requestHost = normalizeHostname(req.headers.host);
+      const requestHost = requestHostname(req);
       const overrideHeader = req.headers['x-plentywise-tenant-host'];
       const override =
         typeof overrideHeader === 'string' && overrideHeader.trim()

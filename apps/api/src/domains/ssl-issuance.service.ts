@@ -143,6 +143,38 @@ export class SslIssuanceService {
     return { certPath, keyPath, expiresAt, provider: 'local-openssl' };
   }
 
+  /** WORK-01b: re-issue verified custom domains expiring within 30 days. */
+  async renewDue(): Promise<{ processed: number; results: Array<{ domainId: string; ok: boolean; error?: string }> }> {
+    const ds = await this.controlDb.getDataSource();
+    const rows = await ds.query(
+      `
+      SELECT id, tenant_id, hostname
+      FROM tenant_domains
+      WHERE verified_at IS NOT NULL
+        AND kind = 'custom'
+        AND ssl_status IN ('issued', 'failed')
+        AND (
+          ssl_expires_at IS NULL
+          OR ssl_expires_at <= NOW() + INTERVAL '30 days'
+        )
+      ORDER BY ssl_expires_at NULLS FIRST
+      LIMIT 50
+      `,
+    );
+    const results: Array<{ domainId: string; ok: boolean; error?: string }> = [];
+    for (const row of rows) {
+      try {
+        await this.issue(String(row.tenant_id), String(row.id), '00000000-0000-0000-0000-000000000000');
+        results.push({ domainId: String(row.id), ok: true });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`SSL renew failed for ${row.hostname}: ${message}`);
+        results.push({ domainId: String(row.id), ok: false, error: message });
+      }
+    }
+    return { processed: results.length, results };
+  }
+
   private async issueAcme(hostname: string): Promise<{
     certPath: string;
     keyPath: string;

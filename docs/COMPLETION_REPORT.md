@@ -7,7 +7,7 @@ This report does **not** claim Phase 11–14 or Horizon A leftovers complete.
 
 ## Verdict
 
-Core tenancy, authz, school/family/platform shells, fees (including Paystack Inline + webhooks), attendance (self-sign + geofence + offline apply), learning depth (report cards, LMS submissions, family CBT), **school campus infrastructure** (hostel, clinic, library, transport, procurement, website), PDF export, Redis-backed cache/rate-limit/jobs, and oversight aggregates are working cores. Phase 4+ modules outside that path remain **partial** relative to master DoD (Excel reports, live SMS/WhatsApp/push, production vault). Do not treat tracker “done” as full product completion.
+Core tenancy, authz, school/family/platform shells, fees (including Paystack Inline + webhooks), attendance (self-sign + geofence + offline apply), learning depth (report cards, LMS submissions, family CBT), **school campus infrastructure** (hostel, clinic, library, transport, procurement, website), PDF export, Redis-backed cache/rate-limit/jobs, oversight aggregates, and security bridges (B01–B18 + KMS vault adapter) are working cores. Phase 4+ modules outside that path remain **partial** relative to master DoD (Excel polish, live SMS/WhatsApp/push, live AWS KMS account verify). Do not treat tracker “done” as full product completion.
 
 ## School infrastructure (campus ops)
 
@@ -49,8 +49,8 @@ Packs apply on provision and school-type change; Settings can opt features back 
 
 | Check | Result |
 |-------|--------|
-| Control schema | **V001–V015** |
-| Tenant schema | **V001–V028** (campus ops V025, self attendance V027, assessments V026, fee grants V028) |
+| Control schema | **V001–V016** (platform MFA vault V016) |
+| Tenant schema | **V001–V031** (campus V025, assessments V026, self attendance V027, fee grants V028, Horizon A V029, EMIS V030, custom roles V031) |
 | School infrastructure | Hostel / clinic / library / procurement / website + inventory / transport; Campus + Operations UIs |
 | Policy packs | TYP-01/03 hide unused campus modules by school type; APIs gated |
 | Payment provider | Live Paystack initialize/verify/transfer; signed webhooks; no fake success |
@@ -78,8 +78,8 @@ Brief reference only — not school facilities.
 
 | Area | Notes |
 |------|--------|
-| Production secret vault | Dev AES-GCM file store under `infra/secrets` |
-| Excel reports | PDF shipped; Excel later |
-| EMIS adapters | Not started |
-| Platform MFA | Staff TOTP only |
+| Live AWS KMS account | Adapter + boot gates shipped (`SECRET_VAULT_BACKEND=kms`); needs real AWS credentials to verify |
+| Excel reports | SpreadsheetML partial; PDF shipped |
 | Live SMS / WhatsApp / push | Adapters deny until providers are wired |
+| ACME / public DNS | SSL issue path needs reachable DNS |
+| Multi-state LGA polygons | Zamfara detailed; Kaduna silhouette anchors only (GEO-04) |

@@ -7,15 +7,21 @@ import {
   CountMapComponent,
   IconComponent,
   ModalComponent,
+  NIGERIA_STATES,
   PageHeaderComponent,
   SkeletonComponent,
+  nigeriaAvailableStates,
+  nigeriaLgaSelectOptions,
+  nigeriaStateCodeFromJurisdiction,
+  nigeriaStateName as stateDisplayName,
+  nigeriaStateSlug,
   type CountMapPoint,
 } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
 
 interface CreatableChildKind {
-  agencyKind: 'state_moe' | 'ubec' | 'subeb' | 'lgea';
+  agencyKind: 'state_moe' | 'ubec' | 'subeb' | 'lgea' | 'ngo';
   label: string;
   hierarchyRank: number;
   codeHint: string;
@@ -85,9 +91,16 @@ interface SchoolTypeRollup {
   staff: number;
 }
 
+interface OversightActorScope {
+  level: 'federal' | 'state' | 'lgea' | 'programme';
+  primaryJurisdiction: string | null;
+  mapVariant: 'nigeria' | 'zamfara' | 'state' | 'plane';
+}
+
 interface OversightDashboard {
   orgType: 'government' | 'ngo';
   generatedAt: string;
+  actorScope?: OversightActorScope;
   organisations: OversightOrg[];
   metrics: {
     schools: number;
@@ -128,13 +141,18 @@ const SCHOOL_TYPE_LABELS: Record<string, string> = {
   other: 'Other',
 };
 
-/** Fallback plane anchors when a jurisdiction is outside the Zamfara LGA set. */
+/** Fallback plane anchors when a jurisdiction is outside detailed LGA geometry (GEO-04). */
 const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
   NG: { x: 78, y: 18 },
   'NG-ZA': { x: 50, y: 52 },
   'NG-ZA-GUS': { x: 58, y: 58 },
   'NG-ZA-KNM': { x: 54, y: 28 },
   'NG-ZA-TMF': { x: 28, y: 36 },
+  // Kaduna tree silhouette anchors (seed data; not full LGA polygons).
+  'NG-KD': { x: 42, y: 40 },
+  'NG-KD-KAD': { x: 44, y: 42 },
+  'NG-KD-ZAR': { x: 38, y: 36 },
+  'NG-KD-JEM': { x: 48, y: 46 },
   unknown: { x: 70, y: 72 },
 };
 
@@ -153,15 +171,28 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
   ],
   styles: [
     `
+      :host {
+        display: block;
+      }
+
+      .pw-oversight-kpis {
+        margin-top: 0.15rem;
+      }
+
       .pw-oversight-kpis .pw-kpi-copy em {
         display: block;
+      }
+
+      .pw-hierarchy-panel .pw-panel-head p {
+        max-width: 42rem;
       }
 
       .pw-hierarchy-actions {
         display: flex;
         flex-wrap: wrap;
         gap: 0.45rem;
-        margin-top: 0.65rem;
+        margin-top: 0.15rem;
+        align-items: center;
       }
 
       .pw-hierarchy-list {
@@ -169,30 +200,100 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         margin: 0;
         padding: 0;
         display: grid;
-        gap: 0.75rem;
+        gap: 0.7rem;
       }
 
       .pw-hierarchy-list > li {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 0.75rem 1rem;
-        padding: 0.85rem 0.95rem;
-        border: 1px solid var(--pw-separator);
-        border-radius: var(--pw-radius-control, 0.625rem);
-        background: var(--pw-fill);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.85rem 1.25rem;
+        align-items: center;
+        padding: 1rem 1.1rem;
+        border: 1px solid color-mix(in srgb, var(--pw-separator) 88%, #9bb5a1);
+        border-radius: 0.85rem;
+        background:
+          linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--pw-elevated) 94%, #e8f2eb) 0%,
+            var(--pw-elevated) 48%,
+            var(--pw-elevated) 100%
+          );
+        transition:
+          border-color 160ms ease,
+          transform 160ms ease,
+          box-shadow 160ms ease;
+      }
+
+      .pw-hierarchy-list > li:hover {
+        border-color: color-mix(in srgb, var(--pw-accent) 28%, var(--pw-separator));
+        box-shadow: 0 10px 24px rgba(15, 61, 33, 0.05);
+      }
+
+      .pw-hierarchy-list > li[data-role='yours'] {
+        border-color: color-mix(in srgb, var(--pw-accent) 22%, var(--pw-separator));
+        background:
+          linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--pw-accent-soft, #e8f5ee) 70%, var(--pw-elevated)) 0%,
+            var(--pw-elevated) 55%
+          );
+      }
+
+      .pw-hierarchy-copy {
+        min-width: 0;
+        display: grid;
+        gap: 0.35rem;
       }
 
       .pw-hierarchy-list strong {
         display: block;
         color: var(--pw-label);
+        font-size: 0.95rem;
+        font-weight: 650;
+        letter-spacing: -0.01em;
       }
 
-      .pw-hierarchy-list span {
-        display: block;
-        margin-top: 0.2rem;
+      .pw-hierarchy-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.35rem 0.45rem;
         font-size: 0.78rem;
+        color: var(--pw-secondary);
+      }
+
+      .pw-hierarchy-meta .kind {
+        color: var(--pw-label);
+        font-weight: 600;
+      }
+
+      .pw-hierarchy-meta .sep {
+        color: var(--pw-tertiary);
+        opacity: 0.7;
+      }
+
+      .pw-hierarchy-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.15rem 0.5rem;
+        border-radius: 0.4rem;
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        background: var(--pw-fill);
+        color: var(--pw-secondary);
+        border: 1px solid var(--pw-separator);
+      }
+
+      .pw-hierarchy-badge[data-tone='own'] {
+        background: color-mix(in srgb, var(--pw-accent) 12%, var(--pw-elevated));
+        color: var(--pw-accent);
+        border-color: color-mix(in srgb, var(--pw-accent) 22%, var(--pw-separator));
+      }
+
+      .pw-hierarchy-badge[data-tone='child'] {
+        background: color-mix(in srgb, #1e293b 6%, var(--pw-elevated));
         color: var(--pw-secondary);
       }
 
@@ -203,31 +304,63 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         align-items: flex-end;
       }
 
+      .pw-filter-inline {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+        align-items: flex-end;
+        padding: 0.35rem 0.45rem 0.35rem 0.55rem;
+        border-radius: 0.75rem;
+        background: color-mix(in srgb, var(--pw-fill) 75%, var(--pw-elevated));
+        border: 1px solid var(--pw-separator);
+      }
+
+      .pw-filter-inline .pw-field {
+        margin: 0;
+        min-width: 8.5rem;
+      }
+
+      .pw-filter-inline .pw-field > span {
+        font-size: 0.68rem;
+        letter-spacing: 0.04em;
+      }
+
       .pw-scope-meta {
         display: flex;
         flex-wrap: wrap;
-        align-items: baseline;
-        gap: 0.5rem 0.85rem;
+        align-items: center;
+        gap: 0.65rem 1rem;
         margin: 0;
-        padding: 0.75rem 1rem;
-        border-radius: var(--pw-radius-panel, 0.75rem);
-        background: var(--pw-elevated);
-        border: 1px solid var(--pw-separator);
+        padding: 0.85rem 1.05rem;
+        border-radius: 0.9rem;
+        background:
+          linear-gradient(
+            120deg,
+            color-mix(in srgb, var(--pw-accent-soft, #e8f5ee) 55%, var(--pw-elevated)),
+            var(--pw-elevated) 42%
+          );
+        border: 1px solid color-mix(in srgb, var(--pw-separator) 85%, #9bb5a1);
       }
       .pw-scope-meta > .label {
-        font-size: 0.7rem;
+        font-size: 0.68rem;
         font-weight: 700;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.07em;
         text-transform: uppercase;
         color: var(--pw-tertiary);
+        padding: 0.2rem 0.45rem;
+        border-radius: 0.35rem;
+        background: color-mix(in srgb, var(--pw-elevated) 80%, transparent);
+        border: 1px solid var(--pw-separator);
       }
       .pw-scope-meta .orgs {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 0.35rem 0.65rem;
+        gap: 0.4rem 0.7rem;
         font-size: 0.8125rem;
         color: var(--pw-secondary);
+        min-width: 0;
+        flex: 1;
       }
       .pw-scope-meta .orgs strong {
         color: var(--pw-label);
@@ -237,27 +370,51 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         color: var(--pw-tertiary);
       }
 
+      .pw-map-panel {
+        overflow: hidden;
+      }
+
+      .pw-map-panel .pw-panel-head {
+        margin-bottom: 0.85rem;
+      }
+
       .pw-map-panel,
       .pw-schools-panel,
       .pw-dash-secondary > .pw-panel {
         box-shadow: none;
       }
 
+      .pw-schools-panel .pw-panel-head,
+      .pw-dash-secondary .pw-panel-head {
+        margin-bottom: 0.35rem;
+      }
+
+      @media (max-width: 720px) {
+        .pw-hierarchy-list > li {
+          grid-template-columns: 1fr;
+        }
+
+        .pw-hierarchy-actions {
+          width: 100%;
+        }
+      }
+
       .pw-oversight-donut {
-        width: 132px;
-        height: 132px;
-        margin: 0.35rem auto 0;
+        width: 138px;
+        height: 138px;
+        margin: 0.55rem auto 0;
         border-radius: 999px;
         display: grid;
         place-items: center;
         background: conic-gradient(
           var(--pw-accent) 0 var(--rate),
-          var(--pw-fill) var(--rate) 100%
+          color-mix(in srgb, var(--pw-fill) 88%, #c5d5c9) var(--rate) 100%
         );
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pw-separator) 70%, transparent);
       }
       .pw-oversight-donut-hole {
-        width: 84px;
-        height: 84px;
+        width: 88px;
+        height: 88px;
         border-radius: 999px;
         background: var(--pw-elevated);
         display: grid;
@@ -266,11 +423,12 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         font-size: 0.72rem;
         font-weight: 500;
         color: var(--pw-tertiary);
+        box-shadow: 0 0 0 6px color-mix(in srgb, var(--pw-elevated) 92%, transparent);
       }
       .pw-oversight-donut-hole strong {
         display: block;
         font-family: var(--pw-font-display);
-        font-size: 1.35rem;
+        font-size: 1.4rem;
         font-weight: 700;
         letter-spacing: -0.03em;
         color: var(--pw-label);
@@ -280,14 +438,14 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
       .pw-att-split {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 0.5rem;
-        margin-top: 1rem;
+        gap: 0.55rem;
+        margin-top: 1.1rem;
       }
       .pw-att-split article {
-        padding: 0.7rem 0.65rem;
-        border-radius: 0.65rem;
+        padding: 0.75rem 0.65rem;
+        border-radius: 0.7rem;
         border: 1px solid var(--pw-separator);
-        background: var(--pw-fill);
+        background: color-mix(in srgb, var(--pw-fill) 70%, var(--pw-elevated));
         text-align: center;
       }
       .pw-att-split span {
@@ -349,11 +507,17 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         gap: 0.75rem;
         align-items: center;
         font-size: 0.84rem;
-        padding: 0.7rem 0;
-        border-bottom: 1px solid var(--pw-separator);
-      }
-      .pw-type-list li:last-child {
+        padding: 0.8rem 0.55rem;
+        margin: 0 -0.55rem;
+        border-radius: 0.55rem;
         border-bottom: 0;
+      }
+      .pw-type-list li + li {
+        border-top: 1px solid var(--pw-separator);
+        border-radius: 0;
+      }
+      .pw-type-list li:hover {
+        background: color-mix(in srgb, var(--pw-fill) 65%, transparent);
       }
       .pw-type-list .name {
         color: var(--pw-label);
@@ -381,7 +545,7 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
       .pw-stat-table th,
       .pw-stat-table td {
         text-align: left;
-        padding: 0.7rem 0.55rem;
+        padding: 0.8rem 0.65rem;
         border-bottom: 1px solid var(--pw-separator);
         vertical-align: middle;
       }
@@ -389,7 +553,7 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         border-bottom: 0;
       }
       .pw-stat-table tbody tr:hover td {
-        background: var(--pw-fill);
+        background: color-mix(in srgb, var(--pw-fill) 72%, transparent);
       }
       .pw-stat-table th {
         font-size: 0.7rem;
@@ -496,13 +660,18 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
               class="pw-button pw-button-primary"
               (click)="openCreateChild(action.parent, action.child)"
             >
-              Create {{ shortChildLabel(action.child) }}
+              Onboard {{ shortChildLabel(action.child) }}
+            </button>
+          }
+          @if (canOnboardNgo()) {
+            <button type="button" class="pw-button pw-button-primary" (click)="openNgoOnboarding()">
+              Onboard NGO programme
             </button>
           }
           <a
             class="pw-button"
-            [class.pw-button-primary]="!primaryCreateAction()"
-            [class.pw-button-secondary]="!!primaryCreateAction()"
+            [class.pw-button-primary]="!primaryCreateAction() && !canOnboardNgo()"
+            [class.pw-button-secondary]="!!primaryCreateAction() || canOnboardNgo()"
             [routerLink]="generateReportLink"
           >
             Generate report
@@ -558,13 +727,12 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
       </div>
 
       @if (audience === 'government' && hierarchyManageRows().length) {
-        <section class="pw-panel" aria-label="Immediate child agencies">
+        <section class="pw-panel pw-hierarchy-panel" aria-label="Immediate child agencies">
           <header class="pw-panel-head">
             <div>
               <h2>Your agency &amp; immediate children</h2>
               <p>
-                Federal MoE creates State MoE · State MoE creates UBEC · UBEC creates SUBEB · SUBEB creates LGEA.
-                Officer accounts are managed only on immediate children.
+                Onboard the next agency in the chain. Officer logins are managed only on immediate children.
               </p>
             </div>
             @if (primaryCreateAction(); as action) {
@@ -573,20 +741,26 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
                 class="pw-button pw-button-primary"
                 (click)="openCreateChild(action.parent, action.child)"
               >
-                Create {{ shortChildLabel(action.child) }}
+                Onboard {{ shortChildLabel(action.child) }}
               </button>
             }
           </header>
           <ul class="pw-hierarchy-list">
             @for (org of hierarchyManageRows(); track org.id) {
-              <li>
-                <div>
+              <li [attr.data-role]="org.directMember ? 'yours' : 'child'">
+                <div class="pw-hierarchy-copy">
                   <strong>{{ org.name }}</strong>
-                  <span>
-                    {{ org.agencyKindLabel || org.code }}
-                    · {{ org.jurisdictionCode || '—' }}
-                    · {{ org.directMember ? 'your agency' : 'immediate child' }}
-                  </span>
+                  <div class="pw-hierarchy-meta">
+                    <span class="kind">{{ org.agencyKindLabel || org.code }}</span>
+                    <span class="sep" aria-hidden="true">·</span>
+                    <span>{{ org.jurisdictionCode || '—' }}</span>
+                    <span
+                      class="pw-hierarchy-badge"
+                      [attr.data-tone]="org.directMember ? 'own' : 'child'"
+                    >
+                      {{ org.directMember ? 'Your agency' : 'Child' }}
+                    </span>
+                  </div>
                 </div>
                 <div class="pw-hierarchy-actions">
                   @if (org.directMember) {
@@ -596,11 +770,11 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
                         class="pw-button pw-button-primary"
                         (click)="openCreateChild(org, child)"
                       >
-                        Create {{ shortChildLabel(child) }}
+                        Onboard {{ shortChildLabel(child) }}
                       </button>
                     }
                     @if (!(org.creatableChildKinds?.length)) {
-                      <span class="pw-hint" style="margin: 0">No further agency level to create here.</span>
+                      <span class="pw-hint" style="margin: 0">End of chain for this agency.</span>
                     }
                   }
                   @if (org.immediateChild) {
@@ -727,26 +901,20 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         <section class="pw-panel pw-map-panel" aria-label="Jurisdiction map">
           <header class="pw-panel-head">
             <div>
-              <h2>{{ audience === 'government' ? 'Enrolment by LGA' : 'Enrolment by area' }}</h2>
-              <p>
-                {{
-                  audience === 'government'
-                    ? 'Student counts across local government areas in scope'
-                    : 'Student counts by linked school jurisdictions'
-                }}
-              </p>
+              <h2>{{ governmentMapHeading() }}</h2>
+              <p>{{ governmentMapSubtitle() }}</p>
             </div>
             <span class="pw-pill">{{ jurisdictionMapPoints(board).length }} regions</span>
           </header>
           <pw-count-map
             [points]="jurisdictionMapPoints(board)"
-            [ariaLabel]="audience === 'government' ? 'Choropleth of student counts by local area' : 'Map of student counts by area'"
+            [ariaLabel]="governmentMapAriaLabel()"
             tone="green"
             countUnit="Enrolment"
-            [rankTitle]="audience === 'government' ? 'Top LGAs' : 'Top areas'"
-            [mapTitle]="audience === 'government' ? governmentMapTitle() : ''"
+            [rankTitle]="governmentMapRankTitle()"
+            [mapTitle]="governmentMapTitle()"
             [showZeros]="true"
-            [mapVariant]="audience === 'government' ? 'zamfara' : 'plane'"
+            [mapVariant]="governmentMapVariant(board)"
           />
         </section>
 
@@ -885,7 +1053,9 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
           } @else {
             <div class="pw-result-empty pw-result-empty-compact">
               <strong>No scoped schools</strong>
-              <p>Bind schools to this organisation to see jurisdiction aggregates.</p>
+              <p>
+                Schools appear when an LGEA (or NGO programme) in your tree has linked institutions.
+              </p>
             </div>
           }
         </section>
@@ -897,8 +1067,8 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
       <pw-modal
         [open]="createOpen()"
         [title]="createModalTitle()"
-        subtitle="Creates one immediate child under your agency."
-        size="sm"
+        [subtitle]="createModalSubtitle()"
+        size="lg"
         (closed)="closeCreateChild()"
       >
         <form class="pw-form" [formGroup]="createForm" (ngSubmit)="submitCreateChild()">
@@ -909,41 +1079,135 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
                 <strong>{{ parent.name }}</strong>
                 <span>{{ parent.agencyKindLabel || parent.code }} · {{ parent.jurisdictionCode || '—' }}</span>
               </p>
+            } @else if (createChildKind()?.agencyKind === 'ngo') {
+              <p class="pw-modal-context">
+                Programme
+                <strong>NGO onboarding</strong>
+                <span>Jurisdiction-scoped education programme</span>
+              </p>
             }
-            <div class="pw-form-grid">
-              <label class="pw-field pw-span-2">
-                <span>Agency name</span>
-                <input
-                  type="text"
-                  formControlName="name"
-                  autocomplete="off"
-                  [placeholder]="createChildKind()?.label || 'Agency name'"
-                />
-              </label>
-              <label class="pw-field">
-                <span>Code</span>
-                <input
-                  type="text"
-                  formControlName="code"
-                  autocomplete="off"
-                  [placeholder]="createChildKind()?.codeHint || 'moe-state'"
-                />
-                <span class="pw-field-hint">Lowercase letters, numbers, - or _</span>
-              </label>
-              <label class="pw-field">
-                <span>Jurisdiction</span>
-                <input
-                  type="text"
-                  formControlName="jurisdictionCode"
-                  autocomplete="off"
-                  [placeholder]="createChildKind()?.jurisdictionHint || 'NG-XX'"
-                />
-                <span class="pw-field-hint">
-                  Must extend
-                  {{ createParent()?.jurisdictionCode || 'parent scope' }}
-                </span>
-              </label>
-            </div>
+
+            <section class="pw-modal-section" aria-label="Organisation">
+              <div class="pw-modal-section-head">
+                <h3>Organisation</h3>
+              </div>
+              <div class="pw-form-grid">
+                <label class="pw-field pw-span-2">
+                  <span>{{ createChildKind()?.agencyKind === 'ngo' ? 'Programme name' : 'Agency name' }}</span>
+                  <input
+                    type="text"
+                    formControlName="name"
+                    autocomplete="organization"
+                    [placeholder]="createChildKind()?.label || 'Agency name'"
+                  />
+                </label>
+                <label class="pw-field">
+                  <span>Code</span>
+                  <input
+                    type="text"
+                    formControlName="code"
+                    autocomplete="off"
+                    [placeholder]="createChildKind()?.codeHint || 'moe-state'"
+                    [readonly]="createUsesStateSelect() || createUsesLgaSelect()"
+                  />
+                  <span class="pw-field-hint">Lowercase letters, numbers, - or _</span>
+                </label>
+                @if (createUsesStateSelect()) {
+                  <label class="pw-field">
+                    <span>State</span>
+                    <select formControlName="jurisdictionCode" (change)="onCreateStateSelected()">
+                      <option value="">Select state</option>
+                      @for (state of availableStatesForCreate(); track state.code) {
+                        <option [value]="state.code">{{ state.name }}</option>
+                      }
+                    </select>
+                    <span class="pw-field-hint">
+                      {{
+                        createChildKind()?.agencyKind === 'state_moe'
+                          ? 'Only states without an existing State MoE'
+                          : 'Programme jurisdiction'
+                      }}
+                    </span>
+                  </label>
+                } @else if (createUsesLgaSelect()) {
+                  <label class="pw-field">
+                    <span>Local government</span>
+                    <select formControlName="jurisdictionCode" (change)="onCreateLgaSelected()">
+                      <option value="">Select LGA</option>
+                      @for (lga of availableLgasForCreate(); track lga.code) {
+                        <option [value]="lga.code">{{ lga.name }}</option>
+                      }
+                    </select>
+                    <span class="pw-field-hint">
+                      LGAs under {{ nigeriaStateName(createParentStateCode()) }} that are not yet onboarded
+                    </span>
+                  </label>
+                } @else {
+                  <label class="pw-field">
+                    <span>Jurisdiction</span>
+                    <input
+                      type="text"
+                      formControlName="jurisdictionCode"
+                      autocomplete="off"
+                      [placeholder]="createChildKind()?.jurisdictionHint || 'NG-XX'"
+                      [readonly]="createJurisdictionLocked()"
+                    />
+                    <span class="pw-field-hint">
+                      @if (createJurisdictionLocked()) {
+                        Inherited from parent agency
+                      } @else if (createParent()) {
+                        Must extend {{ createParent()!.jurisdictionCode || 'parent scope' }}
+                      } @else {
+                        e.g. NG-ZA
+                      }
+                    </span>
+                  </label>
+                }
+                @if (createChildKind()?.agencyKind === 'ngo') {
+                  <label class="pw-field pw-span-2">
+                    <span>Programme code</span>
+                    <input type="text" formControlName="programmeCode" autocomplete="off" placeholder="PROG-ZA-LITERACY" />
+                  </label>
+                }
+                <label class="pw-field">
+                  <span>Contact email</span>
+                  <input type="email" formControlName="contactEmail" autocomplete="email" placeholder="office@agency.gov.ng" />
+                </label>
+                <label class="pw-field">
+                  <span>Contact phone</span>
+                  <input type="tel" formControlName="contactPhone" autocomplete="tel" placeholder="+234…" />
+                </label>
+              </div>
+            </section>
+
+            <section class="pw-modal-section" aria-label="Administrator">
+              <div class="pw-modal-section-head">
+                <h3>Administrator login</h3>
+                <p>Platform portal access for this {{ createChildKind()?.agencyKind === 'ngo' ? 'programme' : 'agency' }}</p>
+              </div>
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Full name</span>
+                  <input type="text" formControlName="adminDisplayName" autocomplete="name" placeholder="Director name" />
+                </label>
+                <label class="pw-field">
+                  <span>Email</span>
+                  <input type="email" formControlName="adminEmail" autocomplete="username" placeholder="director@agency.gov.ng" />
+                </label>
+                <label class="pw-field">
+                  <span>Temporary password</span>
+                  <input type="text" formControlName="adminPassword" autocomplete="new-password" placeholder="Min. 8 characters" />
+                </label>
+                <label class="pw-field">
+                  <span>Confirm password</span>
+                  <input type="text" formControlName="adminPasswordConfirm" autocomplete="new-password" />
+                  @if (createForm.hasError('passwordMismatch') && createForm.controls.adminPasswordConfirm.dirty) {
+                    <span class="pw-field-error">Passwords do not match.</span>
+                  }
+                  <span class="pw-field-hint">Share securely with the officer after create</span>
+                </label>
+              </div>
+            </section>
           </div>
           <div class="pw-modal-footer">
             <button type="button" class="pw-button pw-button-secondary" (click)="closeCreateChild()">
@@ -954,7 +1218,7 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
               class="pw-button pw-button-primary"
               [disabled]="createForm.invalid || creating()"
             >
-              {{ creating() ? 'Creating…' : 'Create agency' }}
+              {{ creating() ? 'Creating…' : createSubmitLabel() }}
             </button>
           </div>
         </form>
@@ -1112,11 +1376,30 @@ export class OversightDashboardComponent implements OnInit {
     to: [''],
   });
 
-  readonly createForm = this.fb.nonNullable.group({
-    name: ['', [Validators.required, Validators.minLength(3)]],
-    code: ['', [Validators.required, Validators.minLength(2)]],
-    jurisdictionCode: ['', [Validators.required, Validators.minLength(2)]],
-  });
+  readonly createForm = this.fb.nonNullable.group(
+    {
+      name: ['', [Validators.required, Validators.minLength(3)]],
+      code: ['', [Validators.required, Validators.minLength(2)]],
+      jurisdictionCode: ['', [Validators.required, Validators.minLength(2)]],
+      programmeCode: [''],
+      contactEmail: ['', [Validators.email]],
+      contactPhone: [''],
+      adminDisplayName: ['', [Validators.required, Validators.minLength(2)]],
+      adminEmail: ['', [Validators.required, Validators.email]],
+      adminPassword: ['', [Validators.required, Validators.minLength(8)]],
+      adminPasswordConfirm: ['', [Validators.required, Validators.minLength(8)]],
+    },
+    {
+      validators: (group) => {
+        const password = group.get('adminPassword')?.value;
+        const confirm = group.get('adminPasswordConfirm')?.value;
+        if (!password || !confirm) {
+          return null;
+        }
+        return password === confirm ? null : { passwordMismatch: true };
+      },
+    },
+  );
 
   readonly officerForm = this.fb.nonNullable.group({
     displayName: ['', [Validators.required, Validators.minLength(2)]],
@@ -1167,6 +1450,41 @@ export class OversightDashboardComponent implements OnInit {
       return null;
     }
     return { parent, child };
+  }
+
+  canOnboardNgo() {
+    return this.audience === 'ngo' && this.auth.hasPermission('oversight.orgs.manage');
+  }
+
+  openNgoOnboarding() {
+    this.error.set(null);
+    this.createNotice.set(null);
+    this.createParent.set(null);
+    this.createChildKind.set({
+      agencyKind: 'ngo',
+      label: 'NGO programme',
+      hierarchyRank: 90,
+      codeHint: 'educate-{state}',
+      jurisdictionHint: 'NG-XX',
+    });
+    this.createForm.reset({
+      name: '',
+      code: '',
+      jurisdictionCode: '',
+      programmeCode: '',
+      contactEmail: '',
+      contactPhone: '',
+      adminDisplayName: '',
+      adminEmail: '',
+      adminPassword: '',
+      adminPasswordConfirm: '',
+    });
+    this.createForm.controls.programmeCode.setValidators([
+      Validators.required,
+      Validators.minLength(2),
+    ]);
+    this.createForm.controls.programmeCode.updateValueAndValidity();
+    this.createOpen.set(true);
   }
 
   deactivateOrg(org: OversightOrg) {
@@ -1293,6 +1611,8 @@ export class OversightDashboardComponent implements OnInit {
         return 'SUBEB';
       case 'lgea':
         return 'LGEA';
+      case 'ngo':
+        return 'NGO';
       default:
         return child.label;
     }
@@ -1300,7 +1620,118 @@ export class OversightDashboardComponent implements OnInit {
 
   createModalTitle() {
     const child = this.createChildKind();
-    return child ? `Create ${child.label}` : 'Create child agency';
+    if (!child) {
+      return 'Onboard organisation';
+    }
+    return child.agencyKind === 'ngo' ? 'Onboard NGO programme' : `Onboard ${child.label}`;
+  }
+
+  createModalSubtitle() {
+    const child = this.createChildKind();
+    if (child?.agencyKind === 'ngo') {
+      return 'Collect programme details and the primary officer login for the platform NGO portal.';
+    }
+    return 'Collect agency details and the primary administrator login under your organisation.';
+  }
+
+  createSubmitLabel() {
+    const child = this.createChildKind();
+    if (child?.agencyKind === 'ngo') {
+      return 'Onboard NGO';
+    }
+    if (child?.agencyKind === 'state_moe') {
+      return 'Onboard State MoE';
+    }
+    if (child?.agencyKind === 'lgea') {
+      return 'Onboard LGEA';
+    }
+    return child ? `Onboard ${this.shortChildLabel(child)}` : 'Create organisation';
+  }
+
+  createUsesStateSelect() {
+    const kind = this.createChildKind()?.agencyKind;
+    return kind === 'state_moe' || kind === 'ngo';
+  }
+
+  createUsesLgaSelect() {
+    return this.createChildKind()?.agencyKind === 'lgea';
+  }
+
+  createJurisdictionLocked() {
+    const kind = this.createChildKind()?.agencyKind;
+    return kind === 'ubec' || kind === 'subeb';
+  }
+
+  createParentStateCode() {
+    return nigeriaStateCodeFromJurisdiction(this.createParent()?.jurisdictionCode) || '';
+  }
+
+  nigeriaStateName(code?: string | null) {
+    return stateDisplayName(code);
+  }
+
+  availableStatesForCreate() {
+    const existing = this.orgs()
+      .filter((org) => org.agencyKind === 'state_moe' && org.jurisdictionCode)
+      .map((org) => String(org.jurisdictionCode).toUpperCase());
+    if (this.createChildKind()?.agencyKind === 'ngo') {
+      return NIGERIA_STATES;
+    }
+    return nigeriaAvailableStates(existing);
+  }
+
+  availableLgasForCreate() {
+    const stateCode = this.createParentStateCode();
+    const existing = this.orgs()
+      .filter((org) => org.agencyKind === 'lgea' && org.jurisdictionCode)
+      .map((org) => String(org.jurisdictionCode).toUpperCase());
+    return nigeriaLgaSelectOptions(stateCode, existing);
+  }
+
+  onCreateStateSelected() {
+    const child = this.createChildKind();
+    const stateCode = this.createForm.controls.jurisdictionCode.value.trim().toUpperCase();
+    if (!child || !stateCode) {
+      return;
+    }
+    const slug = nigeriaStateSlug(stateCode);
+    const stateName = stateDisplayName(stateCode);
+    if (child.agencyKind === 'state_moe') {
+      this.createForm.patchValue({
+        name: `${stateName} State Ministry of Education`,
+        code: `moe-${slug}`,
+        jurisdictionCode: stateCode,
+      });
+      return;
+    }
+    if (child.agencyKind === 'ngo') {
+      const currentName = this.createForm.controls.name.value.trim();
+      this.createForm.patchValue({
+        code: this.createForm.controls.code.value.trim() || `educate-${slug}`,
+        programmeCode:
+          this.createForm.controls.programmeCode.value.trim() ||
+          `PROG-${stateCode.replace('NG-', '')}-LIT`,
+        name: currentName || `Educate ${stateName} Initiative`,
+        jurisdictionCode: stateCode,
+      });
+    }
+  }
+
+  onCreateLgaSelected() {
+    const code = this.createForm.controls.jurisdictionCode.value.trim().toUpperCase();
+    const option = this.availableLgasForCreate().find((row) => row.code === code);
+    if (!option) {
+      return;
+    }
+    const slug = option.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    this.createForm.patchValue({
+      name: `${option.name} Local Government Education Authority`,
+      code: `lgea-${slug}`,
+      jurisdictionCode: option.code,
+    });
   }
 
   openCreateChild(parent: OversightOrg, child: CreatableChildKind) {
@@ -1309,15 +1740,22 @@ export class OversightDashboardComponent implements OnInit {
     this.createParent.set(parent);
     this.createChildKind.set(child);
     const parentCode = (parent.jurisdictionCode || 'NG').toUpperCase();
+    this.createForm.controls.programmeCode.clearValidators();
+    this.createForm.controls.programmeCode.updateValueAndValidity();
     this.createForm.reset({
       name: '',
       code: '',
       jurisdictionCode:
-        child.agencyKind === 'lgea'
-          ? `${parentCode}-`
-          : child.agencyKind === 'state_moe'
-            ? `${parentCode}-`
-            : parentCode,
+        child.agencyKind === 'lgea' || child.agencyKind === 'state_moe'
+          ? ''
+          : parentCode,
+      programmeCode: '',
+      contactEmail: '',
+      contactPhone: '',
+      adminDisplayName: '',
+      adminEmail: '',
+      adminPassword: '',
+      adminPasswordConfirm: '',
     });
     this.createOpen.set(true);
   }
@@ -1332,7 +1770,12 @@ export class OversightDashboardComponent implements OnInit {
   submitCreateChild() {
     const parent = this.createParent();
     const child = this.createChildKind();
-    if (!parent || !child || this.createForm.invalid) {
+    if (!child || this.createForm.invalid) {
+      this.createForm.markAllAsTouched();
+      return;
+    }
+    if (child.agencyKind !== 'ngo' && !parent) {
+      this.error.set('Parent organisation is required');
       return;
     }
     const raw = this.createForm.getRawValue();
@@ -1346,18 +1789,31 @@ export class OversightDashboardComponent implements OnInit {
     this.creating.set(true);
     this.error.set(null);
     this.http
-      .post(`${API_BASE}/platform/oversight/organisations`, {
-        parentOrganisationId: parent.id,
+      .post<{ admin?: { email: string } }>(`${API_BASE}/platform/oversight/organisations`, {
+        ...(parent ? { parentOrganisationId: parent.id } : { parentOrganisationId: null }),
         agencyKind: child.agencyKind,
         code,
         name,
         jurisdictionCode,
+        ...(child.agencyKind === 'ngo' || raw.programmeCode.trim()
+          ? { programmeCode: raw.programmeCode.trim() || null }
+          : {}),
+        ...(raw.contactEmail.trim() ? { contactEmail: raw.contactEmail.trim() } : {}),
+        ...(raw.contactPhone.trim() ? { contactPhone: raw.contactPhone.trim() } : {}),
+        adminEmail: raw.adminEmail.trim().toLowerCase(),
+        adminDisplayName: raw.adminDisplayName.trim(),
+        adminPassword: raw.adminPassword,
       })
       .subscribe({
-        next: () => {
+        next: (result) => {
           this.creating.set(false);
           this.closeCreateChild();
-          this.createNotice.set(`${child.label} created under ${parent.name}.`);
+          const adminEmail = result.admin?.email || raw.adminEmail.trim().toLowerCase();
+          this.createNotice.set(
+            parent
+              ? `${child.label} created under ${parent.name}. Admin login: ${adminEmail}`
+              : `${child.label} onboarded. Admin login: ${adminEmail}`,
+          );
           this.reloadOrganisations();
           this.reloadDashboard();
         },
@@ -1516,24 +1972,59 @@ export class OversightDashboardComponent implements OnInit {
   }
 
   jurisdictionMapPoints(board: OversightDashboard): CountMapPoint[] {
+    const variant = this.governmentMapVariant(board);
+    const federal = variant === 'nigeria';
     const rollup = new Map<string, JurisdictionRollup>();
     const seed =
       board.byJurisdiction?.length
         ? board.byJurisdiction
         : this.fallbackJurisdictionRollup(board.bySchool);
     for (const row of seed) {
-      rollup.set(row.code, { ...row });
+      const code = federal
+        ? nigeriaStateCodeFromJurisdiction(row.code) || row.code
+        : row.code;
+      const existing = rollup.get(code);
+      if (existing) {
+        existing.schools += row.schools;
+        existing.students += row.students;
+        existing.staff += row.staff;
+      } else {
+        rollup.set(code, {
+          code,
+          name: federal ? `${stateDisplayName(code)} State` : this.jurisdictionLabel(code, row.name),
+          schools: row.schools,
+          students: row.students,
+          staff: row.staff,
+        });
+      }
     }
 
+    // Seed empty regions in scope so FMO sees every state MoE and states see every LGEA.
     for (const org of board.organisations ?? this.orgs()) {
-      const code = org.jurisdictionCode;
-      if (!code || code === 'NG') {
+      const raw = org.jurisdictionCode;
+      if (!raw || raw === 'NG') {
         continue;
       }
+      const rank = org.hierarchyRank;
+      const kind = org.agencyKind;
+      if (federal) {
+        const isStateMoe = kind === 'state_moe' || rank === 20;
+        if (!isStateMoe) {
+          continue;
+        }
+      } else {
+        const isLgea = kind === 'lgea' || rank === 50;
+        if (!isLgea) {
+          continue;
+        }
+      }
+      const code = federal ? nigeriaStateCodeFromJurisdiction(raw) || raw : raw;
       if (!rollup.has(code)) {
         rollup.set(code, {
           code,
-          name: this.jurisdictionLabel(code, org.name),
+          name: federal
+            ? `${stateDisplayName(code)} State`
+            : this.jurisdictionLabel(code, org.name),
           schools: 0,
           students: 0,
           staff: 0,
@@ -1560,29 +2051,140 @@ export class OversightDashboardComponent implements OnInit {
       });
   }
 
+  governmentMapVariant(board?: OversightDashboard | null): 'nigeria' | 'zamfara' | 'state' | 'plane' {
+    const scope = board?.actorScope ?? this.dashboard()?.actorScope;
+    if (scope?.mapVariant) {
+      return scope.mapVariant;
+    }
+    if (this.audience !== 'government') {
+      return 'plane';
+    }
+    if (this.isFederalScope()) {
+      return 'nigeria';
+    }
+    const stateCode = this.activeStateCode();
+    if (stateCode === 'NG-ZA') {
+      return 'zamfara';
+    }
+    return stateCode ? 'state' : 'plane';
+  }
+
   governmentMapTitle() {
+    const scope = this.dashboard()?.actorScope;
+    if (scope?.level === 'federal' || this.isFederalScope()) {
+      return 'Federal Republic of Nigeria';
+    }
+    if (this.audience !== 'government') {
+      return '';
+    }
+    const stateCode =
+      nigeriaStateCodeFromJurisdiction(scope?.primaryJurisdiction) || this.activeStateCode();
+    if (stateCode) {
+      return `${stateDisplayName(stateCode)} State`;
+    }
     const state = this.orgs().find((org) => org.hierarchyRank === 20) ?? this.orgs()[0];
     return state?.name ?? 'State';
   }
 
+  governmentMapHeading() {
+    const scope = this.dashboard()?.actorScope;
+    if (this.audience !== 'government') {
+      return 'Enrolment by area';
+    }
+    if (scope?.level === 'federal' || this.isFederalScope()) {
+      return 'Enrolment by state';
+    }
+    return 'Enrolment by LGA';
+  }
+
+  governmentMapSubtitle() {
+    const scope = this.dashboard()?.actorScope;
+    if (this.audience !== 'government') {
+      return 'Student counts by linked school jurisdictions';
+    }
+    if (scope?.level === 'federal' || this.isFederalScope()) {
+      return 'Student counts across states in federal scope';
+    }
+    return 'Student counts across local government areas in scope';
+  }
+
+  governmentMapRankTitle() {
+    const scope = this.dashboard()?.actorScope;
+    if (this.audience !== 'government') {
+      return 'Top areas';
+    }
+    if (scope?.level === 'federal' || this.isFederalScope()) {
+      return 'Top states';
+    }
+    return 'Top LGAs';
+  }
+
+  governmentMapAriaLabel() {
+    const scope = this.dashboard()?.actorScope;
+    if (this.audience !== 'government') {
+      return 'Map of student counts by area';
+    }
+    if (scope?.level === 'federal' || this.isFederalScope()) {
+      return 'Nigeria map of student counts by state';
+    }
+    return 'State map of student counts by local area';
+  }
+
+  private isFederalScope() {
+    const scope = this.dashboard()?.actorScope;
+    if (scope?.level === 'federal') {
+      return true;
+    }
+    return this.orgs().some(
+      (org) =>
+        org.directMember &&
+        (org.agencyKind === 'federal_moe' ||
+          org.jurisdictionCode === 'NG' ||
+          org.hierarchyRank === 10),
+    );
+  }
+
+  private activeStateCode() {
+    const scope = this.dashboard()?.actorScope;
+    const fromScope = nigeriaStateCodeFromJurisdiction(scope?.primaryJurisdiction);
+    if (fromScope) {
+      return fromScope;
+    }
+    const member = this.orgs().find((org) => org.directMember && org.jurisdictionCode);
+    return nigeriaStateCodeFromJurisdiction(member?.jurisdictionCode);
+  }
+
   private jurisdictionLabel(code: string, fallback: string) {
+    const state = nigeriaStateCodeFromJurisdiction(code);
+    if (code === state && state) {
+      return `${stateDisplayName(state)} State`;
+    }
     const labels: Record<string, string> = {
-      'NG-ZA': 'Zamfara State',
       'NG-ZA-GUS': 'Gusau LGA',
       'NG-ZA-KNM': 'Kaura Namoda LGA',
       'NG-ZA-TMF': 'Talata Mafara LGA',
+      'NG-KD-MET': 'Kaduna Metropolitan LGA',
     };
     return labels[code] || fallback;
   }
 
   private jurisdictionPinLabel(code: string, name: string) {
     const pins: Record<string, string> = {
-      'NG-ZA': 'Zamfara',
+      'NG-ZA': 'ZA',
+      'NG-KD': 'KD',
       'NG-ZA-GUS': 'Gusau',
       'NG-ZA-KNM': 'Kaura',
       'NG-ZA-TMF': 'Talata',
+      'NG-KD-MET': 'Metro',
     };
-    return pins[code] || name.split(/\s+/)[0];
+    if (pins[code]) {
+      return pins[code];
+    }
+    const state = nigeriaStateCodeFromJurisdiction(code);
+    if (state && code === state) {
+      return state.slice(3);
+    }
+    return name.split(/\s+/)[0];
   }
 
   private fallbackJurisdictionRollup(schools: DashboardSchoolRow[]): JurisdictionRollup[] {

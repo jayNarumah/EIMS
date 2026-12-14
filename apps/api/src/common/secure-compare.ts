@@ -13,12 +13,8 @@ export function secureEquals(provided: string | undefined, expected: string): bo
   return timingSafeEqual(a, b);
 }
 
+/** True only for local/test Node environments — never because of ALLOW_DEV_* flags. */
 export function isDevRuntime(): boolean {
   const nodeEnv = process.env.NODE_ENV ?? 'development';
-  return (
-    nodeEnv === 'development' ||
-    nodeEnv === 'test' ||
-    process.env.ALLOW_DEV_DEFAULTS === 'true' ||
-    process.env.ALLOW_DEV_SECRET_STORE === 'true'
-  );
+  return nodeEnv === 'development' || nodeEnv === 'test';
 }

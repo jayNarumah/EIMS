@@ -11,28 +11,34 @@ import {
   resolveAccessibleScopeIds,
   type GrantTuple,
 } from '@plentywise/authz';
-import type {
-  ApproveReportCardsRequest,
-  BulkRecordExamScoresRequest,
-  CreateCbtSessionRequest,
-  CreateExamPaperRequest,
-  CreateExamResultPeriodRequest,
-  CreateHifzRecordRequest,
-  CreateLmsAssignmentRequest,
-  CreateLmsCourseRequest,
-  GenerateReportCardsRequest,
-  GradeLmsSubmissionRequest,
-  RecordExamResultRequest,
-  StartCbtAttemptRequest,
-  SubmitCbtAttemptRequest,
-  SubmitLmsAssignmentRequest,
-  TransitionExamResultsRequest,
-  UpsertAssessmentSchemeRequest,
-  UpsertExamPaperWeightingRequest,
+import {
+  isTruthySetting,
+  type ApproveReportCardsRequest,
+  type BulkRecordExamScoresRequest,
+  type CreateCbtOfflinePackageRequest,
+  type CreateCbtSessionRequest,
+  type CreateExamPaperRequest,
+  type CreateExamResultPeriodRequest,
+  type CreateHifzRecordRequest,
+  type CreateLmsAssignmentRequest,
+  type CreateLmsCourseRequest,
+  type CreateVirtualClassRequest,
+  type GenerateReportCardsRequest,
+  type GradeLmsSubmissionRequest,
+  type RecordExamResultRequest,
+  type StartCbtAttemptRequest,
+  type SubmitCbtAttemptRequest,
+  type SubmitLmsAssignmentRequest,
+  type SyncCbtOfflinePackageRequest,
+  type TransitionExamResultsRequest,
+  type UpsertAssessmentSchemeRequest,
+  type UpsertExamPaperWeightingRequest,
 } from '@plentywise/contracts';
+import { randomUUID } from 'node:crypto';
 import { TenantAuditService } from '../audit/tenant-audit.service';
 import { EntitlementService } from '../entitlements/entitlement.service';
 import { DomainGatesService } from '../security/domain-gates.service';
+import { TenantSettingsService } from '../settings/tenant-settings.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 type AssessmentSchemeView = {
@@ -67,6 +73,7 @@ export class LearningService {
     private readonly entitlements: EntitlementService,
     private readonly gates: DomainGatesService,
     private readonly audit: TenantAuditService,
+    private readonly tenantSettings: TenantSettingsService,
   ) {}
 
   async listHifz(tenantId: string, grants: GrantTuple[], branchId?: string) {
@@ -530,6 +537,14 @@ export class LearningService {
     if (!sessions.length) {
       throw new NotFoundException('CBT session not found');
     }
+    // SEC-B15: bind attempt start to session branch scope.
+    this.assertBranch(
+      grants,
+      hasPermissionGrant(grants, PermissionKeys.CBT_ATTEMPT_TAKE)
+        ? PermissionKeys.CBT_ATTEMPT_TAKE
+        : PermissionKeys.CBT_SESSIONS_MANAGE,
+      String(sessions[0].branch_id),
+    );
     const now = Date.now();
     const opens = new Date(sessions[0].opens_at).getTime();
     const closes = new Date(sessions[0].closes_at).getTime();
@@ -601,6 +616,13 @@ export class LearningService {
     if (!attempts.length) {
       throw new NotFoundException('Attempt not found');
     }
+    this.assertBranch(
+      grants,
+      hasPermissionGrant(grants, PermissionKeys.CBT_ATTEMPT_TAKE)
+        ? PermissionKeys.CBT_ATTEMPT_TAKE
+        : PermissionKeys.CBT_SESSIONS_MANAGE,
+      String(attempts[0].branch_id),
+    );
     if (attempts[0].submitted_at) {
       throw new BadRequestException('Attempt already submitted');
     }
@@ -891,7 +913,7 @@ export class LearningService {
     const rows = await ds.query(
       `
       SELECT id, branch_id, academic_session_id, term_id, scheme_id, code, name,
-             starts_on::text, ends_on::text, status, created_at
+             starts_on::text, ends_on::text, status, closed_at, published_at, created_at
       FROM exam_result_periods
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY created_at DESC
@@ -900,6 +922,72 @@ export class LearningService {
       params,
     );
     return rows.map((row: Record<string, unknown>) => this.mapPeriod(row));
+  }
+
+  async setResultPeriodStatus(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    periodId: string,
+    status: 'closed' | 'published',
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const periods = await ds.query(
+      `
+      SELECT id, branch_id, status
+      FROM exam_result_periods
+      WHERE id = $1
+      `,
+      [periodId],
+    );
+    if (!periods.length) {
+      throw new NotFoundException('Result period not found');
+    }
+    const current = String(periods[0].status);
+    this.assertBranch(grants, PermissionKeys.EXAMS_REPORT_CARDS_MANAGE, String(periods[0].branch_id));
+    if (status === 'closed') {
+      if (current !== 'open') {
+        throw new BadRequestException('Only an open period can be closed');
+      }
+      await ds.query(
+        `
+        UPDATE exam_result_periods
+        SET status = 'closed', closed_at = NOW(), closed_by = $2
+        WHERE id = $1
+        `,
+        [periodId, actorId],
+      );
+    } else {
+      if (current !== 'closed') {
+        throw new BadRequestException('Only a closed period can be published');
+      }
+      await ds.query(
+        `
+        UPDATE exam_result_periods
+        SET status = 'published', published_at = NOW(), published_by = $2
+        WHERE id = $1
+        `,
+        [periodId, actorId],
+      );
+    }
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: status === 'closed' ? 'exams.period.close' : 'exams.period.publish',
+      resource: `exam_period:${periodId}`,
+      payload: { status },
+    });
+    const updated = await ds.query(
+      `
+      SELECT id, branch_id, academic_session_id, term_id, scheme_id, code, name,
+             starts_on::text, ends_on::text, status, closed_at, published_at, created_at
+      FROM exam_result_periods
+      WHERE id = $1
+      `,
+      [periodId],
+    );
+    return this.mapPeriod(updated[0]);
   }
 
   async upsertPaperWeighting(
@@ -1510,6 +1598,33 @@ export class LearningService {
     }));
   }
 
+  /** ISL-02: family read of memorization history for a linked student. */
+  async listFamilyHifz(tenantId: string, familyUserId: string, studentId: string) {
+    await this.gates.assertIslamiyyahEnabled(tenantId);
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.islamiyyah');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    await this.assertFamilyStudentLink(ds, familyUserId, studentId);
+    const rows = await ds.query(
+      `
+      SELECT id, surah_number, ayah_from, ayah_to, status, notes, created_at
+      FROM islamiyyah_hifz_records
+      WHERE student_id = $1
+      ORDER BY created_at DESC
+      LIMIT 100
+      `,
+      [studentId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      surahNumber: Number(row.surah_number),
+      ayahFrom: Number(row.ayah_from),
+      ayahTo: Number(row.ayah_to),
+      status: row.status,
+      notes: row.notes,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
   async listFamilyReportCards(tenantId: string, familyUserId: string, studentId: string) {
     await this.entitlements.assertModuleEnabled(tenantId, 'modules.exams');
     const ds = await this.tenantRuntime.getDataSource(tenantId);
@@ -1712,6 +1827,7 @@ export class LearningService {
       throw new NotFoundException('Exam paper not found');
     }
     this.assertBranch(grants, PermissionKeys.EXAMS_RESULTS_MANAGE, String(papers[0].branch_id));
+    await this.assertPeriodAllowsScoreEntry(ds, input.periodId ?? null);
     const totalMarks = Number(papers[0].total_marks);
     const scheme = input.periodId
       ? await this.resolveScheme(
@@ -1903,6 +2019,9 @@ export class LearningService {
       throw new NotFoundException('Exam paper not found');
     }
     this.assertBranch(grants, PermissionKeys.EXAMS_RESULTS_VIEW, String(papers[0].branch_id));
+    if (filters.periodId) {
+      await this.assertPeriodAllowsScoreEntry(ds, filters.periodId);
+    }
     const roster = await ds.query(
       `
       SELECT e.student_id, s.admission_number, s.first_name, s.last_name,
@@ -1928,6 +2047,13 @@ export class LearningService {
           String(papers[0].branch_id),
         )
       : await this.resolveScheme(ds, null, String(papers[0].branch_id));
+    let periodStatus: string | null = null;
+    if (filters.periodId) {
+      const periodRows = await ds.query(`SELECT status FROM exam_result_periods WHERE id = $1`, [
+        filters.periodId,
+      ]);
+      periodStatus = periodRows[0] ? String(periodRows[0].status) : null;
+    }
     return {
       paper: {
         id: papers[0].id,
@@ -1937,6 +2063,7 @@ export class LearningService {
         branchId: papers[0].branch_id,
       },
       scheme,
+      periodStatus,
       students: roster.map((row: Record<string, unknown>) => ({
         studentId: row.student_id,
         admissionNumber: row.admission_number,
@@ -2138,6 +2265,337 @@ export class LearningService {
     return { label: fallback, remark: null };
   }
 
+  async listVirtualSessions(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.lms');
+    const scope = this.scope(grants, PermissionKeys.LMS_VIRTUAL_VIEW, branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      return [];
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where = [`active = TRUE`];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (branchId) {
+      params.push(branchId);
+      where.push(`branch_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT v.id, v.branch_id, v.course_id, v.title, v.join_url, v.starts_at, v.ends_at, v.created_at,
+             c.code AS course_code, c.title AS course_title
+      FROM lms_virtual_sessions v
+      LEFT JOIN lms_courses c ON c.id = v.course_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY v.starts_at DESC
+      LIMIT 100
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => this.mapVirtualSession(row));
+  }
+
+  async createVirtualSession(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateVirtualClassRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.lms');
+    await this.assertVirtualClassManageEnabled(tenantId, input.branchId);
+    this.assertBranch(grants, PermissionKeys.LMS_VIRTUAL_MANAGE, input.branchId);
+    if (new Date(input.endsAt).getTime() <= new Date(input.startsAt).getTime()) {
+      throw new BadRequestException('End time must be after start time');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    if (input.courseId) {
+      const courses = await ds.query(`SELECT id, branch_id FROM lms_courses WHERE id = $1`, [
+        input.courseId,
+      ]);
+      if (!courses.length || String(courses[0].branch_id) !== input.branchId) {
+        throw new BadRequestException('Course does not belong to this branch');
+      }
+    }
+    const rows = await ds.query(
+      `
+      INSERT INTO lms_virtual_sessions (
+        branch_id, course_id, title, join_url, starts_at, ends_at, created_by
+      )
+      VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, $7)
+      RETURNING id, branch_id, course_id, title, join_url, starts_at, ends_at, created_at
+      `,
+      [
+        input.branchId,
+        input.courseId ?? null,
+        input.title.trim(),
+        input.joinUrl.trim(),
+        input.startsAt,
+        input.endsAt,
+        actorId,
+      ],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'lms.virtual.create',
+      resource: `lms_virtual:${rows[0].id}`,
+      payload: { title: input.title },
+    });
+    return this.mapVirtualSession(rows[0]);
+  }
+
+  async listCbtOfflinePackages(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.cbt');
+    const scope = this.scope(grants, PermissionKeys.CBT_OFFLINE_MANAGE, branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      return [];
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`p.branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (branchId) {
+      params.push(branchId);
+      where.push(`p.branch_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT p.id, p.branch_id, p.session_id, p.package_code, p.expires_at, p.created_at,
+             s.paper_id, ep.title AS paper_title,
+             (SELECT COUNT(*)::int FROM cbt_offline_sync_receipts r WHERE r.package_id = p.id) AS sync_count
+      FROM cbt_offline_packages p
+      INNER JOIN cbt_sessions s ON s.id = p.session_id
+      INNER JOIN exam_papers ep ON ep.id = s.paper_id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY p.created_at DESC
+      LIMIT 100
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      branchId: row.branch_id,
+      sessionId: row.session_id,
+      packageCode: row.package_code,
+      expiresAt: new Date(row.expires_at as Date).toISOString(),
+      createdAt: new Date(row.created_at as Date).toISOString(),
+      paperId: row.paper_id,
+      paperTitle: row.paper_title,
+      syncCount: Number(row.sync_count),
+      expired: new Date(row.expires_at as Date).getTime() < Date.now(),
+    }));
+  }
+
+  async createCbtOfflinePackage(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateCbtOfflinePackageRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.cbt');
+    this.assertBranch(grants, PermissionKeys.CBT_OFFLINE_MANAGE, input.branchId);
+    const expiresAt = new Date(input.expiresAt);
+    if (expiresAt.getTime() <= Date.now()) {
+      throw new BadRequestException('Package expiry must be in the future');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const sessions = await ds.query(
+      `
+      SELECT s.id, s.branch_id, s.paper_id, s.opens_at, s.closes_at, s.server_deadline_at,
+             p.title, p.total_marks, p.duration_minutes
+      FROM cbt_sessions s
+      INNER JOIN exam_papers p ON p.id = s.paper_id
+      WHERE s.id = $1
+      `,
+      [input.sessionId],
+    );
+    if (!sessions.length) {
+      throw new NotFoundException('CBT session not found');
+    }
+    if (String(sessions[0].branch_id) !== input.branchId) {
+      throw new BadRequestException('Session does not belong to this branch');
+    }
+    const questions = await ds.query(
+      `
+      SELECT id, prompt, marks, sort_order
+      FROM exam_questions
+      WHERE paper_id = $1
+      ORDER BY sort_order ASC
+      `,
+      [sessions[0].paper_id],
+    );
+    const packageCode = input.packageCode?.trim() || `cbt-${randomUUID().slice(0, 8)}`;
+    const payload = {
+      sessionId: sessions[0].id,
+      paperId: sessions[0].paper_id,
+      paper: {
+        id: sessions[0].paper_id,
+        title: sessions[0].title,
+        totalMarks: Number(sessions[0].total_marks),
+        durationMinutes: Number(sessions[0].duration_minutes),
+        questions: questions.map((q: Record<string, unknown>) => ({
+          id: q.id,
+          prompt: q.prompt,
+          marks: Number(q.marks),
+          sortOrder: Number(q.sort_order),
+        })),
+      },
+      session: {
+        opensAt: new Date(sessions[0].opens_at).toISOString(),
+        closesAt: new Date(sessions[0].closes_at).toISOString(),
+        serverDeadlineAt: new Date(sessions[0].server_deadline_at).toISOString(),
+      },
+      generatedAt: new Date().toISOString(),
+    };
+    const rows = await ds.query(
+      `
+      INSERT INTO cbt_offline_packages (
+        branch_id, session_id, package_code, payload_json, expires_at, created_by
+      )
+      VALUES ($1, $2, $3, $4::jsonb, $5::timestamptz, $6)
+      RETURNING id, branch_id, session_id, package_code, expires_at, created_at, payload_json
+      `,
+      [
+        input.branchId,
+        input.sessionId,
+        packageCode.toLowerCase(),
+        JSON.stringify(payload),
+        input.expiresAt,
+        actorId,
+      ],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'cbt.offline.package.create',
+      resource: `cbt_offline_package:${rows[0].id}`,
+      payload: { sessionId: input.sessionId, packageCode },
+    });
+    return {
+      id: rows[0].id,
+      branchId: rows[0].branch_id,
+      sessionId: rows[0].session_id,
+      packageCode: rows[0].package_code,
+      expiresAt: new Date(rows[0].expires_at).toISOString(),
+      createdAt: new Date(rows[0].created_at as Date).toISOString(),
+      payload: rows[0].payload_json,
+    };
+  }
+
+  async syncCbtOfflinePackage(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: SyncCbtOfflinePackageRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.cbt');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const packages = await ds.query(
+      `
+      SELECT p.id, p.branch_id, p.session_id, p.expires_at, s.paper_id,
+             s.closes_at, s.server_deadline_at
+      FROM cbt_offline_packages p
+      INNER JOIN cbt_sessions s ON s.id = p.session_id
+      WHERE p.id = $1
+      `,
+      [input.packageId],
+    );
+    if (!packages.length) {
+      throw new NotFoundException('Offline package not found');
+    }
+    const pkg = packages[0];
+    this.assertBranch(grants, PermissionKeys.CBT_OFFLINE_MANAGE, String(pkg.branch_id));
+    const existingReceipt = await ds.query(
+      `
+      SELECT id, attempt_id
+      FROM cbt_offline_sync_receipts
+      WHERE package_id = $1 AND client_receipt = $2
+      `,
+      [input.packageId, input.clientReceipt],
+    );
+    if (existingReceipt.length) {
+      return {
+        receiptId: existingReceipt[0].id,
+        attemptId: existingReceipt[0].attempt_id,
+        duplicate: true,
+      };
+    }
+    if (new Date(pkg.expires_at).getTime() < Date.now()) {
+      throw new ForbiddenException('Offline package has expired');
+    }
+    // SEC-B16: offline sync must still respect session/server deadline (INV-09).
+    const sessionDeadline = Math.min(
+      new Date(pkg.closes_at).getTime(),
+      new Date(pkg.server_deadline_at).getTime(),
+    );
+    if (Date.now() > sessionDeadline) {
+      throw new ForbiddenException('CBT session deadline has passed; offline sync rejected');
+    }
+    const students = await ds.query(`SELECT id FROM students WHERE id = $1`, [input.studentId]);
+    if (!students.length) {
+      throw new NotFoundException('Student not found');
+    }
+    const result = await ds.transaction(async (manager) => {
+      const attemptRows = await manager.query(
+        `
+        INSERT INTO cbt_attempts (session_id, student_id, answers_json)
+        VALUES ($1, $2, $3::jsonb)
+        ON CONFLICT (session_id, student_id) DO UPDATE
+          SET answers_json = EXCLUDED.answers_json
+          WHERE cbt_attempts.submitted_at IS NULL
+        RETURNING id, submitted_at
+        `,
+        [pkg.session_id, input.studentId, JSON.stringify(input.answersJson)],
+      );
+      if (!attemptRows.length) {
+        const locked = await manager.query(
+          `
+          SELECT id, submitted_at FROM cbt_attempts
+          WHERE session_id = $1 AND student_id = $2
+          `,
+          [pkg.session_id, input.studentId],
+        );
+        if (!locked.length) {
+          throw new BadRequestException('Unable to sync attempt');
+        }
+        if (locked[0].submitted_at) {
+          throw new ForbiddenException('Attempt already submitted; offline sync rejected');
+        }
+        throw new BadRequestException('Unable to sync attempt');
+      }
+      const receiptRows = await manager.query(
+        `
+        INSERT INTO cbt_offline_sync_receipts (package_id, student_id, attempt_id, client_receipt)
+        VALUES ($1, $2, $3, $4)
+        RETURNING id
+        `,
+        [input.packageId, input.studentId, attemptRows[0].id, input.clientReceipt],
+      );
+      return {
+        receiptId: receiptRows[0].id,
+        attemptId: attemptRows[0].id,
+        duplicate: false,
+      };
+    });
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'cbt.offline.sync',
+      resource: `cbt_offline_receipt:${result.receiptId}`,
+      payload: {
+        packageId: input.packageId,
+        studentId: input.studentId,
+        clientReceipt: input.clientReceipt,
+      },
+    });
+    return result;
+  }
+
   private mapPeriod(row: Record<string, unknown>) {
     return {
       id: row.id,
@@ -2150,8 +2608,53 @@ export class LearningService {
       startsOn: row.starts_on,
       endsOn: row.ends_on,
       status: row.status,
+      closedAt: row.closed_at ? new Date(row.closed_at as Date).toISOString() : null,
+      publishedAt: row.published_at ? new Date(row.published_at as Date).toISOString() : null,
       createdAt: new Date(row.created_at as Date).toISOString(),
     };
+  }
+
+  private mapVirtualSession(row: Record<string, unknown>) {
+    return {
+      id: row.id,
+      branchId: row.branch_id,
+      courseId: row.course_id ?? null,
+      courseCode: row.course_code ?? null,
+      courseTitle: row.course_title ?? null,
+      title: row.title,
+      joinUrl: row.join_url,
+      startsAt: new Date(row.starts_at as Date).toISOString(),
+      endsAt: new Date(row.ends_at as Date).toISOString(),
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    };
+  }
+
+  private async assertVirtualClassManageEnabled(tenantId: string, branchId: string) {
+    const setting = await this.tenantSettings.resolve(
+      tenantId,
+      'modules.lms.virtual_class.enabled',
+      'branch',
+      branchId,
+    );
+    if (!isTruthySetting(setting.value)) {
+      throw new ForbiddenException('Virtual class is disabled in settings for this scope');
+    }
+  }
+
+  private async assertPeriodAllowsScoreEntry(
+    ds: { query: (sql: string, params?: unknown[]) => Promise<Array<Record<string, unknown>>> },
+    periodId: string | null,
+  ) {
+    if (!periodId) {
+      return;
+    }
+    const rows = await ds.query(`SELECT status FROM exam_result_periods WHERE id = $1`, [periodId]);
+    if (!rows.length) {
+      throw new NotFoundException('Result period not found');
+    }
+    if (String(rows[0].status) !== 'open') {
+      throw new ForbiddenException('Result period is closed; score entry is not allowed');
+    }
   }
 
   private async assertFamilyStudentLink(

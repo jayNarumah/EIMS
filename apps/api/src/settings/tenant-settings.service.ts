@@ -20,7 +20,15 @@ interface SettingRow {
   updated_at: Date;
 }
 
-const SCOPE_PRIORITY = ['tenant', 'branch', 'section', 'class_group', 'class', 'programme'] as const;
+const SCOPE_PRIORITY = [
+  'tenant',
+  'branch',
+  'section',
+  'class_group',
+  'class',
+  'programme',
+  'user',
+] as const;
 
 @Injectable()
 export class TenantSettingsService {
@@ -43,8 +51,8 @@ export class TenantSettingsService {
   }
 
   /**
-   * Resolve effective value with inheritance (INV-05):
-   * tenant → branch → section → class_group → class → programme.
+   * Resolve effective value with inheritance (INV-05 / SET-01b):
+   * tenant → branch → section → class_group → class → programme → user.
    * More specific matching scope wins; ancestors fall back in priority order.
    */
   async resolve(
@@ -115,7 +123,8 @@ export class TenantSettingsService {
           WHEN 'class_group' THEN 3
           WHEN 'class' THEN 4
           WHEN 'programme' THEN 5
-          ELSE 6
+          WHEN 'user' THEN 6
+          ELSE 7
         END
       `,
       [key, scopeType, scopeId],

@@ -4,6 +4,7 @@ import { AuthModule } from '../auth/auth.module';
 import { DatabaseModule } from '../database/database.module';
 import { EntitlementsModule } from '../entitlements/entitlements.module';
 import { TenancyModule } from '../tenancy/tenancy.module';
+import { SettingsModule } from '../settings/settings.module';
 import { TenantAuthModule } from '../tenant-auth/tenant-auth.module';
 import { InternalReportingJobsController } from './internal-reporting-jobs.controller';
 import { OperationsService } from './operations.service';
@@ -21,6 +22,7 @@ import { TenantReportingController } from './tenant-reporting.controller';
     TenantAuthModule,
     AuditModule,
     AuthModule,
+    SettingsModule,
   ],
   controllers: [
     TenantReportingController,

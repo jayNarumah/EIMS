@@ -35,6 +35,12 @@ export class JobRunnerService implements OnModuleInit, OnModuleDestroy {
           if (job.name === 'reports.run-due') {
             return this.runDueReports();
           }
+          if (job.name === 'domains.ssl.renew-due') {
+            return this.runDueSsl();
+          }
+          if (job.name === 'comms.mail.flush-due') {
+            return this.flushDueMail();
+          }
           this.logger.warn(`Unknown job ${job.name}`);
           return { ok: false, reason: 'unknown_job' };
         },
@@ -43,25 +49,17 @@ export class JobRunnerService implements OnModuleInit, OnModuleDestroy {
       this.logger.log('BullMQ worker listening on plentywise-jobs');
 
       const pollMs = Number(process.env.WORKER_POLL_MS ?? 30000);
+      const enqueue = (name: string) =>
+        void this.queue
+          ?.add(name, { requestedAt: new Date().toISOString() }, { removeOnComplete: 20, removeOnFail: 50 })
+          .catch((error) =>
+            this.logger.warn(`Failed to enqueue ${name}: ${(error as Error).message}`),
+          );
       this.pollTimer = setInterval(() => {
-        void this.queue
-          ?.add(
-            'provisioning.retry-due',
-            { requestedAt: new Date().toISOString() },
-            { removeOnComplete: 20, removeOnFail: 50 },
-          )
-          .catch((error) =>
-            this.logger.warn(`Failed to enqueue retry poll: ${(error as Error).message}`),
-          );
-        void this.queue
-          ?.add(
-            'reports.run-due',
-            { requestedAt: new Date().toISOString() },
-            { removeOnComplete: 20, removeOnFail: 50 },
-          )
-          .catch((error) =>
-            this.logger.warn(`Failed to enqueue report poll: ${(error as Error).message}`),
-          );
+        enqueue('provisioning.retry-due');
+        enqueue('reports.run-due');
+        enqueue('domains.ssl.renew-due');
+        enqueue('comms.mail.flush-due');
       }, pollMs);
       // Kick once at startup.
       await this.queue.add(
@@ -71,6 +69,16 @@ export class JobRunnerService implements OnModuleInit, OnModuleDestroy {
       );
       await this.queue.add(
         'reports.run-due',
+        { requestedAt: new Date().toISOString() },
+        { removeOnComplete: 20, removeOnFail: 50 },
+      );
+      await this.queue.add(
+        'domains.ssl.renew-due',
+        { requestedAt: new Date().toISOString() },
+        { removeOnComplete: 20, removeOnFail: 50 },
+      );
+      await this.queue.add(
+        'comms.mail.flush-due',
         { requestedAt: new Date().toISOString() },
         { removeOnComplete: 20, removeOnFail: 50 },
       );
@@ -118,30 +126,60 @@ export class JobRunnerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async runDueReports(): Promise<{ ok: boolean; delivered?: number; error?: string }> {
+    return this.callInternalJob<{ delivered?: number }>(
+      'reports/run-due',
+      'Report schedule',
+      (body) => ({ ok: true, delivered: body.delivered ?? 0 }),
+    );
+  }
+
+  /** WORK-01b: renew/issue SSL for verified domains nearing expiry. */
+  private async runDueSsl(): Promise<{ ok: boolean; processed?: number; error?: string }> {
+    return this.callInternalJob<{ processed?: number }>(
+      'domains/ssl/renew-due',
+      'SSL renew',
+      (body) => ({ ok: true, processed: body.processed ?? 0 }),
+    );
+  }
+
+  /** WORK-01b: flush queued branded outbound mail. */
+  private async flushDueMail(): Promise<{ ok: boolean; delivered?: number; error?: string }> {
+    return this.callInternalJob<{ delivered?: number }>(
+      'comms/mail/flush-due',
+      'Mail flush',
+      (body) => ({ ok: true, delivered: body.delivered ?? 0 }),
+    );
+  }
+
+  private async callInternalJob<T extends Record<string, unknown>>(
+    path: string,
+    label: string,
+    mapOk: (body: T) => { ok: true } & Record<string, unknown>,
+  ): Promise<{ ok: boolean; error?: string } & Record<string, unknown>> {
     const secret = process.env.WORKER_SHARED_SECRET ?? '';
     if (!secret) {
-      this.logger.warn('WORKER_SHARED_SECRET missing; skipping report schedules');
+      this.logger.warn(`WORKER_SHARED_SECRET missing; skipping ${label}`);
       return { ok: false, error: 'missing_secret' };
     }
     const apiBase = process.env.API_INTERNAL_BASE ?? 'http://127.0.0.1:3100/api/v1';
     try {
-      const response = await fetch(`${apiBase}/platform/internal/jobs/reports/run-due`, {
+      const response = await fetch(`${apiBase}/platform/internal/jobs/${path}`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           'x-plentywise-worker-secret': secret,
         },
       });
-      const body = (await response.json()) as { delivered?: number; message?: string };
+      const body = (await response.json()) as T & { message?: string };
       if (!response.ok) {
-        this.logger.warn(`Report schedule call failed: ${body.message ?? response.status}`);
+        this.logger.warn(`${label} call failed: ${body.message ?? response.status}`);
         return { ok: false, error: body.message ?? String(response.status) };
       }
-      this.logger.log(`Report schedules delivered: ${body.delivered ?? 0}`);
-      return { ok: true, delivered: body.delivered ?? 0 };
+      this.logger.log(`${label} processed`);
+      return mapOk(body);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`Report schedule request error: ${message}`);
+      this.logger.warn(`${label} request error: ${message}`);
       return { ok: false, error: message };
     }
   }

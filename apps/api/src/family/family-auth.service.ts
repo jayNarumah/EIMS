@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AuthUser, FamilyLoginRequest, LoginResponse } from '@plentywise/contracts';
 import { hashPassword, verifyPassword } from '../auth/password.util';
+import { RateLimitService } from '../common/rate-limit.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -30,16 +31,23 @@ type FamilyUserRow = {
 
 @Injectable()
 export class FamilyAuthService {
-  constructor(private readonly tenantRuntime: TenantRuntimeService) {}
+  constructor(
+    private readonly tenantRuntime: TenantRuntimeService,
+    private readonly rateLimit: RateLimitService,
+  ) {}
 
   async login(
     tenantId: string,
     input: FamilyLoginRequest,
     meta?: { ip?: string; userAgent?: string },
   ): Promise<LoginResponse> {
-    const ds = await this.tenantRuntime.getDataSource(tenantId);
     const admission = input.admissionNumber?.trim();
     const email = input.email?.trim();
+    await this.rateLimit.assertWithinLimit(
+      `family-login:${tenantId}:${meta?.ip ?? 'unknown'}:${(admission || email || 'unknown').toLowerCase()}`,
+      Number(process.env.LOGIN_RATE_LIMIT_PER_MINUTE ?? 20),
+    );
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
 
     let user: FamilyUserRow | undefined;
     if (admission) {

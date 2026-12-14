@@ -6,6 +6,13 @@ import { OperationsService } from '../reporting/operations.service';
 import { ReportingService } from '../reporting/reporting.service';
 import { DomainGatesService } from './domain-gates.service';
 
+jest.mock('../reporting/payslip-pdf', () => ({
+  payslipToPdf: jest.fn().mockResolvedValue(Buffer.from('pdf')),
+}));
+jest.mock('../reporting/report-pdf', () => ({
+  reportToPdf: jest.fn().mockResolvedValue(Buffer.from('pdf')),
+}));
+
 describe('Security regression suite', () => {
   describe('secureEquals / dev gates', () => {
     it('rejects mismatched worker secrets in constant-time compare', () => {
@@ -115,7 +122,10 @@ describe('Security regression suite', () => {
       tenantRuntime.getDataSource.mockResolvedValue({
         query: jest
           .fn()
+          // byStatus, byGender, byDisability, byBranch, openAdmissions
           .mockResolvedValueOnce([{ status: 'active', count: '1' }])
+          .mockResolvedValueOnce([{ gender: 'female', count: '1' }])
+          .mockResolvedValueOnce([{ disability_category: 'none', count: '0' }])
           .mockResolvedValueOnce([{ branch_id: allowed, branch_name: 'A', count: '1' }])
           .mockResolvedValueOnce([{ count: '0' }]),
       });
@@ -162,6 +172,7 @@ describe('Security regression suite', () => {
         tenantRuntime as never,
         entitlements as never,
         audit as never,
+        {} as never,
       );
       const branchB = '22222222-2222-2222-2222-222222222222';
       const grants: GrantTuple[] = [

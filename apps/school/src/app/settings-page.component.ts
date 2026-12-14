@@ -460,6 +460,89 @@ type ThemeColorKey = Exclude<keyof TenantBrandTheme, 'green'>;
       </section>
     }
 
+    <section class="pw-settings-section" id="settings-inheritance">
+      <header class="pw-section-head">
+        <div>
+          <h2>Inheritance chain</h2>
+          <p>SET-01b — resolve school → branch → section → class → programme → user for a key.</p>
+        </div>
+      </header>
+      <div class="pw-form-panel">
+        <div class="pw-form-grid">
+          <label class="pw-field">
+            <span>Setting key</span>
+            <input [value]="inheritanceKey()" (input)="inheritanceKey.set($any($event.target).value)" list="pw-inheritance-keys" />
+            <datalist id="pw-inheritance-keys">
+              @for (key of presetKeys(); track key) {
+                <option [value]="key"></option>
+              }
+            </datalist>
+          </label>
+          <label class="pw-field">
+            <span>Target scope</span>
+            <select [value]="inheritanceScopeType()" (change)="onInheritanceScopeType($any($event.target).value)">
+              <option value="tenant">School (tenant)</option>
+              <option value="branch">Branch</option>
+              <option value="section">Section</option>
+              <option value="class">Class</option>
+              <option value="programme">Programme</option>
+              <option value="user">User</option>
+            </select>
+          </label>
+          @if (inheritanceScopeType() === 'programme') {
+            <label class="pw-field">
+              <span>Programme scope id</span>
+              <input
+                [value]="inheritanceScopeId()"
+                (input)="inheritanceScopeId.set($any($event.target).value)"
+                placeholder="UUID of programme scope"
+              />
+            </label>
+          } @else if (inheritanceScopeType() === 'user') {
+            <label class="pw-field">
+              <span>User scope id</span>
+              <input
+                [value]="inheritanceScopeId()"
+                (input)="inheritanceScopeId.set($any($event.target).value)"
+                placeholder="UUID of staff or user scope"
+              />
+            </label>
+          } @else if (inheritanceScopeType() !== 'tenant') {
+            <label class="pw-field">
+              <span>Scope record</span>
+              <select [value]="inheritanceScopeId()" (change)="inheritanceScopeId.set($any($event.target).value)">
+                <option value="">Select…</option>
+                @for (row of inheritanceScopeOptions(); track row.id) {
+                  <option [value]="row.id">{{ row.name }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+        <div class="pw-cell-actions">
+          <button type="button" class="pw-button pw-button-secondary" (click)="loadInheritanceChain()" [disabled]="!inheritanceKey().trim()">
+            Resolve chain
+          </button>
+        </div>
+        @if (inheritanceChain().length) {
+          <div class="pw-table-wrap" style="margin-top: 1rem">
+            <table class="pw-table">
+              <thead><tr><th>Scope</th><th>Revision</th><th>Value</th></tr></thead>
+              <tbody>
+                @for (row of inheritanceChain(); track row.id) {
+                  <tr>
+                    <td>{{ scopeTypeLabel(row.scopeType) }}</td>
+                    <td>{{ row.revision }}</td>
+                    <td><code class="setting-json">{{ row.value | json }}</code></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </div>
+    </section>
+
     <section class="pw-settings-section" id="settings-advanced">
       <header class="pw-section-head">
         <div>
@@ -566,10 +649,10 @@ type ThemeColorKey = Exclude<keyof TenantBrandTheme, 'green'>;
         <div class="pw-kv">
           <div class="pw-kv-row">
             <span>Status</span>
-            <strong>{{ mfaSecret() === 'MFA enabled' ? 'Enabled' : mfaSecret() ? 'Enrollment pending' : '—' }}</strong>
+            <strong>{{ mfaStatus() === 'enabled' ? 'Enabled' : mfaStatus() === 'pending' ? 'Enrollment pending' : '—' }}</strong>
           </div>
-          @if (mfaSecret() && mfaSecret() !== 'MFA enabled') {
-            <div class="pw-kv-row"><span>Secret</span><strong><code class="setting-json">{{ mfaSecret() }}</code></strong></div>
+          @if (mfaQrDataUrl()) {
+            <div class="pw-kv-row"><span>Scan QR</span><strong><img [src]="mfaQrDataUrl()!" alt="MFA enrollment QR" width="160" height="160" /></strong></div>
           }
         </div>
       </article>
@@ -598,6 +681,8 @@ type ThemeColorKey = Exclude<keyof TenantBrandTheme, 'green'>;
               <option value="branch">Branch</option>
               <option value="section">Section</option>
               <option value="class">Class</option>
+              <option value="programme">Programme</option>
+              <option value="user">User</option>
             </select>
           </label>
           @if (form.controls.scopeType.value === 'branch') {
@@ -631,6 +716,18 @@ type ThemeColorKey = Exclude<keyof TenantBrandTheme, 'green'>;
                   <option [value]="klass.id">{{ klass.name }}</option>
                 }
               </select>
+            </label>
+          }
+          @if (form.controls.scopeType.value === 'programme') {
+            <label class="pw-field">
+              <span>Programme scope id</span>
+              <input formControlName="scopeId" placeholder="UUID of programme scope" />
+            </label>
+          }
+          @if (form.controls.scopeType.value === 'user') {
+            <label class="pw-field">
+              <span>User scope id</span>
+              <input formControlName="scopeId" placeholder="UUID of staff or user scope" />
             </label>
           }
           <label class="pw-field">
@@ -695,8 +792,11 @@ type ThemeColorKey = Exclude<keyof TenantBrandTheme, 'green'>;
         <div class="pw-inset">
           <label class="pw-field"><span>TOTP code</span><input formControlName="code" /></label>
         </div>
-        @if (mfaSecret()) {
-          <pre class="setting-json">{{ mfaSecret() }}</pre>
+        @if (mfaQrDataUrl()) {
+          <div class="pw-inset" style="text-align:center">
+            <img [src]="mfaQrDataUrl()!" alt="Scan with authenticator app" width="200" height="200" />
+            <p class="pw-muted">Scan this QR with your authenticator app, then enter a code to confirm.</p>
+          </div>
         }
         <div class="pw-modal-actions">
           <button class="pw-button pw-button-secondary" type="button" (click)="enrollMfa()" [disabled]="saving()">
@@ -1491,7 +1591,8 @@ export class SettingsPageComponent implements OnInit {
 
   readonly settings = signal<SettingValue[]>([]);
   readonly chain = signal<SettingValue[]>([]);
-  readonly mfaSecret = signal<string | null>(null);
+  readonly mfaStatus = signal<'off' | 'pending' | 'enabled'>('off');
+  readonly mfaQrDataUrl = signal<string | null>(null);
   readonly passkeys = signal<
     Array<{
       id: string;
@@ -1541,6 +1642,24 @@ export class SettingsPageComponent implements OnInit {
   readonly scopeClasses = signal<ScopeRef[]>([]);
   readonly query = signal('');
   readonly scopeFilter = signal('all');
+  readonly inheritanceKey = signal('attendance.geofence.enabled');
+  readonly inheritanceScopeType = signal<
+    'tenant' | 'branch' | 'section' | 'class' | 'programme' | 'user'
+  >('tenant');
+  readonly inheritanceScopeId = signal('');
+  readonly inheritanceChain = signal<SettingValue[]>([]);
+  readonly inheritanceScopeOptions = computed(() => {
+    switch (this.inheritanceScopeType()) {
+      case 'branch':
+        return this.scopeBranches();
+      case 'section':
+        return this.scopeSections();
+      case 'class':
+        return this.scopeClasses();
+      default:
+        return [] as ScopeRef[];
+    }
+  });
 
   readonly scopeTypeOptions = computed(() =>
     Array.from(new Set(this.settings().map((row) => row.scopeType))).sort(),
@@ -1695,6 +1814,37 @@ export class SettingsPageComponent implements OnInit {
       return this.scopeClasses().find((row) => row.id === scopeId)?.name ?? scopeId;
     }
     return scopeId;
+  }
+
+  onInheritanceScopeType(value: string) {
+    const next = (
+      ['tenant', 'branch', 'section', 'class', 'programme', 'user'] as const
+    ).includes(value as 'tenant')
+      ? (value as 'tenant' | 'branch' | 'section' | 'class' | 'programme' | 'user')
+      : 'tenant';
+    this.inheritanceScopeType.set(next);
+    this.inheritanceScopeId.set('');
+  }
+
+  loadInheritanceChain() {
+    const key = this.inheritanceKey().trim();
+    if (!key) {
+      return;
+    }
+    const scopeType = this.inheritanceScopeType();
+    const scopeId = this.inheritanceScopeId();
+    if (scopeType !== 'tenant' && !scopeId) {
+      this.error.set('Select a scope record to resolve the chain');
+      return;
+    }
+    const params: Record<string, string> =
+      scopeType === 'tenant' ? { scopeType: 'tenant' } : { scopeType, scopeId };
+    this.http
+      .get<SettingValue[]>(`${API_BASE}/tenant/settings/${encodeURIComponent(key)}/chain`, { params })
+      .subscribe({
+        next: (rows) => this.inheritanceChain.set(rows),
+        error: (err) => this.error.set(err?.error?.message ?? 'Failed to resolve inheritance chain'),
+      });
   }
 
   presetKeys() {
@@ -2238,9 +2388,10 @@ export class SettingsPageComponent implements OnInit {
 
   enrollMfa() {
     this.saving.set(true);
-    this.http.post<{ secret: string; otpauthUrl: string }>(`${API_BASE}/tenant/auth/mfa/enroll`, {}).subscribe({
+    this.http.post<{ otpauthUrl: string; qrDataUrl: string }>(`${API_BASE}/tenant/auth/mfa/enroll`, {}).subscribe({
       next: (result) => {
-        this.mfaSecret.set(`${result.secret}\n${result.otpauthUrl}`);
+        this.mfaQrDataUrl.set(result.qrDataUrl);
+        this.mfaStatus.set('pending');
         this.saving.set(false);
       },
       error: (err) => {
@@ -2260,7 +2411,8 @@ export class SettingsPageComponent implements OnInit {
       .subscribe({
         next: () => {
           this.saving.set(false);
-          this.mfaSecret.set('MFA enabled');
+          this.mfaStatus.set('enabled');
+          this.mfaQrDataUrl.set(null);
           this.closeModal();
         },
         error: (err) => {

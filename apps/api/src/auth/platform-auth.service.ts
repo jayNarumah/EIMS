@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  ForbiddenException,
   Injectable,
   OnModuleInit,
   UnauthorizedException,
@@ -13,19 +15,32 @@ import {
   DEMO_OVERSIGHT_USERS,
   agencyKindForDemoOrg,
 } from '../seed/demo-fixture';
+import { decryptMfaSecret, encryptMfaSecret } from '../common/mfa-secret.crypto';
+import { RateLimitService } from '../common/rate-limit.service';
+import {
+  generateTotpSecret,
+  otpauthUrl,
+  verifyTotp,
+} from '../common/totp.util';
 import { PlatformAuditService } from './platform-audit.service';
 import { hashPassword, verifyPassword } from './password.util';
 import type { PlatformActor } from './request-user';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MFA_TOKEN_TTL_MS = 5 * 60 * 1000;
 
 @Injectable()
 export class PlatformAuthService implements OnModuleInit {
   private readonly logger = new Logger(PlatformAuthService.name);
+  private readonly mfaChallenges = new Map<
+    string,
+    { userId: string; expiresAt: number; meta?: { ip?: string; userAgent?: string } }
+  >();
 
   constructor(
     private readonly controlDb: ControlDataSourceService,
     private readonly audit: PlatformAuditService,
+    private readonly rateLimit: RateLimitService,
   ) {}
 
   async onModuleInit() {
@@ -38,6 +53,10 @@ export class PlatformAuthService implements OnModuleInit {
   }
 
   async login(email: string, password: string, meta?: { ip?: string; userAgent?: string }): Promise<LoginResponse> {
+    await this.rateLimit.assertWithinLimit(
+      `platform-login:${meta?.ip ?? 'unknown'}:${email.trim().toLowerCase()}`,
+      Number(process.env.LOGIN_RATE_LIMIT_PER_MINUTE ?? 20),
+    );
     const ds = await this.controlDb.getDataSource();
     const users: Array<{
       id: string;
@@ -45,8 +64,13 @@ export class PlatformAuthService implements OnModuleInit {
       display_name: string;
       password_hash: string;
       status: string;
+      mfa_enabled: boolean;
     }> = await ds.query(
-      `SELECT id, email, display_name, password_hash, status FROM platform_users WHERE lower(email) = lower($1)`,
+      `
+      SELECT id, email, display_name, password_hash, status,
+             COALESCE(mfa_enabled, FALSE) AS mfa_enabled
+      FROM platform_users WHERE lower(email) = lower($1)
+      `,
       [email.trim()],
     );
     const user = users[0];
@@ -54,35 +78,23 @@ export class PlatformAuthService implements OnModuleInit {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const token = randomBytes(32).toString('base64url');
-    const tokenHash = this.hashToken(token);
-    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-    const sessions: Array<{ id: string }> = await ds.query(
-      `
-      INSERT INTO platform_sessions (user_id, token_hash, expires_at, user_agent, ip)
-      VALUES (
-        $1, $2, $3, $4,
-        CASE WHEN $5::text IS NULL OR $5::text = '' THEN NULL ELSE $5::inet END
-      )
-      RETURNING id
-      `,
-      [user.id, tokenHash, expiresAt.toISOString(), meta?.userAgent ?? null, meta?.ip ?? null],
-    );
+    const mfaRequiredPolicy = await this.isPlatformMfaRequired();
+    if (mfaRequiredPolicy && !user.mfa_enabled) {
+      throw new ForbiddenException(
+        'Platform MFA is required. Sign in is blocked until an administrator enrolls MFA for your account.',
+      );
+    }
+    if (user.mfa_enabled || mfaRequiredPolicy) {
+      const mfaToken = randomBytes(32).toString('base64url');
+      this.mfaChallenges.set(mfaToken, {
+        userId: user.id,
+        expiresAt: Date.now() + MFA_TOKEN_TTL_MS,
+        meta,
+      });
+      return { mfaRequired: true, mfaToken };
+    }
 
-    const grants = await this.loadGrants(user.id);
-    await this.audit.record({
-      actorId: user.id,
-      action: 'platform.auth.login',
-      resourceType: 'platform_user',
-      resourceId: user.id,
-      payload: { sessionId: sessions[0].id },
-    });
-
-    return {
-      accessToken: token,
-      expiresAt: expiresAt.toISOString(),
-      user: await this.toAuthUser(user.id, user.email, user.display_name, grants),
-    };
+    return this.issueSession(user.id, user.email, user.display_name, meta);
   }
 
   async logout(token: string | null | undefined): Promise<void> {
@@ -154,6 +166,133 @@ export class PlatformAuthService implements OnModuleInit {
   }
 
   /** Issue a session for an already-authenticated platform user (e.g. passkey). */
+  async verifyMfa(mfaToken: string, code: string): Promise<LoginResponse> {
+    const challenge = this.mfaChallenges.get(mfaToken);
+    if (!challenge || challenge.expiresAt <= Date.now()) {
+      this.mfaChallenges.delete(mfaToken);
+      throw new UnauthorizedException('MFA challenge expired or invalid');
+    }
+    const ds = await this.controlDb.getDataSource();
+    const users: Array<{
+      id: string;
+      email: string;
+      display_name: string;
+      mfa_secret: string | null;
+      mfa_enabled: boolean;
+    }> = await ds.query(
+      `
+      SELECT id, email, display_name, mfa_secret, COALESCE(mfa_enabled, FALSE) AS mfa_enabled
+      FROM platform_users WHERE id = $1
+      `,
+      [challenge.userId],
+    );
+    const user = users[0];
+    const seed = decryptMfaSecret(user?.mfa_secret ? String(user.mfa_secret) : null);
+    if (!user?.mfa_enabled || !seed || !verifyTotp(seed, code)) {
+      throw new UnauthorizedException('Invalid MFA code');
+    }
+    this.mfaChallenges.delete(mfaToken);
+    return this.issueSession(user.id, user.email, user.display_name, challenge.meta);
+  }
+
+  async enrollMfa(actorId: string) {
+    const ds = await this.controlDb.getDataSource();
+    const users = await ds.query(
+      `SELECT id, email, COALESCE(mfa_enabled, FALSE) AS mfa_enabled FROM platform_users WHERE id = $1`,
+      [actorId],
+    );
+    if (!users.length) {
+      throw new UnauthorizedException('User not found');
+    }
+    if (users[0].mfa_enabled) {
+      throw new BadRequestException('MFA already enabled');
+    }
+    const secret = generateTotpSecret();
+    await ds.query(
+      `
+      UPDATE platform_users
+      SET mfa_secret = $2, mfa_enabled = FALSE, mfa_enrolled_at = NULL
+      WHERE id = $1
+      `,
+      [actorId, encryptMfaSecret(secret)],
+    );
+    const url = otpauthUrl(secret, String(users[0].email), 'Plentywise Platform');
+    // SEC-B08: QR only — do not return the raw TOTP seed in the API response.
+    const QRCode = await import('qrcode');
+    const qrDataUrl = await QRCode.toDataURL(url, { margin: 1, width: 220 });
+    return {
+      otpauthUrl: url,
+      qrDataUrl,
+      enabled: false,
+    };
+  }
+
+  async confirmMfa(actorId: string, code: string) {
+    const ds = await this.controlDb.getDataSource();
+    const users = await ds.query(
+      `
+      SELECT id, mfa_secret, COALESCE(mfa_enabled, FALSE) AS mfa_enabled
+      FROM platform_users WHERE id = $1
+      `,
+      [actorId],
+    );
+    if (!users.length || !users[0].mfa_secret) {
+      throw new BadRequestException('MFA enrollment not started');
+    }
+    const seed = decryptMfaSecret(String(users[0].mfa_secret));
+    if (!seed || !verifyTotp(seed, code)) {
+      throw new ForbiddenException('Invalid MFA code');
+    }
+    await ds.query(
+      `
+      UPDATE platform_users
+      SET mfa_enabled = TRUE, mfa_enrolled_at = NOW()
+      WHERE id = $1
+      `,
+      [actorId],
+    );
+    await this.audit.record({
+      actorId,
+      action: 'platform.auth.mfa_enabled',
+      resourceType: 'platform_user',
+      resourceId: actorId,
+    });
+    return { enabled: true };
+  }
+
+  async disableMfa(actorId: string, code: string) {
+    const ds = await this.controlDb.getDataSource();
+    const users = await ds.query(
+      `
+      SELECT id, mfa_secret, COALESCE(mfa_enabled, FALSE) AS mfa_enabled
+      FROM platform_users WHERE id = $1
+      `,
+      [actorId],
+    );
+    if (!users.length || !users[0].mfa_enabled || !users[0].mfa_secret) {
+      throw new BadRequestException('MFA is not enabled');
+    }
+    const disableSeed = decryptMfaSecret(String(users[0].mfa_secret));
+    if (!disableSeed || !verifyTotp(disableSeed, code)) {
+      throw new ForbiddenException('Invalid MFA code');
+    }
+    await ds.query(
+      `
+      UPDATE platform_users
+      SET mfa_enabled = FALSE, mfa_secret = NULL, mfa_enrolled_at = NULL
+      WHERE id = $1
+      `,
+      [actorId],
+    );
+    await this.audit.record({
+      actorId,
+      action: 'platform.auth.mfa_disabled',
+      resourceType: 'platform_user',
+      resourceId: actorId,
+    });
+    return { enabled: false };
+  }
+
   async createSessionForUser(
     userId: string,
     meta?: { ip?: string; userAgent?: string },
@@ -173,6 +312,17 @@ export class PlatformAuthService implements OnModuleInit {
       throw new UnauthorizedException('User not found or inactive');
     }
 
+    return this.issueSession(user.id, user.email, user.display_name, meta, 'platform.auth.passkey_login');
+  }
+
+  private async issueSession(
+    userId: string,
+    email: string,
+    displayName: string,
+    meta?: { ip?: string; userAgent?: string },
+    auditAction: 'platform.auth.login' | 'platform.auth.passkey_login' = 'platform.auth.login',
+  ): Promise<LoginResponse> {
+    const ds = await this.controlDb.getDataSource();
     const token = randomBytes(32).toString('base64url');
     const tokenHash = this.hashToken(token);
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
@@ -185,23 +335,44 @@ export class PlatformAuthService implements OnModuleInit {
       )
       RETURNING id
       `,
-      [user.id, tokenHash, expiresAt.toISOString(), meta?.userAgent ?? null, meta?.ip ?? null],
+      [userId, tokenHash, expiresAt.toISOString(), meta?.userAgent ?? null, meta?.ip ?? null],
     );
 
-    const grants = await this.loadGrants(user.id);
+    const grants = await this.loadGrants(userId);
     await this.audit.record({
-      actorId: user.id,
-      action: 'platform.auth.passkey_login',
+      actorId: userId,
+      action: auditAction,
       resourceType: 'platform_user',
-      resourceId: user.id,
+      resourceId: userId,
       payload: { sessionId: sessions[0].id },
     });
 
     return {
       accessToken: token,
       expiresAt: expiresAt.toISOString(),
-      user: await this.toAuthUser(user.id, user.email, user.display_name, grants),
+      user: await this.toAuthUser(userId, email, displayName, grants),
     };
+  }
+
+  private async isPlatformMfaRequired(): Promise<boolean> {
+    const ds = await this.controlDb.getDataSource();
+    const rows: Array<{ value_json: unknown }> = await ds.query(
+      `
+      SELECT value_json
+      FROM platform_settings
+      WHERE key = 'auth.mfa.required' AND scope_type = 'platform' AND is_active
+      ORDER BY revision DESC
+      LIMIT 1
+      `,
+    );
+    const raw = rows[0]?.value_json;
+    if (raw === true || raw === 'true') {
+      return true;
+    }
+    if (typeof raw === 'string') {
+      return raw.replace(/^"|"$/g, '') === 'true';
+    }
+    return false;
   }
 
   private async loadGrants(userId: string): Promise<GrantTuple[]> {

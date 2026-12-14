@@ -82,16 +82,21 @@ export class PaystackWebhookService {
 
     try {
       if (eventType === 'charge.success' && reference) {
-        const resolvedTenantId =
-          tenantId ?? (await this.payments.resolveTenantIdForReference(reference));
+        // SEC-B14: resolve tenant from payment_reference_index only — ignore metadata.tenantId.
+        const resolvedTenantId = await this.payments.resolveTenantIdForReference(reference);
         if (!resolvedTenantId) {
           throw new Error('Unable to resolve tenant for Paystack charge');
+        }
+        if (tenantId && tenantId !== resolvedTenantId) {
+          this.logger.warn(
+            `Ignoring mismatched metadata.tenantId=${tenantId} for reference=${reference}`,
+          );
         }
         await this.payments.settleFeeCheckoutFromWebhook(resolvedTenantId, reference);
         await ds.query(
           `
           UPDATE paystack_webhook_events
-          SET tenant_id = COALESCE(tenant_id, $2::uuid), status = 'processed', processed_at = NOW()
+          SET tenant_id = $2::uuid, status = 'processed', processed_at = NOW()
           WHERE id = $1
           `,
           [eventId, resolvedTenantId],
@@ -103,8 +108,13 @@ export class PaystackWebhookService {
         reference
       ) {
         const resolvedTenantId =
-          tenantId ?? (await this.payments.resolveTenantIdForPayoutReference(reference));
+          await this.payments.resolveTenantIdForPayoutReference(reference);
         if (resolvedTenantId) {
+          if (tenantId && tenantId !== resolvedTenantId) {
+            this.logger.warn(
+              `Ignoring mismatched metadata.tenantId=${tenantId} for payout reference=${reference}`,
+            );
+          }
           await this.payments.settlePayrollPayoutFromWebhook(
             resolvedTenantId,
             reference,
@@ -114,7 +124,7 @@ export class PaystackWebhookService {
           await ds.query(
             `
             UPDATE paystack_webhook_events
-            SET tenant_id = COALESCE(tenant_id, $2::uuid), status = 'processed', processed_at = NOW()
+            SET tenant_id = $2::uuid, status = 'processed', processed_at = NOW()
             WHERE id = $1
             `,
             [eventId, resolvedTenantId],

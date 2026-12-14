@@ -5,6 +5,7 @@ import { AuthService } from './auth.service';
 export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
+  auth.bindBrowserTenantHost();
   if (auth.isAuthenticated()) {
     const ok = await auth.hydrate();
     if (ok) {

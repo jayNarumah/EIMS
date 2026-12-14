@@ -13,9 +13,11 @@ export interface AuthUser {
 }
 
 interface LoginResponse {
-  accessToken: string;
-  expiresAt: string;
-  user: AuthUser;
+  accessToken?: string;
+  expiresAt?: string;
+  user?: AuthUser;
+  mfaRequired?: boolean;
+  mfaToken?: string;
 }
 
 const TOKEN_KEY = 'pw.landlord.accessToken';
@@ -89,11 +91,31 @@ export class AuthService {
     return 'Education';
   }
 
-  async login(email: string, password: string): Promise<void> {
+  async login(
+    email: string,
+    password: string,
+  ): Promise<{ mfaRequired: false } | { mfaRequired: true; mfaToken: string }> {
     const response = await firstValueFrom(
       this.http.post<LoginResponse>(`${API_BASE}/platform/auth/login`, { email, password }),
     );
-    this.persist(response);
+    if (response.mfaRequired && response.mfaToken) {
+      return { mfaRequired: true, mfaToken: response.mfaToken };
+    }
+    if (!response.accessToken || !response.user) {
+      throw new Error('Unexpected login response');
+    }
+    this.persist(response as Required<Pick<LoginResponse, 'accessToken' | 'expiresAt' | 'user'>>);
+    return { mfaRequired: false };
+  }
+
+  async verifyMfa(mfaToken: string, code: string): Promise<void> {
+    const response = await firstValueFrom(
+      this.http.post<LoginResponse>(`${API_BASE}/platform/auth/mfa/verify`, { mfaToken, code }),
+    );
+    if (!response.accessToken || !response.user) {
+      throw new Error('MFA verification failed');
+    }
+    this.persist(response as Required<Pick<LoginResponse, 'accessToken' | 'expiresAt' | 'user'>>);
   }
 
   async loginWithPasskey(email?: string): Promise<void> {
@@ -112,7 +134,10 @@ export class AuthService {
         response: assertion,
       }),
     );
-    this.persist(response);
+    if (!response.accessToken || !response.user) {
+      throw new Error('Passkey sign-in failed');
+    }
+    this.persist(response as Required<Pick<LoginResponse, 'accessToken' | 'expiresAt' | 'user'>>);
   }
 
   async registerPasskey(nickname?: string): Promise<void> {
@@ -179,7 +204,7 @@ export class AuthService {
     }
   }
 
-  private persist(response: LoginResponse) {
+  private persist(response: { accessToken: string; expiresAt: string; user: AuthUser }) {
     sessionStorage.setItem(TOKEN_KEY, response.accessToken);
     sessionStorage.setItem(EXPIRES_KEY, response.expiresAt);
     sessionStorage.setItem(USER_KEY, JSON.stringify(response.user));

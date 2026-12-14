@@ -200,7 +200,7 @@ export class StaffPasskeyService {
         counter: Number(row.counter),
         transports: row.transports ?? undefined,
       },
-      requireUserVerification: false,
+      requireUserVerification: true,
     });
     if (!verification.verified) {
       throw new UnauthorizedException('Passkey authentication failed');

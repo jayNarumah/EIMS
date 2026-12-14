@@ -244,3 +244,85 @@ export function nigeriaLgaOptions(stateCode?: string | null, current?: string | 
   }
   return base;
 }
+
+/** Seeded / canonical LGA jurisdiction suffixes (INV-17 reference codes). */
+const LGA_JURISDICTION_OVERRIDES: Readonly<Record<string, string>> = {
+  'NG-ZA:Gusau': 'NG-ZA-GUS',
+  'NG-ZA:Kaura Namoda': 'NG-ZA-KNM',
+  'NG-ZA:Talata Mafara': 'NG-ZA-TMF',
+  'NG-KD:Kaduna Metropolitan': 'NG-KD-MET',
+  'NG-KD:Kaduna North': 'NG-KD-KDN',
+  'NG-KD:Kaduna South': 'NG-KD-KDS',
+};
+
+function lgaSuffixFromName(name: string): string {
+  const words = name
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length) {
+    return 'LGA';
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 3).toUpperCase().padEnd(3, 'X');
+  }
+  const initials = words.map((word) => word[0]!.toUpperCase()).join('');
+  if (initials.length >= 3) {
+    return initials.slice(0, 3);
+  }
+  return (initials + words[0]!.slice(1)).slice(0, 3).toUpperCase();
+}
+
+/** Build `NG-ZA-GUS`-style jurisdiction code for an LGA under a state. */
+export function nigeriaLgaJurisdictionCode(stateCode: string, lgaName: string): string {
+  const state = stateCode.trim().toUpperCase();
+  const name = lgaName.trim();
+  const override = LGA_JURISDICTION_OVERRIDES[`${state}:${name}`];
+  if (override) {
+    return override;
+  }
+  return `${state}-${lgaSuffixFromName(name)}`;
+}
+
+export function nigeriaStateCodeFromJurisdiction(code?: string | null): string | null {
+  if (!code) {
+    return null;
+  }
+  const normalized = code.trim().toUpperCase();
+  if (normalized === 'NG') {
+    return null;
+  }
+  const match = normalized.match(/^(NG-[A-Z]{2})(?:-|$)/);
+  return match?.[1] ?? null;
+}
+
+/** States available for State MoE / programme scope, excluding those already onboarded. */
+export function nigeriaAvailableStates(existingStateCodes: Iterable<string>): typeof NIGERIA_STATES {
+  const taken = new Set(
+    [...existingStateCodes].map((code) => code.trim().toUpperCase()).filter(Boolean),
+  );
+  return NIGERIA_STATES.filter((state) => !taken.has(state.code));
+}
+
+export function nigeriaLgaSelectOptions(
+  stateCode?: string | null,
+  existingJurisdictionCodes: Iterable<string> = [],
+  currentCode?: string | null,
+): Array<{ code: string; name: string }> {
+  const taken = new Set(
+    [...existingJurisdictionCodes].map((code) => code.trim().toUpperCase()).filter(Boolean),
+  );
+  const current = currentCode?.trim().toUpperCase() || null;
+  return nigeriaLgasForState(stateCode)
+    .map((name) => ({
+      code: nigeriaLgaJurisdictionCode(stateCode!, name),
+      name,
+    }))
+    .filter((row) => !taken.has(row.code) || row.code === current);
+}
+
+export function nigeriaStateSlug(stateCode: string): string {
+  const name = nigeriaStateName(stateCode).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  return name.replace(/^-|-$/g, '') || stateCode.slice(3).toLowerCase();
+}

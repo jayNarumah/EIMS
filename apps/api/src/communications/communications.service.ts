@@ -79,7 +79,7 @@ export class CommunicationsService {
         sentAt = new Date().toISOString();
       }
     } else if (input.channel === 'sms' || input.channel === 'whatsapp' || input.channel === 'push') {
-      const delivery = deliverNonEmailChannel({
+      const delivery = await deliverNonEmailChannel({
         channel: input.channel,
         fromName: displayName,
         recipient: input.recipient,

@@ -11,9 +11,11 @@ import {
   type GrantTuple,
 } from '@plentywise/authz';
 import type {
+  FamilyAdmissionApplication,
   FamilyChildSummary,
   GrantFamilyAccessRequest,
   PublishFamilyNoticeRequest,
+  SubmitFamilyAdmissionRequest,
 } from '@plentywise/contracts';
 import { TenantAuditService } from '../audit/tenant-audit.service';
 import { EntitlementService } from '../entitlements/entitlement.service';
@@ -93,34 +95,46 @@ export class FamilyService {
         familyUserId = inserted[0].id as string;
       }
 
+      // SEC-B09: when guardians exist, email must match one of them before auto-verify.
       const guardians = await queryRunner.query(
         `
-        SELECT g.id
+        SELECT g.id, g.email
         FROM guardians g
         INNER JOIN student_guardians sg ON sg.guardian_id = g.id
         WHERE sg.student_id = $1
         ORDER BY sg.is_primary DESC, g.created_at ASC
-        LIMIT 1
         `,
         [input.studentId],
       );
+      const matchedGuardian = guardians.find(
+        (g: { email?: string | null }) =>
+          g.email && String(g.email).trim().toLowerCase() === input.email.trim().toLowerCase(),
+      );
+      if (guardians.length && !matchedGuardian) {
+        throw new ForbiddenException(
+          'Family email must match a registered guardian for this student before access is verified',
+        );
+      }
+      const guardianId = matchedGuardian?.id ?? guardians[0]?.id ?? null;
+      const verifiedAt = matchedGuardian || !guardians.length ? new Date().toISOString() : null;
 
       await queryRunner.query(
         `
         INSERT INTO family_student_links (
           family_user_id, student_id, guardian_id, relationship, verified_at, created_by
         )
-        VALUES ($1, $2, $3, $4, NOW(), $5)
+        VALUES ($1, $2, $3, $4, $5::timestamptz, $6)
         ON CONFLICT (family_user_id, student_id) DO UPDATE SET
           relationship = EXCLUDED.relationship,
-          verified_at = NOW(),
+          verified_at = COALESCE(EXCLUDED.verified_at, family_student_links.verified_at),
           guardian_id = COALESCE(EXCLUDED.guardian_id, family_student_links.guardian_id)
         `,
         [
           familyUserId,
           input.studentId,
-          guardians[0]?.id ?? null,
+          guardianId,
           input.relationship ?? 'guardian',
+          verifiedAt,
           actorId,
         ],
       );
@@ -406,6 +420,112 @@ export class FamilyService {
       locked: Boolean(row.locked),
       gradedAt: new Date(row.graded_at as Date).toISOString(),
     }));
+  }
+
+  async listAdmissionBranches(tenantId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT id, code, name
+      FROM branches
+      WHERE status = 'active'
+      ORDER BY name ASC
+      `,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id as string,
+      code: row.code as string,
+      name: row.name as string,
+    }));
+  }
+
+  /** FAM-02: family-originated admission application (school review follows). */
+  async submitAdmissionApplication(
+    tenantId: string,
+    familyUserId: string | null,
+    input: SubmitFamilyAdmissionRequest,
+  ): Promise<FamilyAdmissionApplication> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const branches = await ds.query(`SELECT id FROM branches WHERE id = $1 AND status = 'active'`, [
+      input.branchId,
+    ]);
+    if (!branches[0]) {
+      throw new NotFoundException('Branch not found');
+    }
+    const rows = await ds.query(
+      `
+      INSERT INTO family_admission_applications (
+        branch_id, family_user_id, applicant_first_name, applicant_last_name, date_of_birth,
+        guardian_name, guardian_email, guardian_phone, notes, status
+      )
+      VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, 'submitted')
+      RETURNING id, branch_id, applicant_first_name, applicant_last_name, date_of_birth::text,
+                guardian_name, guardian_email, guardian_phone, notes, status,
+                admission_application_id, reviewed_at, created_at
+      `,
+      [
+        input.branchId,
+        familyUserId,
+        input.applicantFirstName,
+        input.applicantLastName,
+        input.dateOfBirth ?? null,
+        input.guardianName,
+        input.guardianEmail.toLowerCase(),
+        input.guardianPhone ?? null,
+        input.notes ?? null,
+      ],
+    );
+    const app = this.toFamilyAdmission(rows[0]);
+    await this.audit.record({
+      tenantId,
+      actorId: familyUserId,
+      action: 'family.admissions.submit',
+      resource: `family_admission:${app.id}`,
+      scope: `branch:${input.branchId}`,
+      payload: { guardianEmail: input.guardianEmail.toLowerCase() },
+    });
+    return app;
+  }
+
+  async listMyAdmissionApplications(
+    tenantId: string,
+    familyUserId: string,
+  ): Promise<FamilyAdmissionApplication[]> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT id, branch_id, applicant_first_name, applicant_last_name, date_of_birth::text,
+             guardian_name, guardian_email, guardian_phone, notes, status,
+             admission_application_id, reviewed_at, created_at
+      FROM family_admission_applications
+      WHERE family_user_id = $1
+      ORDER BY created_at DESC
+      LIMIT 50
+      `,
+      [familyUserId],
+    );
+    return rows.map((row: Record<string, unknown>) => this.toFamilyAdmission(row));
+  }
+
+  private toFamilyAdmission(row: Record<string, unknown>): FamilyAdmissionApplication {
+    return {
+      id: String(row.id),
+      branchId: String(row.branch_id),
+      applicantFirstName: String(row.applicant_first_name),
+      applicantLastName: String(row.applicant_last_name),
+      dateOfBirth: row.date_of_birth ? String(row.date_of_birth).slice(0, 10) : null,
+      guardianName: String(row.guardian_name),
+      guardianEmail: String(row.guardian_email),
+      guardianPhone: row.guardian_phone ? String(row.guardian_phone) : null,
+      notes: row.notes ? String(row.notes) : null,
+      status: row.status as FamilyAdmissionApplication['status'],
+      admissionApplicationId: row.admission_application_id ? String(row.admission_application_id) : null,
+      reviewedAt: row.reviewed_at ? new Date(row.reviewed_at as Date).toISOString() : null,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    };
   }
 
   async publishNotice(

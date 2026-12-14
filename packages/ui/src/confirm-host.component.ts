@@ -10,7 +10,8 @@ import { ModalComponent } from './modal.component';
     <pw-modal
       [open]="confirm.state().open"
       [title]="confirm.state().title"
-      role="alertdialog"
+      variant="dialog"
+      dialogRole="alertdialog"
       describedBy="pw-confirm-message"
       size="sm"
       [closeOnBackdrop]="true"

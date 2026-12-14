@@ -12,14 +12,22 @@ import {
 import type { ImpersonateTenantRequest } from '@plentywise/contracts';
 import { createHash, randomBytes } from 'node:crypto';
 import { PlatformAuditService } from '../auth/platform-audit.service';
+import { tenantSubdomainHostname } from '../tenancy/tenant-base-domain';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 import { ControlDataSourceService } from './control-data-source.service';
 import { LandlordRegistryService } from './landlord-registry.service';
 
 const IMPERSONATION_TTL_MS = 30 * 60 * 1000;
+const EXCHANGE_TTL_MS = 2 * 60 * 1000;
 
 @Injectable()
 export class ImpersonationService {
+  /** SEC-B13: one-time exchange codes — never put the staff access token in a URL. */
+  private readonly exchanges = new Map<
+    string,
+    { accessToken: string; expiresAt: string; tenantHost: string; expiresMs: number }
+  >();
+
   constructor(
     private readonly controlDb: ControlDataSourceService,
     private readonly registry: LandlordRegistryService,
@@ -110,12 +118,21 @@ export class ImpersonationService {
       },
     });
 
-    return {
+    const tenantHost = tenant.primaryHostname || tenantSubdomainHostname(tenant.slug);
+    const exchangeCode = `exc_${randomBytes(24).toString('base64url')}`;
+    this.exchanges.set(exchangeCode, {
       accessToken: token,
+      expiresAt: expiresAt.toISOString(),
+      tenantHost,
+      expiresMs: Date.now() + EXCHANGE_TTL_MS,
+    });
+
+    return {
+      exchangeCode,
       expiresAt: expiresAt.toISOString(),
       tenantId,
       tenantSlug: tenant.slug,
-      tenantHost: tenant.primaryHostname,
+      tenantHost,
       staff: {
         id: staff.id,
         email: staff.email,
@@ -123,6 +140,21 @@ export class ImpersonationService {
       },
       impersonation: true,
       reason: input.reason,
+    };
+  }
+
+  /** Consume a one-time exchange code issued by start(). */
+  exchange(code: string) {
+    const entry = this.exchanges.get(code);
+    this.exchanges.delete(code);
+    if (!entry || entry.expiresMs <= Date.now()) {
+      throw new BadRequestException('Impersonation exchange code expired or invalid');
+    }
+    return {
+      accessToken: entry.accessToken,
+      expiresAt: entry.expiresAt,
+      tenantHost: entry.tenantHost,
+      impersonation: true as const,
     };
   }
 }

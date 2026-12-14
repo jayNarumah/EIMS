@@ -1,10 +1,13 @@
 import {
   BadRequestException,
   Controller,
+  ForbiddenException,
   Get,
   Header,
+  NotFoundException,
   Param,
   Post,
+  Query,
   Req,
   Res,
   UploadedFile,
@@ -19,6 +22,7 @@ import { RequirePermission } from '../auth/permissions.decorator';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
 import { StaffAuthGuard } from '../tenant-auth/staff-auth.guard';
 import { StaffPermissionsGuard } from '../tenant-auth/staff-permissions.guard';
+import { buildSignedMediaUrl, verifyMediaSignature } from './media-sign';
 import { ObjectStorageService } from './object-storage.service';
 
 const IMAGE_TYPES = new Set([
@@ -72,22 +76,35 @@ export class MediaController {
       key: stored.key,
       storage: stored.storage,
       contentType,
-      url: `${publicBase}/media/public/${stored.key}`,
+      url: buildSignedMediaUrl(publicBase, stored.key),
     };
   }
 
+  /** SEC-B18: public branding assets require a signed URL outside development. */
   @Get('media/public/:tenantId/:prefix/:filename')
   @Header('Cache-Control', 'public, max-age=86400')
   async serve(
     @Param('tenantId') tenantId: string,
     @Param('prefix') prefix: string,
     @Param('filename') filename: string,
+    @Query('exp') exp: string | undefined,
+    @Query('sig') sig: string | undefined,
     @Res() res: Response,
   ) {
     const key = `${tenantId}/${prefix}/${filename}`;
-    const object = await this.storage.getObject(key);
-    res.setHeader('Content-Type', object.contentType);
-    res.setHeader('Content-Length', String(object.body.length));
-    res.send(object.body);
+    if (!verifyMediaSignature(key, exp, sig)) {
+      throw new ForbiddenException('Media signature missing or expired');
+    }
+    try {
+      const object = await this.storage.getObject(key);
+      res.setHeader('Content-Type', object.contentType);
+      res.setHeader('Content-Length', String(object.body.length));
+      res.send(object.body);
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw error;
+      }
+      throw new NotFoundException('Media not found');
+    }
   }
 }

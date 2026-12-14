@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } fro
 import { PermissionKeys } from '@plentywise/authz';
 import {
   AssignStaffRoleRequestSchema,
+  CreateCustomRoleRequestSchema,
   CreateHrApplicationRequestSchema,
   CreateHrVacancyRequestSchema,
   CreateStaffRequestSchema,
@@ -63,6 +64,24 @@ export class TenantHrController {
   @RequirePermission(PermissionKeys.HR_STAFF_VIEW)
   listRoles() {
     return this.hr.listRoles(getRequestTenant()!.tenantId);
+  }
+
+  @Get('permissions')
+  @RequirePermission(PermissionKeys.HR_ROLES_MANAGE)
+  listPermissions(@CurrentStaff() actor: StaffActor) {
+    return this.hr.listPermissionCatalog(getRequestTenant()!.tenantId, actor.grants);
+  }
+
+  @Post('roles')
+  @RequirePermission(PermissionKeys.HR_ROLES_MANAGE)
+  createCustomRole(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    const input = CreateCustomRoleRequestSchema.parse(body);
+    return this.hr.createCustomRole(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      input,
+    );
   }
 
   @Get('staff/:staffId/roles')

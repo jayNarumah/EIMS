@@ -37,7 +37,7 @@ export class TenantAuthController {
     if (!tenant) {
       throw new Error('Tenant context missing');
     }
-    await this.auth.ensureBootstrapAdmin(tenant.tenantId, tenant.slug);
+    // SEC-B02: never bootstrap admin credentials on the public login path.
     const input = LoginRequestSchema.parse(body);
     return this.auth.login(tenant.tenantId, input.email, input.password, {
       ip: req.ip,

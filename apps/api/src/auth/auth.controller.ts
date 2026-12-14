@@ -11,10 +11,12 @@ import {
 } from '@nestjs/common';
 import {
   LoginRequestSchema,
+  MfaVerifyRequestSchema,
   PasskeyLoginOptionsRequestSchema,
   PasskeyLoginVerifyRequestSchema,
   PasskeyRegisterVerifyRequestSchema,
 } from '@plentywise/contracts';
+import { z } from 'zod';
 import type { Request } from 'express';
 import { AuthGuard } from './auth.guard';
 import { CurrentUser } from './current-user.decorator';
@@ -86,6 +88,32 @@ export class AuthController {
   @UseGuards(AuthGuard)
   removePasskey(@CurrentUser() actor: PlatformActor, @Param('id', ParseUUIDPipe) id: string) {
     return this.passkeys.remove(actor, id);
+  }
+
+  @Post('mfa/verify')
+  async verifyMfa(@Body() body: unknown) {
+    const input = MfaVerifyRequestSchema.parse(body);
+    return this.auth.verifyMfa(input.mfaToken, input.code);
+  }
+
+  @Post('mfa/enroll')
+  @UseGuards(AuthGuard)
+  enrollMfa(@CurrentUser() actor: PlatformActor) {
+    return this.auth.enrollMfa(actor.id);
+  }
+
+  @Post('mfa/confirm')
+  @UseGuards(AuthGuard)
+  confirmMfa(@CurrentUser() actor: PlatformActor, @Body() body: unknown) {
+    const input = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(body);
+    return this.auth.confirmMfa(actor.id, input.code);
+  }
+
+  @Post('mfa/disable')
+  @UseGuards(AuthGuard)
+  disableMfa(@CurrentUser() actor: PlatformActor, @Body() body: unknown) {
+    const input = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(body);
+    return this.auth.disableMfa(actor.id, input.code);
   }
 
   @Post('logout')

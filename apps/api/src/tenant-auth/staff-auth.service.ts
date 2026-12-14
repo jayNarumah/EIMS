@@ -8,7 +8,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { AuthUser, LoginResponse } from '@plentywise/contracts';
 import type { GrantTuple, ScopeType } from '@plentywise/authz';
 import { hashPassword, verifyPassword } from '../auth/password.util';
+import { decryptMfaSecret, encryptMfaSecret } from '../common/mfa-secret.crypto';
 import { RateLimitService } from '../common/rate-limit.service';
+import { isDevRuntime } from '../common/secure-compare';
 import {
   generateTotpSecret,
   otpauthUrl,
@@ -46,7 +48,7 @@ export class StaffAuthService {
     password: string,
     meta?: { ip?: string; userAgent?: string },
   ): Promise<LoginResponse> {
-    await     await this.rateLimit.assertWithinLimit(
+    await this.rateLimit.assertWithinLimit(
       `staff-login:${tenantId}:${meta?.ip ?? 'unknown'}:${email.trim().toLowerCase()}`,
       Number(process.env.LOGIN_RATE_LIMIT_PER_MINUTE ?? 20),
     );
@@ -100,7 +102,8 @@ export class StaffAuthService {
       [challenge.userId],
     );
     const user = users[0];
-    if (!user?.mfa_enabled || !user.mfa_secret || !verifyTotp(String(user.mfa_secret), code)) {
+    const seed = decryptMfaSecret(user?.mfa_secret ? String(user.mfa_secret) : null);
+    if (!user?.mfa_enabled || !seed || !verifyTotp(seed, code)) {
       throw new UnauthorizedException('Invalid MFA code');
     }
     this.mfaChallenges.delete(mfaToken);
@@ -132,11 +135,15 @@ export class StaffAuthService {
       SET mfa_secret = $2, mfa_enabled = FALSE, mfa_enrolled_at = NULL
       WHERE id = $1
       `,
-      [actorId, secret],
+      [actorId, encryptMfaSecret(secret)],
     );
+    const url = otpauthUrl(secret, String(users[0].email));
+    // SEC-B08: QR only — do not return the raw TOTP seed in the API response.
+    const QRCode = await import('qrcode');
+    const qrDataUrl = await QRCode.toDataURL(url, { margin: 1, width: 220 });
     return {
-      secret,
-      otpauthUrl: otpauthUrl(secret, String(users[0].email)),
+      otpauthUrl: url,
+      qrDataUrl,
       enabled: false,
     };
   }
@@ -150,7 +157,8 @@ export class StaffAuthService {
     if (!users.length || !users[0].mfa_secret) {
       throw new BadRequestException('MFA enrollment not started');
     }
-    if (!verifyTotp(String(users[0].mfa_secret), code)) {
+    const seed = decryptMfaSecret(String(users[0].mfa_secret));
+    if (!seed || !verifyTotp(seed, code)) {
       throw new ForbiddenException('Invalid MFA code');
     }
     await ds.query(
@@ -173,7 +181,8 @@ export class StaffAuthService {
     if (!users.length || !users[0].mfa_enabled || !users[0].mfa_secret) {
       throw new BadRequestException('MFA is not enabled');
     }
-    if (!verifyTotp(String(users[0].mfa_secret), code)) {
+    const seed = decryptMfaSecret(String(users[0].mfa_secret));
+    if (!seed || !verifyTotp(seed, code)) {
       throw new ForbiddenException('Invalid MFA code');
     }
     await ds.query(
@@ -187,7 +196,10 @@ export class StaffAuthService {
     return { enabled: false };
   }
 
-  /** Issue a session for an already-authenticated staff user (e.g. passkey). */
+  /**
+   * Issue a session for an already-authenticated staff user (e.g. passkey).
+   * SEC-B06: when MFA is enabled, passkey alone is insufficient — return MFA challenge.
+   */
   async createSessionForUser(
     tenantId: string,
     userId: string,
@@ -199,13 +211,28 @@ export class StaffAuthService {
       email: string;
       display_name: string;
       status: string;
+      mfa_enabled: boolean;
     }> = await ds.query(
-      `SELECT id, email, display_name, status FROM staff_users WHERE id = $1`,
+      `
+      SELECT id, email, display_name, status,
+             COALESCE(mfa_enabled, FALSE) AS mfa_enabled
+      FROM staff_users WHERE id = $1
+      `,
       [userId],
     );
     const user = users[0];
     if (!user || user.status !== 'active') {
       throw new UnauthorizedException('User not found or inactive');
+    }
+    if (user.mfa_enabled) {
+      const mfaToken = randomBytes(32).toString('base64url');
+      this.mfaChallenges.set(mfaToken, {
+        userId: user.id,
+        tenantId,
+        expiresAt: Date.now() + MFA_TOKEN_TTL_MS,
+        meta,
+      });
+      return { mfaRequired: true, mfaToken };
     }
     return this.issueSession(tenantId, user.id, user.email, user.display_name, meta);
   }
@@ -298,27 +325,71 @@ export class StaffAuthService {
     return this.toAuthUser(actor.id, actor.email, actor.displayName, actor.grants);
   }
 
-  async ensureBootstrapAdmin(tenantId: string, slug: string): Promise<void> {
+  async ensureBootstrapAdmin(
+    tenantId: string,
+    slug: string,
+    credentials?: {
+      email: string;
+      displayName: string;
+      password: string;
+    },
+  ): Promise<{ email: string; displayName: string }> {
+    if (credentials) {
+      await this.ensureBootstrapAdminWithPassword(
+        tenantId,
+        slug,
+        credentials.password,
+        credentials.email,
+        credentials.displayName,
+      );
+      return {
+        email: credentials.email.trim().toLowerCase(),
+        displayName: credentials.displayName.trim(),
+      };
+    }
+
     const password =
       process.env.TENANT_BOOTSTRAP_PASSWORD ?? process.env.PLATFORM_BOOTSTRAP_PASSWORD ?? null;
     if (!password || password.length < 8) {
-      if (process.env.NODE_ENV === 'development' || process.env.ALLOW_DEV_DEFAULTS === 'true') {
-        // Local-only fallback; never use a hard-coded password outside explicit dev mode.
-        return this.ensureBootstrapAdminWithPassword(tenantId, slug, 'ChangeMeNow!');
+      // SEC-B02: hard-coded fallback only in development/test — never via ALLOW_DEV_DEFAULTS in prod.
+      if (isDevRuntime()) {
+        await this.ensureBootstrapAdminWithPassword(tenantId, slug, 'ChangeMeNow!');
+        return {
+          email:
+            process.env.TENANT_BOOTSTRAP_EMAIL_TEMPLATE?.replace('{slug}', slug) ??
+            `admin@${slug}.school.local`,
+          displayName: 'School Administrator',
+        };
       }
-      return;
+      return {
+        email:
+          process.env.TENANT_BOOTSTRAP_EMAIL_TEMPLATE?.replace('{slug}', slug) ??
+          `admin@${slug}.school.local`,
+        displayName: 'School Administrator',
+      };
     }
-    return this.ensureBootstrapAdminWithPassword(tenantId, slug, password);
+    await this.ensureBootstrapAdminWithPassword(tenantId, slug, password);
+    return {
+      email:
+        process.env.TENANT_BOOTSTRAP_EMAIL_TEMPLATE?.replace('{slug}', slug) ??
+        `admin@${slug}.school.local`,
+      displayName: 'School Administrator',
+    };
   }
 
   private async ensureBootstrapAdminWithPassword(
     tenantId: string,
     slug: string,
     password: string,
+    emailOverride?: string,
+    displayNameOverride?: string,
   ): Promise<void> {
-    const email =
-      process.env.TENANT_BOOTSTRAP_EMAIL_TEMPLATE?.replace('{slug}', slug) ??
-      `admin@${slug}.school.local`;
+    const email = (
+      emailOverride?.trim() ||
+      process.env.TENANT_BOOTSTRAP_EMAIL_TEMPLATE?.replace('{slug}', slug) ||
+      `admin@${slug}.school.local`
+    ).toLowerCase();
+    const displayName = displayNameOverride?.trim() || 'School Administrator';
     if (password.length < 8) {
       return;
     }
@@ -336,9 +407,18 @@ export class StaffAuthService {
         VALUES ($1, $2, $3, 'active')
         RETURNING id
         `,
-        [email.toLowerCase(), 'School Administrator', hashPassword(password)],
+        [email, displayName, hashPassword(password)],
       );
       userId = inserted[0].id;
+    } else {
+      await ds.query(
+        `
+        UPDATE staff_users
+        SET display_name = $2, password_hash = $3, status = 'active'
+        WHERE id = $1
+        `,
+        [userId, displayName, hashPassword(password)],
+      );
     }
 
     const roles: Array<{ id: string }> = await ds.query(

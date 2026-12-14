@@ -1,16 +1,21 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import path from 'node:path';
 import { Client } from 'pg';
 import { randomBytes } from 'node:crypto';
 import type { CreateTenantRequest, TenantSummary } from '@plentywise/contracts';
 import { controlDbConfigFromEnv, createDataSource } from '../database/data-source.factory';
 import { runSqlMigrations } from '../database/sql-migration-runner';
-import { DevSecretStore } from '../secrets/dev-secret-store';
+import { SECRET_STORE, type SecretStore } from '../secrets/secret-store';
 import {
   isPlatformManagedSubdomain,
   isReservedTenantSlug,
   tenantSubdomainHostname,
 } from '../tenancy/tenant-base-domain';
+import {
+  quoteIdent,
+  resolveTenantMigratorConfig,
+  tenantAppRoleHardenSql,
+} from '../tenancy/tenant-db-roles';
 import { TenantConnectionRegistry } from '../tenancy/tenant-connection.registry';
 import { StaffAuthService } from '../tenant-auth/staff-auth.service';
 import { PolicyPackService } from '../entitlements/policy-pack.service';
@@ -21,11 +26,24 @@ import { MetricsService } from '../observability/metrics.service';
 @Injectable()
 export class ProvisioningService {
   private readonly logger = new Logger(ProvisioningService.name);
+  private readonly pendingBootstrap = new Map<
+    string,
+    {
+      adminEmail: string;
+      adminDisplayName: string;
+      adminPassword: string;
+      jurisdictionCode?: string;
+      city?: string;
+      addressLine?: string;
+      contactEmail?: string;
+      contactPhone?: string;
+    }
+  >();
 
   constructor(
     private readonly controlDb: ControlDataSourceService,
     private readonly registry: LandlordRegistryService,
-    private readonly secrets: DevSecretStore,
+    @Inject(SECRET_STORE) private readonly secrets: SecretStore,
     private readonly tenantConnections: TenantConnectionRegistry,
     private readonly metrics: MetricsService,
     private readonly staffAuth: StaffAuthService,
@@ -46,7 +64,7 @@ export class ProvisioningService {
     if (optionalCustom && optionalCustom !== subdomainHost) {
       if (isPlatformManagedSubdomain(optionalCustom)) {
         throw new BadRequestException(
-          `Primary hostname must be the platform subdomain ${subdomainHost}, or a custom domain outside ${process.env.TENANT_BASE_DOMAIN ?? 'school.plentywise.local'}`,
+          `Primary hostname must be the platform subdomain ${subdomainHost}, or a custom domain outside ${process.env.TENANT_BASE_DOMAIN ?? 'localhost'}`,
         );
       }
     }
@@ -103,7 +121,22 @@ export class ProvisioningService {
       [tenantId, operationKey],
     );
 
-    await this.runProvisioningJob(tenantId, operationKey);
+    this.pendingBootstrap.set(tenantId, {
+      adminEmail: input.adminEmail.trim().toLowerCase(),
+      adminDisplayName: input.adminDisplayName.trim(),
+      adminPassword: input.adminPassword,
+      jurisdictionCode: input.jurisdictionCode?.trim().toUpperCase(),
+      city: input.city?.trim(),
+      addressLine: input.addressLine?.trim(),
+      contactEmail: input.contactEmail?.trim().toLowerCase(),
+      contactPhone: input.contactPhone?.trim(),
+    });
+
+    try {
+      await this.runProvisioningJob(tenantId, operationKey);
+    } finally {
+      this.pendingBootstrap.delete(tenantId);
+    }
     return (await this.registry.getTenant(tenantId))!;
   }
 
@@ -251,34 +284,50 @@ export class ProvisioningService {
           `ALTER ROLE ${quoteIdent(dbUsername)} WITH PASSWORD '${dbPassword.replace(/'/g, "''")}'`,
         );
       }
+      // SEC-B04: app role gets CONNECT only — DML is granted after migrator owns objects.
       await admin.query(
-        `GRANT ALL PRIVILEGES ON DATABASE ${quoteIdent(dbName)} TO ${quoteIdent(dbUsername)}`,
+        `GRANT CONNECT ON DATABASE ${quoteIdent(dbName)} TO ${quoteIdent(dbUsername)}`,
       );
+      const migrator = resolveTenantMigratorConfig();
+      if (migrator.username !== control.username) {
+        const migratorExists = await admin.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [
+          migrator.username,
+        ]);
+        if (migratorExists.rowCount === 0) {
+          await admin.query(
+            `CREATE ROLE ${quoteIdent(migrator.username)} LOGIN PASSWORD '${migrator.password.replace(/'/g, "''")}'`,
+          );
+        }
+        await admin.query(
+          `GRANT CONNECT, CREATE, TEMPORARY ON DATABASE ${quoteIdent(dbName)} TO ${quoteIdent(migrator.username)}`,
+        );
+      }
     } finally {
       await admin.end();
     }
 
     await this.secrets.put(secretRef, dbPassword);
 
+    const migrator = resolveTenantMigratorConfig();
     const tenantDs = createDataSource({
       host: control.host,
       port: control.port,
-      username: control.username,
-      password: control.password,
+      username: migrator.username,
+      password: migrator.password,
       database: dbName,
     });
     await tenantDs.initialize();
     let schemaVersion = 'V001';
     try {
-      await tenantDs.query(`GRANT ALL ON SCHEMA public TO ${quoteIdent(dbUsername)}`);
-      await tenantDs.query(
-        `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO ${quoteIdent(dbUsername)}`,
-      );
+      await tenantDs.query(`GRANT USAGE, CREATE ON SCHEMA public TO ${quoteIdent(migrator.username)}`);
       const migrationsDir = path.join(__dirname, '../database/migrations/tenant');
       const applied = await runSqlMigrations(tenantDs, migrationsDir);
       this.logger.log(
         `Tenant ${slug} migrations applied: ${applied.join(', ') || 'none (already current)'}`,
       );
+      for (const sql of tenantAppRoleHardenSql(dbUsername)) {
+        await tenantDs.query(sql);
+      }
       const versionRows: Array<{ id: string }> = await tenantDs.query(
         `SELECT id FROM schema_migrations ORDER BY id DESC LIMIT 1`,
       );
@@ -313,7 +362,21 @@ export class ProvisioningService {
       database: dbName,
     });
 
-    await this.staffAuth.ensureBootstrapAdmin(tenantId, slug);
+    const bootstrap = this.pendingBootstrap.get(tenantId);
+    await this.staffAuth.ensureBootstrapAdmin(
+      tenantId,
+      slug,
+      bootstrap
+        ? {
+            email: bootstrap.adminEmail,
+            displayName: bootstrap.adminDisplayName,
+            password: bootstrap.adminPassword,
+          }
+        : undefined,
+    );
+    if (bootstrap) {
+      await this.applyOnboardingProfile(tenantId, bootstrap);
+    }
     const summary = await this.registry.getTenant(tenantId);
     if (summary) {
       await this.policyPacks.applyToTenant(tenantId, summary.schoolType);
@@ -333,6 +396,89 @@ export class ProvisioningService {
     this.metrics.increment('tenants.provisioned');
   }
 
+  private async applyOnboardingProfile(
+    tenantId: string,
+    profile: {
+      jurisdictionCode?: string;
+      city?: string;
+      addressLine?: string;
+      contactEmail?: string;
+      contactPhone?: string;
+    },
+  ): Promise<void> {
+    const tenantDs = this.tenantConnections.getIfPresent(tenantId);
+    if (!tenantDs) {
+      return;
+    }
+    const settings: Array<[string, unknown]> = [];
+    if (profile.jurisdictionCode) {
+      settings.push(['organization.jurisdiction_code', profile.jurisdictionCode]);
+    }
+    if (profile.contactEmail) {
+      settings.push(['organization.contact_email', profile.contactEmail]);
+    }
+    if (profile.contactPhone) {
+      settings.push(['organization.contact_phone', profile.contactPhone]);
+    }
+    if (profile.city) {
+      settings.push(['organization.city', profile.city]);
+    }
+    if (profile.addressLine) {
+      settings.push(['organization.address_line', profile.addressLine]);
+    }
+
+    for (const [key, value] of settings) {
+      await tenantDs.query(
+        `
+        INSERT INTO settings (key, scope_type, scope_id, value_json, value_type, is_active)
+        VALUES ($1, 'tenant', NULL, $2::jsonb, 'string', TRUE)
+        ON CONFLICT (key, scope_type, COALESCE(scope_id, '00000000-0000-0000-0000-000000000000'))
+        DO UPDATE SET value_json = EXCLUDED.value_json, is_active = TRUE, updated_at = NOW()
+        `,
+        [key, JSON.stringify(value)],
+      ).catch(async () => {
+        // Fallback when unique index shape differs across migrations.
+        await tenantDs.query(
+          `
+          UPDATE settings
+          SET value_json = $2::jsonb, is_active = TRUE, updated_at = NOW()
+          WHERE key = $1 AND scope_type = 'tenant' AND scope_id IS NULL
+          `,
+          [key, JSON.stringify(value)],
+        );
+        const updated = await tenantDs.query(
+          `SELECT 1 FROM settings WHERE key = $1 AND scope_type = 'tenant' AND scope_id IS NULL`,
+          [key],
+        );
+        if (!updated.length) {
+          await tenantDs.query(
+            `
+            INSERT INTO settings (key, scope_type, scope_id, value_json, value_type, is_active)
+            VALUES ($1, 'tenant', NULL, $2::jsonb, 'string', TRUE)
+            `,
+            [key, JSON.stringify(value)],
+          );
+        }
+      });
+    }
+
+    if (profile.city || profile.addressLine) {
+      await tenantDs.query(
+        `
+        UPDATE branches
+        SET
+          city = COALESCE($1, city),
+          address_line = COALESCE($2, address_line),
+          updated_at = NOW()
+        WHERE id = (
+          SELECT id FROM branches ORDER BY created_at ASC NULLS LAST, id ASC LIMIT 1
+        )
+        `,
+        [profile.city ?? null, profile.addressLine ?? null],
+      ).catch(() => undefined);
+    }
+  }
+
   async assertTenantDbIsolated(tenantIdA: string, tenantIdB: string): Promise<boolean> {
     const ds = await this.controlDb.getDataSource();
     const rows: Array<{ tenant_id: string; db_name: string }> = await ds.query(
@@ -344,8 +490,4 @@ export class ProvisioningService {
     }
     return rows[0].db_name !== rows[1].db_name;
   }
-}
-
-function quoteIdent(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
 }

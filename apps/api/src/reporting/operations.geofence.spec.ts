@@ -2,6 +2,10 @@ import { ForbiddenException } from '@nestjs/common';
 import { PermissionKeys, type GrantTuple } from '@plentywise/authz';
 import { OperationsService } from './operations.service';
 
+jest.mock('./payslip-pdf', () => ({
+  payslipToPdf: jest.fn().mockResolvedValue(Buffer.from('pdf')),
+}));
+
 describe('OperationsService geofence (INV-08)', () => {
   const entitlements = { assertModuleEnabled: jest.fn().mockResolvedValue(undefined) };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
@@ -28,6 +32,7 @@ describe('OperationsService geofence (INV-08)', () => {
       tenantRuntime as never,
       entitlements as never,
       audit as never,
+      {} as never,
     );
 
     await expect(
@@ -48,6 +53,7 @@ describe('OperationsService geofence (INV-08)', () => {
       tenantRuntime as never,
       entitlements as never,
       audit as never,
+      {} as never,
     );
 
     await expect(
@@ -91,6 +97,7 @@ describe('OperationsService geofence (INV-08)', () => {
       tenantRuntime as never,
       entitlements as never,
       audit as never,
+      {} as never,
     );
 
     const result = await service.recordSelfAttendance('t1', actorId, selfGrants, 'check_in', {
@@ -124,6 +131,7 @@ describe('OperationsService geofence (INV-08)', () => {
       tenantRuntime as never,
       entitlements as never,
       audit as never,
+      {} as never,
     );
 
     const result = await service.recordAttendance('t1', 'actor', grants, {

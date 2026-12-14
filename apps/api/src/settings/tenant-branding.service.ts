@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ControlDataSourceService } from '../control-plane/control-data-source.service';
 import { CacheKeys, CacheService, CacheTtlMs } from '../redis/cache.service';
+import { resignMediaUrlIfNeeded } from '../storage/media-sign';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 export interface PublicTenantBranding {
@@ -101,8 +102,15 @@ export class TenantBrandingService {
     const displayName =
       asString(map.get('branding.display_name')) || registryName || slug || 'School';
     const shortName = asString(map.get('branding.short_name')) || displayName;
-    const logoMarkUrl = asString(map.get('branding.logo_mark_url')) || '/brand/plentywise-mark.svg';
-    const logoUrl = asString(map.get('branding.logo_url')) || '/brand/plentywise-logo.svg';
+    const publicBase = (process.env.PUBLIC_API_BASE ?? '').replace(/\/$/, '') || '/api/v1';
+    const logoMarkUrl = resignMediaUrlIfNeeded(
+      asString(map.get('branding.logo_mark_url')) || '/brand/plentywise-mark.svg',
+      publicBase,
+    );
+    const logoUrl = resignMediaUrlIfNeeded(
+      asString(map.get('branding.logo_url')) || '/brand/plentywise-logo.svg',
+      publicBase,
+    );
 
     const branding: PublicTenantBranding = {
       host,

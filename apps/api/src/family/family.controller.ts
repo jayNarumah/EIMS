@@ -7,6 +7,7 @@ import {
   PublishFamilyNoticeRequestSchema,
   StartCbtAttemptRequestSchema,
   SubmitCbtAttemptRequestSchema,
+  SubmitFamilyAdmissionRequestSchema,
   SubmitLmsAssignmentRequestSchema,
 } from '@plentywise/contracts';
 import type { Request } from 'express';
@@ -106,6 +107,31 @@ export class FamilyController {
     return this.family.listNotices(getRequestTenant()!.tenantId, actor.id);
   }
 
+  @Get('family/admission-branches')
+  @UseGuards(FamilyAuthGuard)
+  admissionBranches() {
+    return this.family.listAdmissionBranches(getRequestTenant()!.tenantId);
+  }
+
+  @Get('family/admissions')
+  @UseGuards(FamilyAuthGuard)
+  myAdmissions(@Req() req: Request & Record<string, unknown>) {
+    const actor = getFamilyActor(req);
+    return this.family.listMyAdmissionApplications(getRequestTenant()!.tenantId, actor.id);
+  }
+
+  @Post('family/admissions')
+  @UseGuards(FamilyAuthGuard)
+  submitAdmission(@Req() req: Request & Record<string, unknown>, @Body() body: unknown) {
+    const actor = getFamilyActor(req);
+    const input = SubmitFamilyAdmissionRequestSchema.parse(body);
+    return this.family.submitAdmissionApplication(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      input,
+    );
+  }
+
   @Get('family/children/:studentId/exams')
   @UseGuards(FamilyAuthGuard)
   childExams(
@@ -118,6 +144,16 @@ export class FamilyController {
       actor.id,
       studentId,
     );
+  }
+
+  @Get('family/children/:studentId/hifz')
+  @UseGuards(FamilyAuthGuard)
+  childHifz(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('studentId') studentId: string,
+  ) {
+    const actor = getFamilyActor(req);
+    return this.learning.listFamilyHifz(getRequestTenant()!.tenantId, actor.id, studentId);
   }
 
   @Get('family/children/:studentId/report-cards')

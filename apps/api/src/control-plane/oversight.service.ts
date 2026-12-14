@@ -342,96 +342,175 @@ export class OversightService {
     grants: GrantTuple[],
     input: CreateOversightOrganisationRequest,
   ) {
-    // Create only under an agency you belong to (immediate child of your org).
-    await this.assertDirectMemberOrPlatformManage(actorId, grants, input.parentOrganisationId);
-
     const ds = await this.controlDb.getDataSource();
-    const parents = await ds.query(
-      `
-      SELECT id, org_type, code, name, jurisdiction_code, agency_kind, hierarchy_rank, active
-      FROM oversight_organisations
-      WHERE id = $1
-      `,
-      [input.parentOrganisationId],
-    );
-    if (!parents.length) {
-      throw new NotFoundException('Parent organisation not found');
-    }
-    const parent = parents[0];
-    if (!Boolean(parent.active)) {
-      throw new BadRequestException('Parent organisation is inactive');
-    }
-    if (String(parent.org_type) !== 'government') {
-      throw new BadRequestException('Only government agencies create child ministries and boards');
-    }
+    const isNgo = input.agencyKind === 'ngo';
+    const parentId = input.parentOrganisationId ?? null;
+    let hierarchyRank = rankForAgencyKind(input.agencyKind);
+    let orgType: 'government' | 'ngo' = isNgo ? 'ngo' : 'government';
 
-    const parentKind = normalizeAgencyKind(parent.agency_kind, Number(parent.hierarchy_rank));
-    if (!isAllowedChildKind(parentKind, input.agencyKind)) {
-      const allowed = childKindsFor(parentKind)
-        .map((row) => row.label)
-        .join(', ');
-      throw new BadRequestException(
-        allowed
-          ? `${agencyKindLabel(parentKind)} may only create: ${allowed}`
-          : `${agencyKindLabel(parentKind)} cannot create child organisations`,
+    if (isNgo) {
+      this.assertHasOrgAdminPermission(grants);
+      if (!hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_MANAGE) && !parentId) {
+        throw new ForbiddenException('Platform manage permission is required to onboard an NGO programme');
+      }
+      if (parentId) {
+        await this.assertDirectMemberOrPlatformManage(actorId, grants, parentId);
+      }
+      if (!input.programmeCode?.trim()) {
+        throw new BadRequestException('NGO programmes require a programme code');
+      }
+    } else {
+      if (!parentId) {
+        throw new BadRequestException('Parent organisation is required for government agencies');
+      }
+      await this.assertDirectMemberOrPlatformManage(actorId, grants, parentId);
+
+      const parents = await ds.query(
+        `
+        SELECT id, org_type, code, name, jurisdiction_code, agency_kind, hierarchy_rank, active
+        FROM oversight_organisations
+        WHERE id = $1
+        `,
+        [parentId],
       );
+      if (!parents.length) {
+        throw new NotFoundException('Parent organisation not found');
+      }
+      const parent = parents[0];
+      if (!Boolean(parent.active)) {
+        throw new BadRequestException('Parent organisation is inactive');
+      }
+      if (String(parent.org_type) !== 'government') {
+        throw new BadRequestException('Only government agencies create child ministries and boards');
+      }
+
+      const parentKind = normalizeAgencyKind(parent.agency_kind, Number(parent.hierarchy_rank));
+      if (!isAllowedChildKind(parentKind, input.agencyKind)) {
+        const allowed = childKindsFor(parentKind)
+          .map((row) => row.label)
+          .join(', ');
+        throw new BadRequestException(
+          allowed
+            ? `${agencyKindLabel(parentKind)} may only create: ${allowed}`
+            : `${agencyKindLabel(parentKind)} cannot create child organisations`,
+        );
+      }
+
+      const jurisdictionCode = input.jurisdictionCode.trim().toUpperCase();
+      const parentJurisdiction = parent.jurisdiction_code
+        ? String(parent.jurisdiction_code).toUpperCase()
+        : null;
+      if (parentJurisdiction && !jurisdictionCode.startsWith(parentJurisdiction)) {
+        throw new BadRequestException(
+          `Jurisdiction code must extend parent scope ${parentJurisdiction}`,
+        );
+      }
+
+      const childOption = childKindsFor(parentKind).find((row) => row.agencyKind === input.agencyKind)!;
+      hierarchyRank = childOption.hierarchyRank || rankForAgencyKind(input.agencyKind);
     }
 
     const code = input.code.trim().toLowerCase();
     const jurisdictionCode = input.jurisdictionCode.trim().toUpperCase();
-    const parentJurisdiction = parent.jurisdiction_code
-      ? String(parent.jurisdiction_code).toUpperCase()
-      : null;
-    if (parentJurisdiction && !jurisdictionCode.startsWith(parentJurisdiction)) {
-      throw new BadRequestException(
-        `Jurisdiction code must extend parent scope ${parentJurisdiction}`,
-      );
-    }
-
-    const childOption = childKindsFor(parentKind).find((row) => row.agencyKind === input.agencyKind)!;
-    const hierarchyRank = childOption.hierarchyRank || rankForAgencyKind(input.agencyKind);
-
     const existing = await ds.query(`SELECT id FROM oversight_organisations WHERE code = $1`, [code]);
     if (existing.length) {
       throw new ConflictException(`Organisation code ${code} already exists`);
     }
+    if (input.agencyKind === 'state_moe') {
+      const stateTaken = await ds.query(
+        `
+        SELECT id, name FROM oversight_organisations
+        WHERE agency_kind = 'state_moe'
+          AND upper(jurisdiction_code) = $1
+          AND active
+        LIMIT 1
+        `,
+        [jurisdictionCode],
+      );
+      if (stateTaken.length) {
+        throw new ConflictException(
+          `A State MoE already exists for ${jurisdictionCode} (${stateTaken[0].name})`,
+        );
+      }
+    }
+    if (input.agencyKind === 'lgea') {
+      const lgeaTaken = await ds.query(
+        `
+        SELECT id, name FROM oversight_organisations
+        WHERE agency_kind = 'lgea'
+          AND upper(jurisdiction_code) = $1
+          AND active
+        LIMIT 1
+        `,
+        [jurisdictionCode],
+      );
+      if (lgeaTaken.length) {
+        throw new ConflictException(
+          `An LGEA already exists for ${jurisdictionCode} (${lgeaTaken[0].name})`,
+        );
+      }
+    }
 
+    const contactEmail = input.contactEmail?.trim().toLowerCase() || null;
+    const contactPhone = input.contactPhone?.trim() || null;
     const rows = await ds.query(
       `
       INSERT INTO oversight_organisations (
         org_type, code, name, jurisdiction_code, programme_code, active,
-        parent_organisation_id, hierarchy_rank, agency_kind
+        parent_organisation_id, hierarchy_rank, agency_kind,
+        contact_email, contact_phone
       )
-      VALUES ('government', $1, $2, $3, $4, TRUE, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7, $8, $9, $10)
       RETURNING
         id, org_type, code, name, jurisdiction_code, programme_code, active,
-        parent_organisation_id, hierarchy_rank, agency_kind
+        parent_organisation_id, hierarchy_rank, agency_kind,
+        contact_email, contact_phone
       `,
       [
+        orgType,
         code,
         input.name.trim(),
         jurisdictionCode,
         input.programmeCode?.trim() || null,
-        input.parentOrganisationId,
+        parentId,
         hierarchyRank,
         input.agencyKind,
+        contactEmail,
+        contactPhone,
       ],
     );
+
+    const organisationId = String(rows[0].id);
+    const officer = await this.createOfficer(actorId, grants, organisationId, {
+      email: input.adminEmail,
+      displayName: input.adminDisplayName,
+      temporaryPassword: input.adminPassword,
+    });
 
     await this.audit.record({
       actorId,
       action: 'oversight.organisation.create',
       resourceType: 'oversight_organisation',
-      resourceId: String(rows[0].id),
+      resourceId: organisationId,
       payload: {
-        parentOrganisationId: input.parentOrganisationId,
+        parentOrganisationId: parentId,
         agencyKind: input.agencyKind,
         code,
         jurisdictionCode,
+        adminEmail: officer.email,
+        contactEmail,
+        contactPhone,
       },
     });
 
-    return this.mapOrganisation(rows[0], { includeCreatable: false });
+    return {
+      ...this.mapOrganisation(rows[0], { includeCreatable: false }),
+      admin: {
+        email: officer.email,
+        displayName: officer.displayName,
+        created: officer.created,
+      },
+    };
   }
 
   async updateOrganisation(

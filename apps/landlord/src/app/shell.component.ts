@@ -2,6 +2,7 @@ import { Component, computed, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { ConfirmHostComponent, ConfirmService, FrameComponent, IconComponent } from '@plentywise/ui';
 import { AuthService } from './auth.service';
+import { filterLandlordNav } from './nav-catalog';
 
 @Component({
   selector: 'pw-shell',
@@ -14,98 +15,17 @@ import { AuthService } from './auth.service';
         @if (showNavLabel() && !shortNav()) {
           <p class="pw-nav-label">{{ navSectionLabel() }}</p>
         }
-        @if (auth.hasPermission('platform.tenants.view')) {
+        @for (item of navItems(); track item.path) {
           <a
-            routerLink="/schools"
+            [routerLink]="item.path"
             routerLinkActive="is-active"
+            [routerLinkActiveOptions]="item.exact ? { exact: true } : { exact: false }"
             ariaCurrentWhenActive="page"
             class="pw-nav-item"
-            data-tooltip="Schools"
+            [attr.data-tooltip]="item.label"
           >
-            <pw-icon name="building" />
-            <span>Schools</span>
-          </a>
-        }
-        @if (auth.hasPermission('platform.reports.view')) {
-          <a
-            routerLink="/reports"
-            routerLinkActive="is-active"
-            ariaCurrentWhenActive="page"
-            class="pw-nav-item"
-            data-tooltip="Reports"
-          >
-            <pw-icon name="chart" />
-            <span>Reports</span>
-          </a>
-        }
-        @if (auth.canOpenGovernment()) {
-          <a
-            routerLink="/gov"
-            routerLinkActive="is-active"
-            [routerLinkActiveOptions]="{ exact: true }"
-            ariaCurrentWhenActive="page"
-            class="pw-nav-item"
-            data-tooltip="Government"
-          >
-            <pw-icon name="building" />
-            <span>Government</span>
-          </a>
-          <a
-            routerLink="/gov/reports"
-            routerLinkActive="is-active"
-            ariaCurrentWhenActive="page"
-            class="pw-nav-item"
-            data-tooltip="Generate report"
-          >
-            <pw-icon name="chart" />
-            <span>Generate</span>
-          </a>
-        }
-        @if (auth.canOpenNgo()) {
-          <a
-            routerLink="/ngo"
-            routerLinkActive="is-active"
-            [routerLinkActiveOptions]="{ exact: true }"
-            ariaCurrentWhenActive="page"
-            class="pw-nav-item"
-            data-tooltip="NGO"
-          >
-            <pw-icon name="people" />
-            <span>NGO</span>
-          </a>
-          <a
-            routerLink="/ngo/reports"
-            routerLinkActive="is-active"
-            ariaCurrentWhenActive="page"
-            class="pw-nav-item"
-            data-tooltip="Generate report"
-          >
-            <pw-icon name="chart" />
-            <span>Generate</span>
-          </a>
-        }
-        @if (auth.hasPermission('platform.audit.view')) {
-          <a
-            routerLink="/audit"
-            routerLinkActive="is-active"
-            ariaCurrentWhenActive="page"
-            class="pw-nav-item"
-            data-tooltip="Audit"
-          >
-            <pw-icon name="bubble" />
-            <span>Audit</span>
-          </a>
-        }
-        @if (auth.hasPermission('platform.settings.view')) {
-          <a
-            routerLink="/settings"
-            routerLinkActive="is-active"
-            ariaCurrentWhenActive="page"
-            class="pw-nav-item"
-            data-tooltip="Settings"
-          >
-            <pw-icon name="book" />
-            <span>Settings</span>
+            <pw-icon [name]="item.icon" />
+            <span>{{ item.label }}</span>
           </a>
         }
       </nav>
@@ -127,16 +47,15 @@ export class ShellComponent {
   readonly auth = inject(AuthService);
   private readonly confirm = inject(ConfirmService);
 
-  readonly navCount = computed(() => {
-    let count = 0;
-    if (this.auth.hasPermission('platform.tenants.view')) count += 1;
-    if (this.auth.hasPermission('platform.reports.view')) count += 1;
-    if (this.auth.canOpenGovernment()) count += 2;
-    if (this.auth.canOpenNgo()) count += 2;
-    if (this.auth.hasPermission('platform.audit.view')) count += 1;
-    if (this.auth.hasPermission('platform.settings.view')) count += 1;
-    return count;
-  });
+  readonly navItems = computed(() =>
+    filterLandlordNav({
+      hasPermission: (permission) => this.auth.hasPermission(permission),
+      canOpenGovernment: () => this.auth.canOpenGovernment(),
+      canOpenNgo: () => this.auth.canOpenNgo(),
+    }),
+  );
+
+  readonly navCount = computed(() => this.navItems().length);
 
   /** Oversight desks with one or two destinations get a short floating rail. */
   readonly shortNav = computed(() => this.navCount() > 0 && this.navCount() <= 2);

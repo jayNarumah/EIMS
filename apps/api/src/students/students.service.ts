@@ -18,6 +18,8 @@ import type {
   CreateEnrollmentRequest,
   CreateStudentRequest,
   EnrollmentSummary,
+  FamilyAdmissionApplication,
+  ReviewFamilyAdmissionRequest,
   StudentDetail,
   StudentReportSummary,
   StudentSummary,
@@ -730,6 +732,169 @@ export class StudentsService {
       params,
     );
     return rows.map((row: Record<string, unknown>) => this.toAdmission(row));
+  }
+
+  async listFamilyAdmissionApplications(
+    tenantId: string,
+    grants: GrantTuple[],
+    filters?: { branchId?: string; status?: string },
+  ): Promise<FamilyAdmissionApplication[]> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const accessible = this.accessibleBranches(grants, PermissionKeys.STUDENTS_ADMISSIONS_FAMILY_REVIEW);
+    if (accessible !== 'all' && !accessible.length) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    if (filters?.branchId) {
+      this.assertBranch(grants, PermissionKeys.STUDENTS_ADMISSIONS_FAMILY_REVIEW, filters.branchId);
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (accessible !== 'all') {
+      params.push(accessible);
+      where.push(`branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filters?.branchId) {
+      params.push(filters.branchId);
+      where.push(`branch_id = $${params.length}`);
+    }
+    if (filters?.status) {
+      params.push(filters.status);
+      where.push(`status = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT id, branch_id, applicant_first_name, applicant_last_name, date_of_birth::text,
+             guardian_name, guardian_email, guardian_phone, notes, status,
+             admission_application_id, reviewed_at, created_at
+      FROM family_admission_applications
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY created_at DESC
+      LIMIT 200
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => this.toFamilyAdmission(row));
+  }
+
+  async reviewFamilyAdmissionApplication(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    applicationId: string,
+    input: ReviewFamilyAdmissionRequest,
+  ): Promise<FamilyAdmissionApplication> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT id, branch_id, applicant_first_name, applicant_last_name, date_of_birth::text,
+             guardian_name, guardian_email, guardian_phone, notes, status,
+             admission_application_id, reviewed_at, created_at
+      FROM family_admission_applications
+      WHERE id = $1
+      `,
+      [applicationId],
+    );
+    const current = rows[0] as Record<string, unknown> | undefined;
+    if (!current) {
+      throw new NotFoundException('Family admission application not found');
+    }
+    this.assertBranch(
+      grants,
+      PermissionKeys.STUDENTS_ADMISSIONS_FAMILY_REVIEW,
+      String(current.branch_id),
+    );
+    if (current.status !== 'submitted') {
+      throw new BadRequestException('Only submitted family applications can be reviewed');
+    }
+
+    const queryRunner = ds.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+    try {
+      let admissionApplicationId = current.admission_application_id as string | null;
+      if (input.decision === 'accepted') {
+        const applicationNumber = await this.nextApplicationNumber(
+          queryRunner as unknown as {
+            query: (sql: string, params?: unknown[]) => Promise<Array<Record<string, unknown>>>;
+          },
+          String(current.branch_id),
+        );
+        const inserted = await queryRunner.query(
+          `
+          INSERT INTO admission_applications (
+            application_number, branch_id, first_name, last_name, date_of_birth, gender,
+            guardian_name, guardian_email, guardian_phone, status, submitted_at, created_by
+          )
+          VALUES ($1, $2::uuid, $3, $4, $5::date, 'unspecified', $6, $7, $8, 'submitted', NOW(), $9::uuid)
+          RETURNING id
+          `,
+          [
+            applicationNumber,
+            current.branch_id,
+            current.applicant_first_name,
+            current.applicant_last_name,
+            current.date_of_birth,
+            current.guardian_name,
+            current.guardian_email,
+            current.guardian_phone,
+            actorId,
+          ],
+        );
+        admissionApplicationId = String(inserted[0].id);
+      }
+
+      const nextStatus = input.decision === 'accepted' ? 'accepted' : 'rejected';
+      const updated = await queryRunner.query(
+        `
+        UPDATE family_admission_applications
+        SET status = $2,
+            admission_application_id = COALESCE($3::uuid, admission_application_id),
+            reviewed_by = $4,
+            reviewed_at = NOW()
+        WHERE id = $1
+        RETURNING id, branch_id, applicant_first_name, applicant_last_name, date_of_birth::text,
+                  guardian_name, guardian_email, guardian_phone, notes, status,
+                  admission_application_id, reviewed_at, created_at
+        `,
+        [applicationId, nextStatus, admissionApplicationId, actorId],
+      );
+      await queryRunner.commitTransaction();
+      const app = this.toFamilyAdmission(updated[0] as Record<string, unknown>);
+      await this.audit.record({
+        tenantId,
+        actorId,
+        action: `family.admissions.${input.decision}`,
+        resource: `family_admission:${applicationId}`,
+        scope: `branch:${app.branchId}`,
+        payload: { admissionApplicationId: app.admissionApplicationId },
+      });
+      return app;
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  private toFamilyAdmission(row: Record<string, unknown>): FamilyAdmissionApplication {
+    return {
+      id: String(row.id),
+      branchId: String(row.branch_id),
+      applicantFirstName: String(row.applicant_first_name),
+      applicantLastName: String(row.applicant_last_name),
+      dateOfBirth: row.date_of_birth ? String(row.date_of_birth).slice(0, 10) : null,
+      guardianName: String(row.guardian_name),
+      guardianEmail: String(row.guardian_email),
+      guardianPhone: row.guardian_phone ? String(row.guardian_phone) : null,
+      notes: row.notes ? String(row.notes) : null,
+      status: row.status as FamilyAdmissionApplication['status'],
+      admissionApplicationId: row.admission_application_id ? String(row.admission_application_id) : null,
+      reviewedAt: row.reviewed_at ? new Date(row.reviewed_at as Date).toISOString() : null,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    };
   }
 
   async createAdmission(

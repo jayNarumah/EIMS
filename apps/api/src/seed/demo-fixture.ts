@@ -3,8 +3,8 @@
 export const DEMO_TENANT = {
   slug: 'gusau-model',
   displayName: 'Model Primary & Secondary School Gusau',
-  /** Derived at provision time as `{slug}.{TENANT_BASE_DOMAIN}`. */
-  primaryHostname: 'gusau-model.school.plentywise.local',
+  /** Informational; provision assigns `{slug}.{TENANT_BASE_DOMAIN}` (default `gusau-model.localhost`). */
+  primaryHostname: 'gusau-model.localhost',
   planCode: 'professional',
   /** Gusau LGEA — drives jurisdiction map pins for the demo school. */
   jurisdictionCode: 'NG-ZA-GUS',
@@ -105,6 +105,51 @@ export const DEMO_OVERSIGHT_ORGS = [
     parentCode: null as string | null,
     scopesSchools: true,
     legacyCodes: ['demo-ngo', 'educate-north'],
+  },
+  // GEO-02: Kaduna tree isolated from Zamfara (INV-17).
+  {
+    orgType: 'government' as const,
+    code: 'moe-kaduna',
+    name: 'Kaduna State Ministry of Education',
+    jurisdictionCode: 'NG-KD',
+    programmeCode: null as string | null,
+    hierarchyRank: 20,
+    parentCode: 'fmoe' as string | null,
+    scopesSchools: false,
+    legacyCodes: [] as string[],
+  },
+  {
+    orgType: 'government' as const,
+    code: 'ubec-kaduna',
+    name: 'UBEC — Kaduna State Desk',
+    jurisdictionCode: 'NG-KD',
+    programmeCode: null as string | null,
+    hierarchyRank: 30,
+    parentCode: 'moe-kaduna' as string | null,
+    scopesSchools: false,
+    legacyCodes: ['kd-subeb'],
+  },
+  {
+    orgType: 'government' as const,
+    code: 'kd-subeb',
+    name: 'Kaduna State Universal Basic Education Board (KADSUBEB)',
+    jurisdictionCode: 'NG-KD',
+    programmeCode: null as string | null,
+    hierarchyRank: 40,
+    parentCode: 'ubec-kaduna' as string | null,
+    scopesSchools: false,
+    legacyCodes: [] as string[],
+  },
+  {
+    orgType: 'government' as const,
+    code: 'lgea-kaduna-metro',
+    name: 'Kaduna Metropolitan Local Government Education Authority',
+    jurisdictionCode: 'NG-KD-MET',
+    programmeCode: null as string | null,
+    hierarchyRank: 50,
+    parentCode: 'kd-subeb' as string | null,
+    scopesSchools: true,
+    legacyCodes: [] as string[],
   },
 ] as const;
 

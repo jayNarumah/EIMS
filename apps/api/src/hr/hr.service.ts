@@ -289,14 +289,144 @@ export class HrService {
   async listRoles(tenantId: string): Promise<RoleTemplate[]> {
     await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
     const ds = await this.tenantRuntime.getDataSource(tenantId);
+    try {
+      const rows = await ds.query(
+        `
+        SELECT r.id, r.code, r.name,
+               COALESCE(r.is_custom, FALSE) AS is_custom,
+               COALESCE(
+                 (
+                   SELECT array_agg(p.code ORDER BY p.code)
+                   FROM role_permissions rp
+                   INNER JOIN permissions p ON p.id = rp.permission_id
+                   WHERE rp.role_id = r.id AND p.active = TRUE
+                 ),
+                 ARRAY[]::text[]
+               ) AS permission_codes
+        FROM roles r
+        WHERE r.active = TRUE
+        ORDER BY COALESCE(r.is_custom, FALSE) ASC, r.name ASC
+        `,
+      );
+      return rows.map((row: Record<string, unknown>) => ({
+        id: row.id as string,
+        code: row.code as string,
+        name: row.name as string,
+        custom: Boolean(row.is_custom),
+        permissionCodes: Array.isArray(row.permission_codes)
+          ? (row.permission_codes as string[])
+          : [],
+      }));
+    } catch {
+      const rows = await ds.query(
+        `SELECT id, code, name FROM roles WHERE active = TRUE ORDER BY name ASC`,
+      );
+      return rows.map((row: Record<string, unknown>) => ({
+        id: row.id as string,
+        code: row.code as string,
+        name: row.name as string,
+      }));
+    }
+  }
+
+  async listPermissionCatalog(
+    tenantId: string,
+    grants: GrantTuple[],
+  ): Promise<Array<{ code: string; description: string | null }>> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (!hasPermissionGrant(grants, PermissionKeys.HR_ROLES_MANAGE)) {
+      throw new ForbiddenException('Custom role management permission required');
+    }
+    const held = [...new Set(grants.map((grant) => grant.permission))];
+    if (!held.length) {
+      return [];
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
     const rows = await ds.query(
-      `SELECT id, code, name FROM roles WHERE active = TRUE ORDER BY name ASC`,
+      `
+      SELECT code, description
+      FROM permissions
+      WHERE active = TRUE AND code = ANY($1::text[])
+      ORDER BY code ASC
+      `,
+      [held],
     );
     return rows.map((row: Record<string, unknown>) => ({
-      id: row.id as string,
-      code: row.code as string,
-      name: row.name as string,
+      code: String(row.code),
+      description: row.description ? String(row.description) : null,
     }));
+  }
+
+  /**
+   * AUTH-02: create a custom role whose permissions are a subset of the actor's grants.
+   * Never authorize by role name — only by permission codes.
+   */
+  async createCustomRole(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: { code: string; name: string; permissionCodes: string[] },
+  ): Promise<RoleTemplate> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (!hasPermissionGrant(grants, PermissionKeys.HR_ROLES_MANAGE)) {
+      throw new ForbiddenException('Custom role management permission required');
+    }
+    const uniqueCodes = [...new Set(input.permissionCodes.map((code) => code.trim()).filter(Boolean))];
+    if (!uniqueCodes.length) {
+      throw new BadRequestException('Select at least one permission');
+    }
+    const actorPerms = new Set(grants.map((grant) => grant.permission));
+    for (const code of uniqueCodes) {
+      if (!actorPerms.has(code)) {
+        throw new ForbiddenException(`Cannot grant permission you do not hold: ${code}`);
+      }
+    }
+
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const code = input.code.trim().toLowerCase();
+    const existing = await ds.query(`SELECT id FROM roles WHERE lower(code) = lower($1)`, [code]);
+    if (existing.length) {
+      throw new ConflictException('Role code already exists');
+    }
+
+    const inserted = await ds.query(
+      `
+      INSERT INTO roles (code, name, active, is_custom)
+      VALUES ($1, $2, TRUE, TRUE)
+      RETURNING id, code, name, is_custom
+      `,
+      [code, input.name.trim()],
+    );
+    const roleId = inserted[0].id as string;
+    const permissionRows = await ds.query(
+      `SELECT id, code FROM permissions WHERE active = TRUE AND code = ANY($1::text[])`,
+      [uniqueCodes],
+    );
+    if (permissionRows.length !== uniqueCodes.length) {
+      throw new BadRequestException('One or more permission codes are unknown');
+    }
+    for (const row of permissionRows) {
+      await ds.query(
+        `INSERT INTO role_permissions (role_id, permission_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [roleId, row.id],
+      );
+    }
+
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'hr.roles.create_custom',
+      resource: `role:${code}`,
+      payload: { permissionCodes: uniqueCodes },
+    });
+
+    return {
+      id: roleId,
+      code: String(inserted[0].code),
+      name: String(inserted[0].name),
+      custom: true,
+      permissionCodes: uniqueCodes,
+    };
   }
 
   async listAssignments(
@@ -611,6 +741,11 @@ export class HrService {
     }
     if (application.status === 'hired') {
       throw new ConflictException('Applicant already hired');
+    }
+    if (application.branch_id) {
+      this.assertBranch(grants, PermissionKeys.HR_RECRUITMENT_MANAGE, application.branch_id);
+    } else if (!grantAllows(grants, PermissionKeys.HR_RECRUITMENT_MANAGE, 'institution', null)) {
+      throw new ForbiddenException('Institution vacancy hire requires institution grant');
     }
     const homeBranchId = input.homeBranchId ?? application.branch_id ?? null;
     const staff = await this.createStaff(tenantId, actorId, grants, {

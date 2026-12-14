@@ -797,16 +797,32 @@ export class TenantDetailPageComponent implements OnInit {
 
   schoolImpersonationUrl(): string {
     const result = this.impersonation();
+    const host = String(result?.['tenantHost'] ?? '');
+    const origin = this.schoolOriginForHost(host);
     if (!result) {
-      return 'http://localhost:4301/login';
+      return `${origin}/login`;
     }
     const params = new URLSearchParams({
       impersonate: '1',
-      token: String(result['accessToken'] ?? ''),
-      expiresAt: String(result['expiresAt'] ?? ''),
-      host: String(result['tenantHost'] ?? ''),
+      code: String(result['exchangeCode'] ?? ''),
+      host,
     });
-    return `http://localhost:4301/login?${params.toString()}`;
+    return `${origin}/login?${params.toString()}`;
+  }
+
+  private schoolOriginForHost(tenantHost: string): string {
+    const configured = (globalThis as { PW_SCHOOL_ORIGIN?: string }).PW_SCHOOL_ORIGIN?.trim();
+    if (configured) {
+      return configured.replace(/\/$/, '');
+    }
+    const host = tenantHost.trim().toLowerCase();
+    if (host && (host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1')) {
+      return `http://${host}:4301`;
+    }
+    if (host) {
+      return `https://${host}`;
+    }
+    return 'http://localhost:4301';
   }
 
   async impersonate() {

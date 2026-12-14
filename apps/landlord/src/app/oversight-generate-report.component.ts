@@ -77,9 +77,11 @@ const SCHOOL_TYPE_OPTIONS = [
 
 const JURISDICTION_FALLBACK: JurisdictionOption[] = [
   { code: 'NG-ZA', name: 'Zamfara State' },
+  { code: 'NG-KD', name: 'Kaduna State' },
   { code: 'NG-ZA-GUS', name: 'Gusau LGA' },
   { code: 'NG-ZA-KNM', name: 'Kaura Namoda LGA' },
   { code: 'NG-ZA-TMF', name: 'Talata Mafara LGA' },
+  { code: 'NG-KD-MET', name: 'Kaduna Metropolitan LGA' },
 ];
 
 @Component({
@@ -690,8 +692,8 @@ export class OversightGenerateReportComponent implements OnInit {
 
   get subtitle() {
     return this.audience === 'government'
-      ? 'Jurisdiction aggregates with flexible metrics and CSV export. Finance shows collection rate only — no absolute fee amounts or student PII.'
-      : 'Programme aggregates with flexible metrics and CSV export. Finance shows collection rate only — no absolute fee amounts or student PII.';
+      ? 'Jurisdiction aggregates with flexible metrics and CSV export. Finance shows collection rate only.'
+      : 'Programme aggregates with flexible metrics and CSV export. Finance shows collection rate only.';
   }
 
   ngOnInit() {

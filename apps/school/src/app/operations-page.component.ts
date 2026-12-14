@@ -117,6 +117,46 @@ interface JournalEntry {
   postedOn: string;
 }
 
+interface BankStatementRow {
+  id: string;
+  branchId: string;
+  accountCode: string;
+  statementDate: string;
+  reference: string;
+  openingBalanceMinor: number;
+  closingBalanceMinor: number;
+  currency: string;
+  status: string;
+  lineCount: number;
+  matchedCount: number;
+}
+
+interface BankStatementLine {
+  id: string;
+  lineDate: string;
+  description: string;
+  amountMinor: number;
+  externalRef: string | null;
+  matchedJournalEntryId: string | null;
+  matchedAt: string | null;
+}
+
+interface BankStatementDetail extends BankStatementRow {
+  reconciledAt: string | null;
+  createdAt: string;
+  lines: BankStatementLine[];
+}
+
+interface PayslipRow {
+  id: string;
+  runId: string;
+  staffName: string;
+  grossMinor: number;
+  taxMinor: number;
+  netMinor: number;
+  currency: string;
+}
+
 interface StudentOption {
   id: string;
   admissionNumber: string;
@@ -153,6 +193,23 @@ type OperationsModal =
   imports: [ReactiveFormsModule, PageHeaderComponent, IconComponent, ModalComponent, GeofenceMapComponent, RouterLink],
   styles: [
     `
+      .pw-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 12px;
+      }
+      .pw-list li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        border: 1px solid var(--pw-border, #e2e8f0);
+        border-radius: 10px;
+      }
       .pw-att-overview {
         margin-bottom: 16px;
       }
@@ -277,8 +334,11 @@ type OperationsModal =
         (auth.hasPermission('expenses.claims.view') ||
           auth.hasPermission('accounting.journals.view') ||
           auth.hasPermission('accounting.journals.manage') ||
+          auth.hasPermission('accounting.bank_recon.view') ||
+          auth.hasPermission('accounting.bank_recon.manage') ||
           auth.hasPermission('payroll.runs.view') ||
-          auth.hasPermission('payroll.runs.manage'))
+          auth.hasPermission('payroll.runs.manage') ||
+          auth.hasPermission('payroll.payslips.view'))
       ) {
         <button type="button" class="pw-tab" [class.is-active]="opsTab() === 'finance'" (click)="opsTab.set('finance')">
           Finance
@@ -593,6 +653,170 @@ type OperationsModal =
         </section>
       }
 
+      @if (financePanel() === 'bankImport' && auth.hasPermission('accounting.bank_recon.manage')) {
+        <section class="pw-form-panel" aria-label="Bank statement import">
+          <div class="pw-form-panel-head">
+            <div>
+              <h2>Import bank statement</h2>
+              <p>Line amounts must sum to closing minus opening balance (minor units).</p>
+            </div>
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeFinancePanel()">Close</button>
+          </div>
+          <form class="pw-form" [formGroup]="bankStatementForm" (ngSubmit)="createBankStatement()">
+            <div class="pw-form-grid">
+              <label class="pw-field"><span>Reference</span><input formControlName="reference" /></label>
+              <label class="pw-field"><span>Statement date</span><input type="date" formControlName="statementDate" /></label>
+              <label class="pw-field"><span>Account code</span><input formControlName="accountCode" /></label>
+              <label class="pw-field"><span>Opening (minor)</span><input type="number" formControlName="openingBalanceMinor" /></label>
+              <label class="pw-field"><span>Closing (minor)</span><input type="number" formControlName="closingBalanceMinor" /></label>
+            </div>
+            <div class="pw-table-wrap">
+              <table class="pw-table">
+                <thead><tr><th>Date</th><th>Description</th><th>Amount (minor)</th><th>External ref</th><th></th></tr></thead>
+                <tbody>
+                  @for (line of bankLineDrafts(); track $index) {
+                    <tr>
+                      <td><input type="date" [value]="line.lineDate" (input)="updateBankLine($index, 'lineDate', $any($event.target).value)" /></td>
+                      <td><input [value]="line.description" (input)="updateBankLine($index, 'description', $any($event.target).value)" /></td>
+                      <td><input type="number" [value]="line.amountMinor" (input)="updateBankLine($index, 'amountMinor', +$any($event.target).value)" /></td>
+                      <td><input [value]="line.externalRef" (input)="updateBankLine($index, 'externalRef', $any($event.target).value)" /></td>
+                      <td>
+                        @if (bankLineDrafts().length > 1) {
+                          <button type="button" class="pw-button pw-button-secondary" (click)="removeBankLine($index)">Remove</button>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <div class="pw-form-actions">
+              <button type="button" class="pw-button pw-button-secondary" (click)="addBankLine()">Add line</button>
+              <button type="button" class="pw-button pw-button-secondary" (click)="closeFinancePanel()">Cancel</button>
+              <button class="pw-button pw-button-primary" type="submit" [disabled]="bankStatementForm.invalid || busy()">Save statement</button>
+            </div>
+          </form>
+        </section>
+      }
+
+      @if (financePanel() === 'bankReconcile' && bankStatementDetail(); as detail) {
+        <section class="pw-form-panel" aria-label="Bank reconciliation">
+          <div class="pw-form-panel-head">
+            <div>
+              <h2>{{ detail.reference }}</h2>
+              <p>{{ detail.statementDate }} · {{ detail.status }} · {{ bankMatchedLineCount(detail) }}/{{ detail.lines.length }} matched</p>
+            </div>
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeFinancePanel()">Close</button>
+          </div>
+          <div class="pw-table-wrap">
+            <table class="pw-table">
+              <thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Match journal</th><th></th></tr></thead>
+              <tbody>
+                @for (line of detail.lines; track line.id) {
+                  <tr>
+                    <td>{{ line.lineDate }}</td>
+                    <td>{{ line.description }}</td>
+                    <td>{{ formatMoney(line.amountMinor) }}</td>
+                    <td>
+                      @if (line.matchedJournalEntryId) {
+                        <span class="pw-pill" data-tone="positive">Matched</span>
+                      } @else if (auth.hasPermission('accounting.bank_recon.manage') && detail.status === 'open') {
+                        <select class="pw-filter" [value]="matchJournalByLine()[line.id] || ''" (change)="setMatchJournal(line.id, $any($event.target).value)">
+                          <option value="">Select journal</option>
+                          @for (entry of journals(); track entry.id) {
+                            <option [value]="entry.id">{{ entry.entryNumber }} — {{ entry.memo || 'Ledger entry' }}</option>
+                          }
+                        </select>
+                      } @else {
+                        <span>—</span>
+                      }
+                    </td>
+                    <td>
+                      @if (!line.matchedJournalEntryId && auth.hasPermission('accounting.bank_recon.manage') && detail.status === 'open') {
+                        <button type="button" class="pw-button pw-button-secondary" (click)="matchBankLine(line.id)" [disabled]="!matchJournalByLine()[line.id] || busy()">
+                          Match
+                        </button>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          @if (auth.hasPermission('accounting.bank_recon.manage') && detail.status === 'open' && bankMatchedLineCount(detail) === detail.lines.length && detail.lines.length > 0) {
+            <div class="pw-form-actions">
+              <button type="button" class="pw-button pw-button-primary" (click)="completeBankStatement(detail.id)" [disabled]="busy()">
+                Complete reconciliation
+              </button>
+            </div>
+          }
+        </section>
+      }
+
+      @if (canViewBankRecon()) {
+        <section class="pw-table-section">
+          <header class="pw-table-section-head">
+            <div>
+              <h2>Bank reconciliation</h2>
+              <p>{{ bankStatements().length }} statements on file</p>
+            </div>
+            @if (auth.hasPermission('accounting.bank_recon.manage')) {
+              <div class="pw-cell-actions">
+                <button type="button" class="pw-button pw-button-primary" (click)="openBankImport()">Import statement</button>
+              </div>
+            }
+          </header>
+          <div class="pw-table-wrap">
+            <table class="pw-table">
+              <thead><tr><th>Reference</th><th>Date</th><th>Status</th><th>Matched</th><th></th></tr></thead>
+              <tbody>
+                @for (row of bankStatements(); track row.id) {
+                  <tr>
+                    <td>{{ row.reference }}</td>
+                    <td>{{ row.statementDate }}</td>
+                    <td>
+                      <span class="pw-pill" [attr.data-tone]="row.status === 'reconciled' ? 'positive' : row.status === 'open' ? 'warning' : null">
+                        {{ row.status }}
+                      </span>
+                    </td>
+                    <td>{{ row.matchedCount }}/{{ row.lineCount }}</td>
+                    <td>
+                      <button type="button" class="pw-button pw-button-secondary" (click)="openBankReconcile(row.id)">
+                        {{ row.status === 'open' ? 'Reconcile' : 'View' }}
+                      </button>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="5" class="pw-table-empty">No bank statements yet.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      }
+
+      @if (financePanel() === 'payslips' && payslips().length) {
+        <section class="pw-form-panel" aria-label="Payslips">
+          <div class="pw-form-panel-head">
+            <div>
+              <h2>Payslips</h2>
+              <p>Download PDF payslips for this payroll run.</p>
+            </div>
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeFinancePanel()">Close</button>
+          </div>
+          <ul class="pw-list">
+            @for (slip of payslips(); track slip.id) {
+              <li>
+                <span>{{ slip.staffName }} — net {{ formatMoney(slip.netMinor) }}</span>
+                <button type="button" class="pw-button pw-button-secondary" (click)="downloadPayslip(slip.runId, slip.id)">
+                  Download PDF
+                </button>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+
       @if (canViewPayroll()) {
         <section class="pw-table-section">
           <header class="pw-table-section-head">
@@ -629,6 +853,11 @@ type OperationsModal =
                         @if (run.status === 'approved' && auth.hasPermission('payroll.payouts.execute')) {
                           <button type="button" class="pw-button pw-button-secondary" (click)="executePayout(run.id)">
                             Pay out
+                          </button>
+                        }
+                        @if (auth.hasPermission('payroll.payslips.view')) {
+                          <button type="button" class="pw-button pw-button-secondary" (click)="openPayslips(run.id)">
+                            Payslips
                           </button>
                         }
                       </div>
@@ -978,7 +1207,7 @@ type OperationsModal =
             </select>
           </label>
           <label class="pw-field"><span>Gross (minor)</span><input type="number" formControlName="grossMinor" /></label>
-          <label class="pw-field"><span>Net (minor)</span><input type="number" formControlName="netMinor" /></label>
+          <label class="pw-field"><span>Net (minor, optional)</span><input type="number" formControlName="netMinor" placeholder="Tax applied from settings" /></label>
         </div>
         <div class="pw-modal-actions">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
@@ -1170,6 +1399,14 @@ export class OperationsPageComponent implements OnInit {
   readonly financeQuery = signal('');
   readonly expenseStatus = signal('all');
   readonly payrollStatus = signal('all');
+  readonly financePanel = signal<'bankImport' | 'bankReconcile' | 'payslips' | null>(null);
+  readonly bankStatements = signal<BankStatementRow[]>([]);
+  readonly bankStatementDetail = signal<BankStatementDetail | null>(null);
+  readonly bankLineDrafts = signal([
+    { lineDate: new Date().toISOString().slice(0, 10), description: '', amountMinor: 0, externalRef: '' },
+  ]);
+  readonly matchJournalByLine = signal<Record<string, string>>({});
+  readonly payslips = signal<PayslipRow[]>([]);
   readonly inventoryQuery = signal('');
   readonly stockFilter = signal('all');
 
@@ -1187,6 +1424,11 @@ export class OperationsPageComponent implements OnInit {
   );
   readonly canViewPayroll = computed(
     () => this.auth.hasPermission('payroll.runs.view') || this.auth.hasPermission('payroll.runs.manage'),
+  );
+  readonly canViewBankRecon = computed(
+    () =>
+      this.auth.hasPermission('accounting.bank_recon.view') ||
+      this.auth.hasPermission('accounting.bank_recon.manage'),
   );
 
   readonly invoiceStatusOptions = computed(() =>
@@ -1494,7 +1736,15 @@ export class OperationsPageComponent implements OnInit {
     periodLabel: ['', Validators.required],
     staffUserId: ['', Validators.required],
     grossMinor: [15000000, Validators.required],
-    netMinor: [13500000, Validators.required],
+    netMinor: [''],
+  });
+
+  readonly bankStatementForm = this.fb.nonNullable.group({
+    reference: ['', Validators.required],
+    statementDate: [new Date().toISOString().slice(0, 10), Validators.required],
+    accountCode: ['1000', Validators.required],
+    openingBalanceMinor: [0, Validators.required],
+    closingBalanceMinor: [0, Validators.required],
   });
 
   readonly inventoryForm = this.fb.nonNullable.group({
@@ -1609,6 +1859,11 @@ export class OperationsPageComponent implements OnInit {
       this.http
         .get<PayrollRun[]>(`${API_BASE}/tenant/payroll/runs`, { params })
         .subscribe({ next: (rows) => this.payroll.set(rows) });
+    }
+    if (this.canViewBankRecon()) {
+      this.http
+        .get<BankStatementRow[]>(`${API_BASE}/tenant/accounting/bank-statements`, { params })
+        .subscribe({ next: (rows) => this.bankStatements.set(rows), error: () => this.bankStatements.set([]) });
     }
     if (this.auth.hasPermission('ops.inventory.view')) {
       this.http
@@ -1970,25 +2225,220 @@ export class OperationsPageComponent implements OnInit {
       });
   }
 
+  bankMatchedLineCount(detail: BankStatementDetail): number {
+    return detail.lines.filter((line) => line.matchedJournalEntryId).length;
+  }
+
+  closeFinancePanel() {
+    this.financePanel.set(null);
+    this.bankStatementDetail.set(null);
+    this.payslips.set([]);
+    this.matchJournalByLine.set({});
+  }
+
+  openBankImport() {
+    this.error.set('');
+    this.financePanel.set('bankImport');
+    this.bankLineDrafts.set([
+      { lineDate: new Date().toISOString().slice(0, 10), description: '', amountMinor: 0, externalRef: '' },
+    ]);
+  }
+
+  addBankLine() {
+    this.bankLineDrafts.update((rows) => [
+      ...rows,
+      { lineDate: new Date().toISOString().slice(0, 10), description: '', amountMinor: 0, externalRef: '' },
+    ]);
+  }
+
+  removeBankLine(index: number) {
+    this.bankLineDrafts.update((rows) => rows.filter((_, i) => i !== index));
+  }
+
+  updateBankLine(index: number, field: 'lineDate' | 'description' | 'amountMinor' | 'externalRef', value: string | number) {
+    this.bankLineDrafts.update((rows) =>
+      rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
+    );
+  }
+
+  createBankStatement() {
+    const branchId = this.branches.branchId();
+    if (!branchId || this.bankStatementForm.invalid) {
+      return;
+    }
+    const value = this.bankStatementForm.getRawValue();
+    const lines = this.bankLineDrafts().filter((line) => line.description.trim() && line.amountMinor !== 0);
+    if (!lines.length) {
+      this.error.set('Add at least one statement line with description and non-zero amount');
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/accounting/bank-statements`, {
+        branchId,
+        reference: value.reference,
+        statementDate: value.statementDate,
+        accountCode: value.accountCode,
+        openingBalanceMinor: Number(value.openingBalanceMinor),
+        closingBalanceMinor: Number(value.closingBalanceMinor),
+        currency: 'NGN',
+        lines: lines.map((line) => ({
+          lineDate: line.lineDate,
+          description: line.description,
+          amountMinor: Number(line.amountMinor),
+          externalRef: line.externalRef || undefined,
+        })),
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.closeFinancePanel();
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Bank statement import failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  openBankReconcile(statementId: string) {
+    this.error.set('');
+    this.busy.set(true);
+    this.http.get<BankStatementDetail>(`${API_BASE}/tenant/accounting/bank-statements/${statementId}`).subscribe({
+      next: (detail) => {
+        const matchedCount = detail.lines.filter((line) => line.matchedJournalEntryId).length;
+        this.bankStatementDetail.set({
+          ...detail,
+          lineCount: detail.lines.length,
+          matchedCount,
+        });
+        this.financePanel.set('bankReconcile');
+        this.matchJournalByLine.set({});
+        this.busy.set(false);
+      },
+      error: (err) => {
+        this.error.set(err?.error?.message ?? 'Could not load bank statement');
+        this.busy.set(false);
+      },
+    });
+  }
+
+  setMatchJournal(lineId: string, journalEntryId: string) {
+    this.matchJournalByLine.update((map) => ({ ...map, [lineId]: journalEntryId }));
+  }
+
+  matchBankLine(lineId: string) {
+    const journalEntryId = this.matchJournalByLine()[lineId];
+    if (!journalEntryId) {
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post<BankStatementDetail>(
+        `${API_BASE}/tenant/accounting/bank-statements/lines/${lineId}/match`,
+        { journalEntryId },
+      )
+      .subscribe({
+        next: (detail) => {
+          const matchedCount = detail.lines.filter((line) => line.matchedJournalEntryId).length;
+          this.bankStatementDetail.set({
+            ...detail,
+            lineCount: detail.lines.length,
+            matchedCount,
+          });
+          this.busy.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Match failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  completeBankStatement(statementId: string) {
+    this.busy.set(true);
+    this.http
+      .post<BankStatementDetail>(
+        `${API_BASE}/tenant/accounting/bank-statements/${statementId}/complete`,
+        {},
+      )
+      .subscribe({
+        next: (detail) => {
+          const matchedCount = detail.lines.filter((line) => line.matchedJournalEntryId).length;
+          this.bankStatementDetail.set({
+            ...detail,
+            lineCount: detail.lines.length,
+            matchedCount,
+          });
+          this.busy.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Reconciliation failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  openPayslips(runId: string) {
+    this.error.set('');
+    this.busy.set(true);
+    this.http.get<PayslipRow[]>(`${API_BASE}/tenant/payroll/runs/${runId}/payslips`).subscribe({
+      next: (rows) => {
+        this.payslips.set(rows);
+        this.financePanel.set('payslips');
+        this.busy.set(false);
+      },
+      error: (err) => {
+        this.error.set(err?.error?.message ?? 'Could not load payslips');
+        this.busy.set(false);
+      },
+    });
+  }
+
+  downloadPayslip(runId: string, itemId: string) {
+    this.busy.set(true);
+    this.http
+      .get(`${API_BASE}/tenant/payroll/runs/${runId}/payslips/${itemId}/pdf`, { responseType: 'blob' })
+      .subscribe({
+        next: (blob) => {
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = url;
+          anchor.download = `payslip-${itemId}.pdf`;
+          anchor.click();
+          URL.revokeObjectURL(url);
+          this.busy.set(false);
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Payslip download failed');
+          this.busy.set(false);
+        },
+      });
+  }
+
   createPayroll() {
     const branchId = this.branches.branchId();
     if (!branchId || this.payrollForm.invalid) {
       return;
     }
     const value = this.payrollForm.getRawValue();
+    const item: Record<string, unknown> = {
+      staffUserId: value.staffUserId,
+      grossMinor: Number(value.grossMinor),
+    };
+    if (value.netMinor !== '') {
+      item['netMinor'] = Number(value.netMinor);
+    }
     this.busy.set(true);
     this.http
       .post(`${API_BASE}/tenant/payroll/runs`, {
         branchId,
         periodLabel: value.periodLabel,
         currency: 'NGN',
-        items: [
-          {
-            staffUserId: value.staffUserId,
-            grossMinor: Number(value.grossMinor),
-            netMinor: Number(value.netMinor),
-          },
-        ],
+        items: [item],
       })
       .subscribe({
         next: () => {

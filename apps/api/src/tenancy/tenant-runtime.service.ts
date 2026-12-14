@@ -1,10 +1,11 @@
-import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import path from 'node:path';
 import type { DataSource } from 'typeorm';
 import { ControlDataSourceService } from '../control-plane/control-data-source.service';
-import { controlDbConfigFromEnv, createDataSource } from '../database/data-source.factory';
+import { createDataSource } from '../database/data-source.factory';
 import { runSqlMigrations } from '../database/sql-migration-runner';
-import { DevSecretStore } from '../secrets/dev-secret-store';
+import { SECRET_STORE, type SecretStore } from '../secrets/secret-store';
+import { resolveTenantMigratorConfig, tenantAppRoleHardenSql } from './tenant-db-roles';
 import { TenantConnectionRegistry } from './tenant-connection.registry';
 
 @Injectable()
@@ -14,7 +15,7 @@ export class TenantRuntimeService {
 
   constructor(
     private readonly controlDb: ControlDataSourceService,
-    private readonly secrets: DevSecretStore,
+    @Inject(SECRET_STORE) private readonly secrets: SecretStore,
     private readonly pools: TenantConnectionRegistry,
   ) {}
 
@@ -41,17 +42,21 @@ export class TenantRuntimeService {
     });
   }
 
+  /**
+   * SEC-B04: migrations run as the dedicated migrator identity, not the tenant app role
+   * and not (in production) the control-plane login used for landlord data.
+   */
   async ensureMigrations(tenantId: string): Promise<string[]> {
     if (this.migrated.has(tenantId)) {
       return [];
     }
     const registry = await this.getRegistry(tenantId);
-    const control = controlDbConfigFromEnv();
+    const migrator = resolveTenantMigratorConfig();
     const adminDs = createDataSource({
       host: registry.db_host,
       port: registry.db_port,
-      username: control.username,
-      password: control.password,
+      username: migrator.username,
+      password: migrator.password,
       database: registry.db_name,
     });
     await adminDs.initialize();
@@ -60,6 +65,17 @@ export class TenantRuntimeService {
       const applied = await runSqlMigrations(adminDs, migrationsDir);
       if (applied.length) {
         this.logger.log(`Tenant ${tenantId} migrations applied: ${applied.join(', ')}`);
+        for (const sql of tenantAppRoleHardenSql(registry.db_username)) {
+          try {
+            await adminDs.query(sql);
+          } catch (error) {
+            this.logger.warn(
+              `Tenant ${tenantId} role harden skipped: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
         const latest = applied[applied.length - 1]?.replace(/\.sql$/, '') ?? null;
         if (latest) {
           const ds = await this.controlDb.getDataSource();

@@ -22,6 +22,13 @@ interface RoleTemplate {
   id: string;
   code: string;
   name: string;
+  custom?: boolean;
+  permissionCodes?: string[];
+}
+
+interface PermissionCatalogRow {
+  code: string;
+  description: string | null;
 }
 
 interface StaffMember {
@@ -85,6 +92,28 @@ interface StaffReport {
   roleAssignmentCount: number;
   byEmploymentStatus: Record<string, number>;
   byBranch: Array<{ branchName: string; count: number }>;
+}
+
+interface HrVacancy {
+  id: string;
+  branchId: string | null;
+  branchName?: string | null;
+  title: string;
+  description?: string | null;
+  status: string;
+  applicationCount: number;
+  createdAt: string;
+}
+
+interface HrApplication {
+  id: string;
+  vacancyId: string;
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  notes?: string | null;
+  status: string;
+  createdAt: string;
 }
 
 @Component({
@@ -262,6 +291,18 @@ interface StaffReport {
         <p class="pw-banner" role="alert">{{ error() }}</p>
       }
 
+      @if (auth.hasPermission('hr.recruitment.view')) {
+        <nav class="pw-tabs" aria-label="Staff sections">
+          <button type="button" class="pw-tab" [class.is-active]="listSection() === 'directory'" (click)="listSection.set('directory')">
+            Directory
+          </button>
+          <button type="button" class="pw-tab" [class.is-active]="listSection() === 'recruitment'" (click)="openRecruitment()">
+            Recruitment
+          </button>
+        </nav>
+      }
+
+      @if (listSection() === 'directory') {
       <section class="pw-kpi-grid" aria-label="Staff summary">
         <article class="pw-kpi" data-tone="green">
             <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
@@ -383,21 +424,235 @@ interface StaffReport {
         }
       }
 
+      @if (auth.hasPermission('hr.roles.manage')) {
+        <section class="pw-form-panel" aria-label="Create custom role">
+          <div class="pw-form-panel-head">
+            <div>
+              <h2>Custom role</h2>
+              <p>AUTH-02 — grant only permissions you already hold. Authorization stays permission-based.</p>
+            </div>
+          </div>
+          <form class="pw-form" [formGroup]="customRoleForm" (ngSubmit)="saveCustomRole()">
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Name</span>
+                <input formControlName="name" placeholder="Branch registrar" />
+              </label>
+              <label class="pw-field">
+                <span>Code</span>
+                <input formControlName="code" placeholder="branch_registrar" />
+              </label>
+            </div>
+            <fieldset class="pw-perm-grid">
+              <legend>Permissions</legend>
+              @for (perm of permissionCatalog(); track perm.code) {
+                <label class="pw-check">
+                  <input
+                    type="checkbox"
+                    [checked]="customRolePermissions().includes(perm.code)"
+                    (change)="toggleCustomPermission(perm.code, $any($event.target).checked)"
+                  />
+                  <span>
+                    <strong>{{ perm.code }}</strong>
+                    @if (perm.description) {
+                      <em>{{ perm.description }}</em>
+                    }
+                  </span>
+                </label>
+              } @empty {
+                <p class="pw-muted">No permissions available to grant.</p>
+              }
+            </fieldset>
+            <div class="pw-form-actions">
+              <button
+                class="pw-button pw-button-primary"
+                type="submit"
+                [disabled]="customRoleForm.invalid || !customRolePermissions().length || busy()"
+              >
+                Create role
+              </button>
+            </div>
+          </form>
+        </section>
+      }
+
       @if (roles().length) {
         <section class="pw-table-section">
           <h2>Role catalogue</h2>
           <p>{{ roles().length }} templates, assignable with branch or institution scope</p>
           <div class="pw-table-wrap">
             <table class="pw-table">
-              <thead><tr><th>Role</th><th>Code</th></tr></thead>
+              <thead><tr><th>Role</th><th>Code</th><th>Kind</th></tr></thead>
               <tbody>
                 @for (role of roles(); track role.id) {
-                  <tr><td>{{ role.name }}</td><td>{{ role.code }}</td></tr>
+                  <tr>
+                    <td>{{ role.name }}</td>
+                    <td>{{ role.code }}</td>
+                    <td>
+                      <span class="pw-pill" [attr.data-tone]="role.custom ? 'positive' : null">
+                        {{ role.custom ? 'Custom' : 'Built-in' }}
+                      </span>
+                    </td>
+                  </tr>
                 }
               </tbody>
             </table>
           </div>
         </section>
+      }
+      }
+
+      @if (listSection() === 'recruitment') {
+        @if (auth.hasPermission('hr.recruitment.manage')) {
+          <section class="pw-form-panel" aria-label="Create vacancy">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Post vacancy</h2>
+                <p>Open a role for applications at a branch or institution-wide.</p>
+              </div>
+            </div>
+            <form class="pw-form" [formGroup]="vacancyForm" (ngSubmit)="saveVacancy()">
+              <div class="pw-form-grid">
+                <label class="pw-field pw-span-2">
+                  <span>Title</span>
+                  <input formControlName="title" />
+                </label>
+                <label class="pw-field">
+                  <span>Branch</span>
+                  <select formControlName="branchId">
+                    <option value="">Institution-wide</option>
+                    @for (branch of branches(); track branch.id) {
+                      <option [value]="branch.id">{{ branch.name }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field pw-span-2">
+                  <span>Description</span>
+                  <textarea formControlName="description" rows="3"></textarea>
+                </label>
+              </div>
+              <div class="pw-form-actions">
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="vacancyForm.invalid || busy()">
+                  Publish vacancy
+                </button>
+              </div>
+            </form>
+          </section>
+        }
+
+        <section class="pw-table-section">
+          <h2>Open vacancies</h2>
+          <div class="pw-table-wrap">
+            <table class="pw-table">
+              <thead><tr><th>Title</th><th>Branch</th><th>Status</th><th>Applications</th><th></th></tr></thead>
+              <tbody>
+                @for (vacancy of vacancies(); track vacancy.id) {
+                  <tr>
+                    <td>{{ vacancy.title }}</td>
+                    <td>{{ vacancy.branchName || 'Institution' }}</td>
+                    <td><span class="pw-pill">{{ vacancy.status }}</span></td>
+                    <td>{{ vacancy.applicationCount }}</td>
+                    <td>
+                      <button type="button" class="pw-button pw-button-secondary" (click)="selectVacancy(vacancy.id)">
+                        View applications
+                      </button>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="5" class="pw-table-empty">No vacancies yet.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        @if (selectedVacancyId()) {
+          <section class="pw-table-section">
+            <header class="pw-table-section-head">
+              <div>
+                <h2>Applications</h2>
+                <p>{{ applications().length }} applicants for this vacancy</p>
+              </div>
+            </header>
+            @if (auth.hasPermission('hr.recruitment.manage')) {
+              <section class="pw-form-panel" aria-label="Record application">
+                <div class="pw-form-panel-head">
+                  <div><h2>Record application</h2><p>Add a candidate received offline or by email.</p></div>
+                </div>
+                <form class="pw-form" [formGroup]="applicationForm" (ngSubmit)="saveApplication()">
+                  <div class="pw-form-grid">
+                    <label class="pw-field"><span>Full name</span><input formControlName="fullName" /></label>
+                    <label class="pw-field"><span>Email</span><input type="email" formControlName="email" /></label>
+                    <label class="pw-field"><span>Phone</span><input formControlName="phone" /></label>
+                    <label class="pw-field pw-span-2"><span>Notes</span><textarea formControlName="notes" rows="2"></textarea></label>
+                  </div>
+                  <div class="pw-form-actions">
+                    <button class="pw-button pw-button-primary" type="submit" [disabled]="applicationForm.invalid || busy()">
+                      Add application
+                    </button>
+                  </div>
+                </form>
+              </section>
+            }
+            <div class="pw-table-wrap">
+              <table class="pw-table">
+                <thead><tr><th>Name</th><th>Email</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  @for (app of applications(); track app.id) {
+                    <tr>
+                      <td>{{ app.fullName }}</td>
+                      <td>{{ app.email }}</td>
+                      <td><span class="pw-pill" [attr.data-tone]="app.status === 'hired' ? 'positive' : null">{{ app.status }}</span></td>
+                      <td>
+                        @if (auth.hasPermission('hr.recruitment.manage') && app.status !== 'hired') {
+                          <button type="button" class="pw-button pw-button-primary" (click)="openHire(app)">
+                            Hire
+                          </button>
+                        }
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="4" class="pw-table-empty">No applications for this vacancy.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          @if (hireTarget(); as target) {
+            <section class="pw-form-panel" aria-label="Hire applicant">
+              <div class="pw-form-panel-head">
+                <div>
+                  <h2>Hire {{ target.fullName }}</h2>
+                  <p>Creates a staff account and marks the application hired.</p>
+                </div>
+                <button type="button" class="pw-button pw-button-secondary" (click)="hireTarget.set(null)">Close</button>
+              </div>
+              <form class="pw-form" [formGroup]="hireForm" (ngSubmit)="hireApplication()">
+                <div class="pw-form-grid">
+                  <label class="pw-field">
+                    <span>Temporary password</span>
+                    <input type="password" formControlName="password" autocomplete="new-password" />
+                  </label>
+                  <label class="pw-field">
+                    <span>Home branch</span>
+                    <select formControlName="homeBranchId">
+                      <option value="">Use vacancy branch</option>
+                      @for (branch of branches(); track branch.id) {
+                        <option [value]="branch.id">{{ branch.name }}</option>
+                      }
+                    </select>
+                  </label>
+                </div>
+                <div class="pw-form-actions">
+                  <button class="pw-button pw-button-primary" type="submit" [disabled]="hireForm.invalid || busy()">
+                    Confirm hire
+                  </button>
+                </div>
+              </form>
+            </section>
+          }
+        }
       }
     } @else if (modal() === 'create' || modal() === 'edit') {
       <pw-page-header
@@ -635,6 +890,35 @@ interface StaffReport {
       height: 16px;
       accent-color: var(--pw-accent);
     }
+    .pw-perm-grid {
+      border: 0;
+      margin: 1rem 0 0;
+      padding: 0;
+      display: grid;
+      gap: 0.55rem;
+      max-height: 16rem;
+      overflow: auto;
+    }
+    .pw-perm-grid legend {
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+    }
+    .pw-perm-grid .pw-check {
+      align-items: flex-start;
+    }
+    .pw-perm-grid .pw-check span {
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+    }
+    .pw-perm-grid em {
+      font-style: normal;
+      color: var(--pw-muted, #667);
+      font-size: 0.85em;
+    }
+    .pw-muted {
+      color: var(--pw-muted, #667);
+    }
   `,
 })
 export class StaffPageComponent implements OnInit {
@@ -645,6 +929,8 @@ export class StaffPageComponent implements OnInit {
 
   readonly branches = signal<BranchSummary[]>([]);
   readonly roles = signal<RoleTemplate[]>([]);
+  readonly permissionCatalog = signal<PermissionCatalogRow[]>([]);
+  readonly customRolePermissions = signal<string[]>([]);
   readonly staff = signal<StaffMember[]>([]);
   readonly assignments = signal<StaffRoleAssignment[]>([]);
   readonly selectedStaffId = signal<string | null>(null);
@@ -658,6 +944,11 @@ export class StaffPageComponent implements OnInit {
   readonly disabilityOptions = DISABILITY_OPTIONS;
   readonly today = new Date().toISOString().slice(0, 10);
   readonly detailTab = signal<'overview' | 'roles'>('overview');
+  readonly listSection = signal<'directory' | 'recruitment'>('directory');
+  readonly vacancies = signal<HrVacancy[]>([]);
+  readonly selectedVacancyId = signal<string | null>(null);
+  readonly applications = signal<HrApplication[]>([]);
+  readonly hireTarget = signal<HrApplication | null>(null);
   readonly query = signal('');
   readonly branchFilter = signal('all');
   readonly statusFilter = signal('all');
@@ -741,8 +1032,157 @@ export class StaffPageComponent implements OnInit {
     reason: ['', [Validators.required, Validators.minLength(2)]],
   });
 
+  readonly vacancyForm = this.fb.nonNullable.group({
+    title: ['', [Validators.required, Validators.minLength(2)]],
+    branchId: [''],
+    description: [''],
+  });
+
+  readonly applicationForm = this.fb.nonNullable.group({
+    fullName: ['', [Validators.required, Validators.minLength(2)]],
+    email: ['', [Validators.required, Validators.email]],
+    phone: [''],
+    notes: [''],
+  });
+
+  readonly hireForm = this.fb.nonNullable.group({
+    password: ['', [Validators.required, Validators.minLength(8)]],
+    homeBranchId: [''],
+  });
+
+  readonly customRoleForm = this.fb.nonNullable.group({
+    name: ['', [Validators.required, Validators.minLength(2)]],
+    code: [
+      '',
+      [Validators.required, Validators.minLength(2), Validators.pattern(/^[a-z][a-z0-9_]*$/)],
+    ],
+  });
+
   ngOnInit() {
+    this.customRoleForm.controls.name.valueChanges.subscribe((name) => {
+      const codeCtrl = this.customRoleForm.controls.code;
+      if (!codeCtrl.dirty) {
+        const code = slugifyCode(name).replace(/-/g, '_').replace(/^[^a-z]+/, 'r_');
+        codeCtrl.setValue(code, { emitEvent: false });
+      }
+    });
     this.reload();
+  }
+
+  openRecruitment() {
+    this.listSection.set('recruitment');
+    this.loadVacancies();
+  }
+
+  loadVacancies() {
+    if (!this.auth.hasPermission('hr.recruitment.view')) {
+      return;
+    }
+    this.http.get<HrVacancy[]>(`${API_BASE}/tenant/hr/vacancies`).subscribe({
+      next: (rows) => this.vacancies.set(rows),
+      error: (err) => this.error.set(err?.error?.message ?? 'Failed to load vacancies'),
+    });
+  }
+
+  selectVacancy(vacancyId: string) {
+    this.selectedVacancyId.set(vacancyId);
+    this.hireTarget.set(null);
+    this.http
+      .get<HrApplication[]>(`${API_BASE}/tenant/hr/vacancies/${vacancyId}/applications`)
+      .subscribe({
+        next: (rows) => this.applications.set(rows),
+        error: (err) => this.error.set(err?.error?.message ?? 'Failed to load applications'),
+      });
+  }
+
+  saveVacancy() {
+    if (this.vacancyForm.invalid) {
+      return;
+    }
+    const raw = this.vacancyForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/hr/vacancies`, {
+        title: raw.title.trim(),
+        description: raw.description.trim() || undefined,
+        branchId: raw.branchId || null,
+      })
+      .subscribe({
+        next: () => {
+          this.vacancyForm.reset({ title: '', branchId: '', description: '' });
+          this.loadVacancies();
+          this.busy.set(false);
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Could not create vacancy');
+        },
+      });
+  }
+
+  saveApplication() {
+    const vacancyId = this.selectedVacancyId();
+    if (!vacancyId || this.applicationForm.invalid) {
+      return;
+    }
+    const raw = this.applicationForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/hr/applications`, {
+        vacancyId,
+        fullName: raw.fullName.trim(),
+        email: raw.email.trim(),
+        phone: raw.phone.trim() || undefined,
+        notes: raw.notes.trim() || undefined,
+      })
+      .subscribe({
+        next: () => {
+          this.applicationForm.reset({ fullName: '', email: '', phone: '', notes: '' });
+          this.selectVacancy(vacancyId);
+          this.loadVacancies();
+          this.busy.set(false);
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Could not add application');
+        },
+      });
+  }
+
+  openHire(application: HrApplication) {
+    this.hireTarget.set(application);
+    this.hireForm.reset({ password: '', homeBranchId: '' });
+  }
+
+  hireApplication() {
+    const target = this.hireTarget();
+    if (!target || this.hireForm.invalid) {
+      return;
+    }
+    const raw = this.hireForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/hr/applications/hire`, {
+        applicationId: target.id,
+        password: raw.password,
+        homeBranchId: raw.homeBranchId || null,
+      })
+      .subscribe({
+        next: () => {
+          this.hireTarget.set(null);
+          const vacancyId = this.selectedVacancyId();
+          if (vacancyId) {
+            this.selectVacancy(vacancyId);
+          }
+          this.loadVacancies();
+          this.reload();
+          this.busy.set(false);
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Hire failed');
+        },
+      });
   }
 
   openModal(kind: 'create' | 'assign') {
@@ -878,12 +1318,56 @@ export class StaffPageComponent implements OnInit {
         error: (err) => this.error.set(err?.error?.message ?? 'Failed to load staff'),
       });
     }
+    if (this.auth.hasPermission('hr.roles.manage')) {
+      this.http.get<PermissionCatalogRow[]>(`${API_BASE}/tenant/hr/permissions`).subscribe({
+        next: (rows) => this.permissionCatalog.set(rows),
+        error: () => undefined,
+      });
+    }
     if (this.auth.hasPermission('hr.reports.export')) {
       this.http.get<StaffReport>(`${API_BASE}/tenant/hr/reports/staff`).subscribe({
         next: (rows) => this.report.set(rows),
         error: () => undefined,
       });
     }
+  }
+
+  toggleCustomPermission(code: string, checked: boolean) {
+    const current = this.customRolePermissions();
+    if (checked) {
+      if (!current.includes(code)) {
+        this.customRolePermissions.set([...current, code]);
+      }
+      return;
+    }
+    this.customRolePermissions.set(current.filter((item) => item !== code));
+  }
+
+  saveCustomRole() {
+    if (this.customRoleForm.invalid || !this.customRolePermissions().length) {
+      return;
+    }
+    const raw = this.customRoleForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post<RoleTemplate>(`${API_BASE}/tenant/hr/roles`, {
+        name: raw.name.trim(),
+        code: raw.code.trim(),
+        permissionCodes: this.customRolePermissions(),
+      })
+      .subscribe({
+        next: (role) => {
+          this.roles.set([...this.roles().filter((row) => row.id !== role.id), role]);
+          this.customRoleForm.reset({ name: '', code: '' });
+          this.customRoleForm.controls.code.markAsPristine();
+          this.customRolePermissions.set([]);
+          this.busy.set(false);
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Failed to create custom role');
+          this.busy.set(false);
+        },
+      });
   }
 
   save() {

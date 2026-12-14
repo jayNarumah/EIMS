@@ -17,10 +17,25 @@ export function webAuthnOrigins(): string[] {
     .filter(Boolean);
 }
 
+function isLocalDevOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin);
+    const host = url.hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.plentywise.local')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function resolveWebAuthnOrigin(requestOrigin?: string | string[]): string {
   const allowed = webAuthnOrigins();
   const origin = Array.isArray(requestOrigin) ? requestOrigin[0] : requestOrigin;
-  if (origin && allowed.includes(origin)) {
+  if (origin && (allowed.includes(origin) || isLocalDevOrigin(origin))) {
     return origin;
   }
   if (!allowed.length) {

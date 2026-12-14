@@ -21,11 +21,14 @@ import type {
   CreateFeePaymentGroupRequest,
   CreateFeeStructureRequest,
   CreateGeofenceZoneRequest,
+  CreateBankStatementRequest,
   CreateJournalEntryRequest,
   CreatePayrollRunRequest,
+  MatchBankStatementLineRequest,
   CreateProcurementRequest,
   LoanLibraryItemRequest,
   RecordAttendanceEventRequest,
+  RecordFieldVisitRequest,
   RecordFeePaymentRequest,
   RecordInventoryMovementRequest,
   SelfAttendanceRequest,
@@ -41,7 +44,9 @@ import type {
 import { PolicyFeatureKeys } from '@plentywise/contracts';
 import { TenantAuditService } from '../audit/tenant-audit.service';
 import { EntitlementService } from '../entitlements/entitlement.service';
+import { TenantBrandingService } from '../settings/tenant-branding.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
+import { payslipToPdf, type PayslipSnapshot } from './payslip-pdf';
 
 @Injectable()
 export class OperationsService {
@@ -49,6 +54,7 @@ export class OperationsService {
     private readonly tenantRuntime: TenantRuntimeService,
     private readonly entitlements: EntitlementService,
     private readonly audit: TenantAuditService,
+    private readonly tenantBranding: TenantBrandingService,
   ) {}
 
   async recordAttendance(
@@ -971,6 +977,316 @@ export class OperationsService {
     };
   }
 
+  async listBankStatements(tenantId: string, grants: GrantTuple[], branchId?: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.accounting');
+    const scope = this.listScope(grants, PermissionKeys.ACCOUNTING_BANK_RECON_VIEW, branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      throw new ForbiddenException('Branch access denied');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`s.branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (branchId) {
+      params.push(branchId);
+      where.push(`s.branch_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT s.id, s.branch_id, s.account_code, s.statement_date::text, s.reference,
+             s.opening_balance_minor, s.closing_balance_minor, s.currency, s.status,
+             s.reconciled_at, s.created_at,
+             COALESCE((SELECT COUNT(*) FROM gl_bank_statement_lines l WHERE l.statement_id = s.id), 0)::int AS line_count,
+             COALESCE((SELECT COUNT(*) FROM gl_bank_statement_lines l WHERE l.statement_id = s.id AND l.matched_journal_entry_id IS NOT NULL), 0)::int AS matched_count
+      FROM gl_bank_statements s
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY s.statement_date DESC, s.created_at DESC
+      LIMIT 100
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      branchId: row.branch_id,
+      accountCode: row.account_code,
+      statementDate: String(row.statement_date).slice(0, 10),
+      reference: row.reference,
+      openingBalanceMinor: Number(row.opening_balance_minor),
+      closingBalanceMinor: Number(row.closing_balance_minor),
+      currency: row.currency,
+      status: row.status,
+      lineCount: Number(row.line_count),
+      matchedCount: Number(row.matched_count),
+      reconciledAt: row.reconciled_at ? new Date(row.reconciled_at as Date).toISOString() : null,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
+  async getBankStatement(tenantId: string, grants: GrantTuple[], statementId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.accounting');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const statements = await ds.query(
+      `
+      SELECT id, branch_id, account_code, statement_date::text, reference,
+             opening_balance_minor, closing_balance_minor, currency, status, reconciled_at, created_at
+      FROM gl_bank_statements WHERE id = $1
+      `,
+      [statementId],
+    );
+    if (!statements.length) {
+      throw new NotFoundException('Bank statement not found');
+    }
+    this.assertBranch(
+      grants,
+      PermissionKeys.ACCOUNTING_BANK_RECON_VIEW,
+      String(statements[0].branch_id),
+    );
+    const lines = await ds.query(
+      `
+      SELECT id, line_date::text, description, amount_minor, external_ref,
+             matched_journal_entry_id, matched_at
+      FROM gl_bank_statement_lines
+      WHERE statement_id = $1
+      ORDER BY line_date ASC, created_at ASC
+      `,
+      [statementId],
+    );
+    const s = statements[0];
+    return {
+      id: s.id,
+      branchId: s.branch_id,
+      accountCode: s.account_code,
+      statementDate: String(s.statement_date).slice(0, 10),
+      reference: s.reference,
+      openingBalanceMinor: Number(s.opening_balance_minor),
+      closingBalanceMinor: Number(s.closing_balance_minor),
+      currency: s.currency,
+      status: s.status,
+      reconciledAt: s.reconciled_at ? new Date(s.reconciled_at as Date).toISOString() : null,
+      createdAt: new Date(s.created_at as Date).toISOString(),
+      lines: lines.map((row: Record<string, unknown>) => ({
+        id: row.id,
+        lineDate: String(row.line_date).slice(0, 10),
+        description: row.description,
+        amountMinor: Number(row.amount_minor),
+        externalRef: row.external_ref,
+        matchedJournalEntryId: row.matched_journal_entry_id,
+        matchedAt: row.matched_at ? new Date(row.matched_at as Date).toISOString() : null,
+      })),
+    };
+  }
+
+  async createBankStatement(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: CreateBankStatementRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.accounting');
+    this.assertBranch(grants, PermissionKeys.ACCOUNTING_BANK_RECON_MANAGE, input.branchId);
+    const lineSum = input.lines.reduce((sum, line) => sum + line.amountMinor, 0);
+    const expected = input.closingBalanceMinor - input.openingBalanceMinor;
+    if (lineSum !== expected) {
+      throw new BadRequestException(
+        `Statement lines must sum to closing − opening (${expected} minor units)`,
+      );
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const statements = await ds.query(
+      `
+      INSERT INTO gl_bank_statements (
+        branch_id, account_code, statement_date, reference,
+        opening_balance_minor, closing_balance_minor, currency, created_by
+      )
+      VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8)
+      RETURNING id
+      `,
+      [
+        input.branchId,
+        input.accountCode,
+        input.statementDate,
+        input.reference,
+        input.openingBalanceMinor,
+        input.closingBalanceMinor,
+        input.currency,
+        actorId,
+      ],
+    );
+    const statementId = String(statements[0].id);
+    for (const line of input.lines) {
+      await ds.query(
+        `
+        INSERT INTO gl_bank_statement_lines (
+          statement_id, line_date, description, amount_minor, external_ref
+        )
+        VALUES ($1, $2::date, $3, $4, $5)
+        `,
+        [statementId, line.lineDate, line.description, line.amountMinor, line.externalRef ?? null],
+      );
+    }
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'accounting.bank_recon.create',
+      resource: `bank_statement:${statementId}`,
+      payload: { branchId: input.branchId, reference: input.reference, lines: input.lines.length },
+    });
+    return this.getBankStatement(tenantId, grants, statementId);
+  }
+
+  async matchBankStatementLine(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    lineId: string,
+    input: MatchBankStatementLineRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.accounting');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const lines = await ds.query(
+      `
+      SELECT l.id, l.statement_id, l.amount_minor, l.matched_journal_entry_id, s.branch_id, s.status
+      FROM gl_bank_statement_lines l
+      INNER JOIN gl_bank_statements s ON s.id = l.statement_id
+      WHERE l.id = $1
+      `,
+      [lineId],
+    );
+    if (!lines.length) {
+      throw new NotFoundException('Statement line not found');
+    }
+    const line = lines[0];
+    this.assertBranch(
+      grants,
+      PermissionKeys.ACCOUNTING_BANK_RECON_MANAGE,
+      String(line.branch_id),
+    );
+    if (line.status !== 'open') {
+      throw new BadRequestException('Only open statements can be matched');
+    }
+    if (line.matched_journal_entry_id) {
+      throw new BadRequestException('Line is already matched');
+    }
+    const journals = await ds.query(
+      `
+      SELECT e.id, e.branch_id,
+             COALESCE(SUM(l.debit_minor), 0) - COALESCE(SUM(l.credit_minor), 0) AS net_minor
+      FROM gl_journal_entries e
+      LEFT JOIN gl_journal_lines l ON l.entry_id = e.id
+      WHERE e.id = $1
+      GROUP BY e.id
+      `,
+      [input.journalEntryId],
+    );
+    if (!journals.length) {
+      throw new NotFoundException('Journal entry not found');
+    }
+    if (String(journals[0].branch_id) !== String(line.branch_id)) {
+      throw new ForbiddenException('Journal entry must belong to the same branch');
+    }
+    const amount = Number(line.amount_minor);
+    const net = Number(journals[0].net_minor);
+    if (Math.abs(net) !== Math.abs(amount)) {
+      throw new BadRequestException('Journal net amount must equal statement line amount');
+    }
+    await ds.query(
+      `
+      UPDATE gl_bank_statement_lines
+      SET matched_journal_entry_id = $2, matched_at = NOW(), matched_by = $3
+      WHERE id = $1
+      `,
+      [lineId, input.journalEntryId, actorId],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'accounting.bank_recon.match',
+      resource: `bank_statement_line:${lineId}`,
+      payload: { journalEntryId: input.journalEntryId },
+    });
+    return this.getBankStatement(tenantId, grants, String(line.statement_id));
+  }
+
+  async completeBankStatement(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    statementId: string,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.accounting');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const statements = await ds.query(
+      `SELECT id, branch_id, status FROM gl_bank_statements WHERE id = $1`,
+      [statementId],
+    );
+    if (!statements.length) {
+      throw new NotFoundException('Bank statement not found');
+    }
+    this.assertBranch(
+      grants,
+      PermissionKeys.ACCOUNTING_BANK_RECON_MANAGE,
+      String(statements[0].branch_id),
+    );
+    if (statements[0].status !== 'open') {
+      throw new BadRequestException('Only open statements can be reconciled');
+    }
+    const unmatched = await ds.query(
+      `
+      SELECT COUNT(*)::int AS c
+      FROM gl_bank_statement_lines
+      WHERE statement_id = $1 AND matched_journal_entry_id IS NULL
+      `,
+      [statementId],
+    );
+    if (Number(unmatched[0].c) > 0) {
+      throw new BadRequestException('All statement lines must be matched before reconcile');
+    }
+    await ds.query(
+      `
+      UPDATE gl_bank_statements
+      SET status = 'reconciled', reconciled_at = NOW()
+      WHERE id = $1
+      `,
+      [statementId],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'accounting.bank_recon.complete',
+      resource: `bank_statement:${statementId}`,
+      payload: {},
+    });
+    return this.getBankStatement(tenantId, grants, statementId);
+  }
+
+  private async resolvePayrollTax(tenantId: string): Promise<{ enabled: boolean; rateBps: number; footer: string }> {
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT key, value_json
+      FROM settings
+      WHERE scope_type = 'tenant' AND is_active
+        AND key IN ('payroll.tax.enabled', 'payroll.tax.rate_bps', 'payroll.payslip.footer')
+      `,
+    );
+    const map = new Map<string, unknown>(
+      rows.map((row: { key: string; value_json: unknown }) => [row.key, row.value_json]),
+    );
+    const enabledRaw = map.get('payroll.tax.enabled');
+    const enabled = enabledRaw === true || enabledRaw === 'true';
+    const rateRaw = map.get('payroll.tax.rate_bps');
+    const rateBps = Number(rateRaw ?? 750);
+    const footerRaw = map.get('payroll.payslip.footer');
+    const footer =
+      typeof footerRaw === 'string'
+        ? footerRaw.replace(/^"|"$/g, '')
+        : 'This payslip is generated by the school payroll module.';
+    return { enabled, rateBps: Number.isFinite(rateBps) ? rateBps : 750, footer };
+  }
+
   async createPayrollRun(
     tenantId: string,
     actorId: string,
@@ -979,12 +1295,18 @@ export class OperationsService {
   ) {
     await this.entitlements.assertModuleEnabled(tenantId, 'modules.payroll');
     this.assertBranch(grants, PermissionKeys.PAYROLL_RUNS_MANAGE, input.branchId);
-    const gross = input.items.reduce((sum, item) => sum + item.grossMinor, 0);
-    const net = input.items.reduce((sum, item) => sum + item.netMinor, 0);
+    const taxPolicy = await this.resolvePayrollTax(tenantId);
     const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const computed: Array<{
+      staffUserId: string;
+      staffName: string;
+      grossMinor: number;
+      taxMinor: number;
+      netMinor: number;
+    }> = [];
     for (const item of input.items) {
       const staff = await ds.query(
-        `SELECT id, home_branch_id FROM staff_users WHERE id = $1`,
+        `SELECT id, home_branch_id, display_name FROM staff_users WHERE id = $1`,
         [item.staffUserId],
       );
       if (!staff.length) {
@@ -993,7 +1315,27 @@ export class OperationsService {
       if (staff[0].home_branch_id && String(staff[0].home_branch_id) !== input.branchId) {
         throw new ForbiddenException('Payroll item staff must belong to run branch');
       }
+      const grossMinor = item.grossMinor;
+      const taxMinor =
+        item.taxMinor != null
+          ? item.taxMinor
+          : taxPolicy.enabled
+            ? Math.floor((grossMinor * taxPolicy.rateBps) / 10_000)
+            : 0;
+      const netMinor = item.netMinor != null ? item.netMinor : Math.max(grossMinor - taxMinor, 0);
+      if (netMinor > grossMinor) {
+        throw new BadRequestException('Net pay cannot exceed gross');
+      }
+      computed.push({
+        staffUserId: item.staffUserId,
+        staffName: String(staff[0].display_name ?? 'Staff'),
+        grossMinor,
+        taxMinor,
+        netMinor,
+      });
     }
+    const gross = computed.reduce((sum, item) => sum + item.grossMinor, 0);
+    const net = computed.reduce((sum, item) => sum + item.netMinor, 0);
     const runs = await ds.query(
       `
       INSERT INTO payroll_runs (
@@ -1004,13 +1346,29 @@ export class OperationsService {
       `,
       [input.branchId, input.periodLabel, gross, net, input.currency],
     );
-    for (const item of input.items) {
+    for (const item of computed) {
+      const payslip = {
+        staffName: item.staffName,
+        periodLabel: input.periodLabel,
+        grossMinor: item.grossMinor,
+        taxMinor: item.taxMinor,
+        netMinor: item.netMinor,
+        currency: input.currency,
+        footer: taxPolicy.footer,
+      };
       await ds.query(
         `
-        INSERT INTO payroll_items (run_id, staff_user_id, gross_minor, net_minor)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO payroll_items (run_id, staff_user_id, gross_minor, net_minor, tax_minor, payslip_json)
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb)
         `,
-        [runs[0].id, item.staffUserId, item.grossMinor, item.netMinor],
+        [
+          runs[0].id,
+          item.staffUserId,
+          item.grossMinor,
+          item.netMinor,
+          item.taxMinor,
+          JSON.stringify(payslip),
+        ],
       );
     }
     await this.audit.record({
@@ -1028,8 +1386,102 @@ export class OperationsService {
       totalGrossMinor: Number(runs[0].total_gross_minor),
       totalNetMinor: Number(runs[0].total_net_minor),
       currency: runs[0].currency,
-      itemCount: input.items.length,
+      itemCount: computed.length,
     };
+  }
+
+  async listPayslips(tenantId: string, grants: GrantTuple[], runId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.payroll');
+    if (!hasPermissionGrant(grants, PermissionKeys.PAYROLL_PAYSLIPS_VIEW)) {
+      throw new ForbiddenException('Payslip view permission required');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const runs = await ds.query(`SELECT id, branch_id, period_label, currency FROM payroll_runs WHERE id = $1`, [
+      runId,
+    ]);
+    if (!runs.length) {
+      throw new NotFoundException('Payroll run not found');
+    }
+    this.assertBranch(grants, PermissionKeys.PAYROLL_PAYSLIPS_VIEW, String(runs[0].branch_id));
+    const rows = await ds.query(
+      `
+      SELECT i.id, i.staff_user_id, i.gross_minor, i.net_minor, i.tax_minor, i.payslip_json,
+             s.display_name
+      FROM payroll_items i
+      INNER JOIN staff_users s ON s.id = i.staff_user_id
+      WHERE i.run_id = $1
+      ORDER BY s.display_name ASC
+      `,
+      [runId],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      runId,
+      staffUserId: row.staff_user_id,
+      staffName: row.display_name,
+      periodLabel: runs[0].period_label,
+      currency: runs[0].currency,
+      grossMinor: Number(row.gross_minor),
+      taxMinor: Number(row.tax_minor ?? 0),
+      netMinor: Number(row.net_minor),
+      payslip: row.payslip_json,
+    }));
+  }
+
+  async getPayslipPdf(
+    tenantId: string,
+    grants: GrantTuple[],
+    runId: string,
+    itemId: string,
+    host: string,
+    slug: string,
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.payroll');
+    if (!hasPermissionGrant(grants, PermissionKeys.PAYROLL_PAYSLIPS_VIEW)) {
+      throw new ForbiddenException('Payslip view permission required');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const runs = await ds.query(
+      `SELECT id, branch_id, period_label, currency FROM payroll_runs WHERE id = $1`,
+      [runId],
+    );
+    if (!runs.length) {
+      throw new NotFoundException('Payroll run not found');
+    }
+    this.assertBranch(grants, PermissionKeys.PAYROLL_PAYSLIPS_VIEW, String(runs[0].branch_id));
+    const items = await ds.query(
+      `
+      SELECT i.id, i.gross_minor, i.net_minor, i.tax_minor, i.payslip_json, s.display_name
+      FROM payroll_items i
+      INNER JOIN staff_users s ON s.id = i.staff_user_id
+      WHERE i.run_id = $1 AND i.id = $2
+      `,
+      [runId, itemId],
+    );
+    if (!items.length) {
+      throw new NotFoundException('Payslip not found');
+    }
+    const row = items[0] as Record<string, unknown>;
+    const stored = row.payslip_json as Partial<PayslipSnapshot> | null;
+    const snapshot: PayslipSnapshot = {
+      staffName: String(stored?.staffName ?? row.display_name ?? 'Staff'),
+      periodLabel: String(stored?.periodLabel ?? runs[0].period_label),
+      grossMinor: Number(stored?.grossMinor ?? row.gross_minor),
+      taxMinor: Number(stored?.taxMinor ?? row.tax_minor ?? 0),
+      netMinor: Number(stored?.netMinor ?? row.net_minor),
+      currency: String(stored?.currency ?? runs[0].currency ?? 'NGN'),
+      footer: typeof stored?.footer === 'string' ? stored.footer : undefined,
+    };
+    let branding = null;
+    try {
+      branding = await this.tenantBranding.getPublicBranding(tenantId, host, slug);
+    } catch {
+      branding = null;
+    }
+    const buffer = await payslipToPdf(snapshot, branding);
+    const safeStaff = snapshot.staffName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const filename = `payslip-${snapshot.periodLabel}-${safeStaff || 'staff'}.pdf`;
+    return { buffer, filename };
   }
 
   /** INV-12: maker-checker — approver must hold payroll.runs.approve and must not be the creator. */
@@ -2502,6 +2954,126 @@ export class OperationsService {
       active: Boolean(row.active),
       totalAmountMinor: mappedItems.reduce((sum, item) => sum + item.amountMinor, 0),
       items: mappedItems,
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    };
+  }
+
+  /** FLD-01/02: inspector field visits with INV-08 geofence revalidation on sync. */
+  async listFieldInspectionVisits(
+    tenantId: string,
+    grants: GrantTuple[],
+    branchId?: string,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (!hasPermissionGrant(grants, PermissionKeys.FIELD_VISITS_VIEW)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    const accessible = resolveAccessibleScopeIds(grants, PermissionKeys.FIELD_VISITS_VIEW, 'branch');
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (branchId) {
+      if (accessible !== 'all' && !accessible.includes(branchId)) {
+        throw new ForbiddenException('Branch access denied');
+      }
+      params.push(branchId);
+      where.push(`branch_id = $${params.length}`);
+    } else if (accessible !== 'all') {
+      params.push(accessible);
+      where.push(`branch_id = ANY($${params.length}::uuid[])`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT id, branch_id, visited_on::text, inspector_name, score_percent, notes,
+             latitude, longitude, within_geofence, offline_synced, created_at
+      FROM field_inspection_visits
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY visited_on DESC, created_at DESC
+      LIMIT 200
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: String(row.id),
+      branchId: String(row.branch_id),
+      visitedOn: String(row.visited_on).slice(0, 10),
+      inspectorName: String(row.inspector_name),
+      scorePercent: row.score_percent == null ? null : Number(row.score_percent),
+      notes: row.notes ? String(row.notes) : null,
+      latitude: row.latitude == null ? null : Number(row.latitude),
+      longitude: row.longitude == null ? null : Number(row.longitude),
+      withinGeofence: row.within_geofence == null ? null : Boolean(row.within_geofence),
+      offlineSynced: Boolean(row.offline_synced),
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
+  async recordFieldInspectionVisit(
+    tenantId: string,
+    actorId: string,
+    grants: GrantTuple[],
+    input: RecordFieldVisitRequest,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
+    if (!hasPermissionGrant(grants, PermissionKeys.FIELD_VISITS_MANAGE)) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    if (!grantAllows(grants, PermissionKeys.FIELD_VISITS_MANAGE, 'branch', input.branchId)) {
+      throw new ForbiddenException('Branch access denied');
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const withinGeofence = await this.evaluateGeofence(
+      ds,
+      input.branchId,
+      input.latitude,
+      input.longitude,
+    );
+    if (withinGeofence === false) {
+      throw new ForbiddenException('Visit location is outside configured geofence');
+    }
+    const rows = await ds.query(
+      `
+      INSERT INTO field_inspection_visits (
+        branch_id, visited_on, inspector_name, score_percent, notes,
+        latitude, longitude, within_geofence, offline_synced, created_by
+      )
+      VALUES ($1, COALESCE($2::date, CURRENT_DATE), $3, $4, $5, $6, $7, $8, $9, $10)
+      RETURNING id, branch_id, visited_on::text, inspector_name, score_percent, notes,
+                latitude, longitude, within_geofence, offline_synced, created_at
+      `,
+      [
+        input.branchId,
+        input.visitedOn ?? null,
+        input.inspectorName,
+        input.scorePercent ?? null,
+        input.notes ?? null,
+        input.latitude ?? null,
+        input.longitude ?? null,
+        withinGeofence,
+        Boolean(input.offlineSynced),
+        actorId,
+      ],
+    );
+    await this.audit.record({
+      tenantId,
+      actorId,
+      action: 'field.visit.record',
+      resource: `field_visit:${rows[0].id}`,
+      scope: `branch:${input.branchId}`,
+      payload: { offlineSynced: Boolean(input.offlineSynced), withinGeofence },
+    });
+    const row = rows[0] as Record<string, unknown>;
+    return {
+      id: String(row.id),
+      branchId: String(row.branch_id),
+      visitedOn: String(row.visited_on).slice(0, 10),
+      inspectorName: String(row.inspector_name),
+      scorePercent: row.score_percent == null ? null : Number(row.score_percent),
+      notes: row.notes ? String(row.notes) : null,
+      latitude: row.latitude == null ? null : Number(row.latitude),
+      longitude: row.longitude == null ? null : Number(row.longitude),
+      withinGeofence: row.within_geofence == null ? null : Boolean(row.within_geofence),
+      offlineSynced: Boolean(row.offline_synced),
       createdAt: new Date(row.created_at as Date).toISOString(),
     };
   }

@@ -54,7 +54,7 @@ export class DevDemoSeedService implements OnModuleInit {
     await this.linkOversightScopes(tenant.id);
     await this.seedTenant(tenant.id);
     this.logger.log(
-      `Demo ready: school host ${DEMO_TENANT.primaryHostname}; admin@${DEMO_TENANT.slug}.school.local (tenant bootstrap password)`,
+      `Demo ready: open http://${DEMO_TENANT.slug}.localhost:4301 (host ${DEMO_TENANT.primaryHostname}); admin@${DEMO_TENANT.slug}.school.local (tenant bootstrap password)`,
     );
   }
 
@@ -195,6 +195,14 @@ export class DevDemoSeedService implements OnModuleInit {
     }
 
     const created = await this.provisioning.createTenant({
+      adminEmail: `admin@${DEMO_TENANT.slug}.school.local`,
+      adminDisplayName: 'School Administrator',
+      adminPassword:
+        process.env.TENANT_BOOTSTRAP_PASSWORD ||
+        process.env.PLATFORM_BOOTSTRAP_PASSWORD ||
+        'ChangeMeNow!',
+      jurisdictionCode: DEMO_TENANT.jurisdictionCode,
+      city: 'Gusau',
       slug: DEMO_TENANT.slug,
       displayName: DEMO_TENANT.displayName,
       planCode: DEMO_TENANT.planCode,

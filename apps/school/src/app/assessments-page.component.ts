@@ -293,7 +293,7 @@ interface ReportCard {
         <div class="pw-filters">
           <label class="pw-field">
             <span>Period</span>
-            <select [value]="scorePeriodId()" (change)="scorePeriodId.set(($any($event.target)).value); loadScoreGrid()">
+            <select [value]="scorePeriodId()" (change)="onScorePeriodChange($any($event.target).value)">
               <option value="">Optional period</option>
               @for (row of periods(); track row.id) {
                 <option [value]="row.id">{{ row.name }}</option>
@@ -323,12 +323,15 @@ interface ReportCard {
         @if (scoreScheme(); as scheme) {
           <p class="pw-hint">Using scheme <strong>{{ scheme.name }}</strong> — enter CA/Exam or total.</p>
         }
+        @if (scorePeriodClosed()) {
+          <p class="pw-banner" role="status">This result period is closed. Score entry is locked.</p>
+        }
 
         <div class="pw-score-toolbar">
-          <button type="button" class="pw-button pw-button-secondary" [disabled]="busy()" (click)="saveScores()">
+          <button type="button" class="pw-button pw-button-secondary" [disabled]="busy() || scorePeriodClosed()" (click)="saveScores()">
             Save drafts
           </button>
-          <button type="button" class="pw-button pw-button-secondary" [disabled]="busy()" (click)="submitSelected()">
+          <button type="button" class="pw-button pw-button-secondary" [disabled]="busy() || scorePeriodClosed()" (click)="submitSelected()">
             Submit selected
           </button>
           @if (auth.hasPermission('exams.results.approve')) {
@@ -408,13 +411,54 @@ interface ReportCard {
     }
 
     @if (tab() === 'results') {
+      @if (periods().length && auth.hasPermission('exams.report_cards.view')) {
+        <section class="pw-table-section">
+          <header class="pw-table-section-head">
+            <div>
+              <h2>Result periods</h2>
+              <p>Close a period to stop score entry, then publish when results are ready for families.</p>
+            </div>
+          </header>
+          <div class="pw-table-wrap">
+            <table class="pw-table">
+              <thead><tr><th>Period</th><th>Code</th><th>Status</th><th></th></tr></thead>
+              <tbody>
+                @for (row of periods(); track row.id) {
+                  <tr>
+                    <td>{{ row.name }}</td>
+                    <td>{{ row.code }}</td>
+                    <td><span class="pw-pill" [attr.data-tone]="row.status === 'published' ? 'positive' : row.status === 'closed' ? 'warning' : null">{{ row.status || 'open' }}</span></td>
+                    <td>
+                      @if (auth.hasPermission('exams.report_cards.manage')) {
+                        <div class="pw-cell-actions">
+                          @if ((row.status || 'open') === 'open') {
+                            <button type="button" class="pw-button pw-button-secondary" [disabled]="busy()" (click)="closePeriod(row.id)">
+                              Close
+                            </button>
+                          }
+                          @if (row.status === 'closed') {
+                            <button type="button" class="pw-button pw-button-primary" [disabled]="busy()" (click)="publishPeriod(row.id)">
+                              Publish
+                            </button>
+                          }
+                        </div>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      }
+
       <div class="pw-filters">
         <label class="pw-field">
           <span>Result period</span>
           <select [value]="resultPeriodId()" (change)="resultPeriodId.set(($any($event.target)).value); loadCards()">
             <option value="">Select period</option>
             @for (row of periods(); track row.id) {
-              <option [value]="row.id">{{ row.name }}</option>
+              <option [value]="row.id">{{ row.name }} ({{ row.status || 'open' }})</option>
             }
           </select>
         </label>
@@ -711,7 +755,8 @@ export class AssessmentsPageComponent implements OnInit {
   readonly roster = signal<RosterStudent[]>([]);
   readonly selectedClassId = signal('');
   readonly schemes = signal<AssessmentScheme[]>([]);
-  readonly periods = signal<Array<NamedRow & { schemeId?: string | null }>>([]);
+  readonly periods = signal<Array<NamedRow & { schemeId?: string | null; status?: string }>>([]);
+  readonly scorePeriodClosed = signal(false);
   readonly papers = signal<Array<NamedRow & { title: string; totalMarks: number }>>([]);
   readonly scorePeriodId = signal('');
   readonly scoreClassId = signal('');
@@ -1230,9 +1275,12 @@ export class AssessmentsPageComponent implements OnInit {
   private async loadPeriods() {
     const branchId = this.branches.branchId() ?? undefined;
     const rows = await firstValueFrom(
-      this.http.get<Array<NamedRow & { schemeId?: string | null }>>(`${API_BASE}/tenant/exams/periods`, {
-        params: branchId ? { branchId } : {},
-      }),
+      this.http.get<Array<NamedRow & { schemeId?: string | null; status?: string }>>(
+        `${API_BASE}/tenant/exams/periods`,
+        {
+          params: branchId ? { branchId } : {},
+        },
+      ),
     );
     this.periods.set(rows);
     if (!this.resultPeriodId() && rows[0]) {
@@ -1240,6 +1288,66 @@ export class AssessmentsPageComponent implements OnInit {
     }
     if (!this.scorePeriodId() && rows[0]) {
       this.scorePeriodId.set(rows[0].id);
+    }
+    this.updateScorePeriodClosed();
+  }
+
+  onScorePeriodChange(periodId: string) {
+    this.scorePeriodId.set(periodId);
+    this.updateScorePeriodClosed();
+    void this.loadScoreGrid();
+  }
+
+  private updateScorePeriodClosed() {
+    const periodId = this.scorePeriodId();
+    if (!periodId) {
+      this.scorePeriodClosed.set(false);
+      return;
+    }
+    const period = this.periods().find((row) => row.id === periodId);
+    this.scorePeriodClosed.set(period ? (period.status ?? 'open') !== 'open' : false);
+  }
+
+  async closePeriod(periodId: string) {
+    const ok = await this.confirm.ask({
+      title: 'Close result period?',
+      message: 'Teachers will not be able to enter or change scores for this period.',
+      confirmLabel: 'Close period',
+    });
+    if (!ok) return;
+    this.busy.set(true);
+    try {
+      await firstValueFrom(
+        this.http.post(`${API_BASE}/tenant/exams/periods/${periodId}/status`, { status: 'closed' }),
+      );
+      this.notice.set('Period closed.');
+      await this.loadPeriods();
+      await this.loadScoreGrid();
+    } catch (error) {
+      this.error.set(this.readError(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async publishPeriod(periodId: string) {
+    const ok = await this.confirm.ask({
+      title: 'Publish result period?',
+      message: 'Published periods are ready for report cards and family visibility workflows.',
+      confirmLabel: 'Publish',
+    });
+    if (!ok) return;
+    this.busy.set(true);
+    try {
+      await firstValueFrom(
+        this.http.post(`${API_BASE}/tenant/exams/periods/${periodId}/status`, { status: 'published' }),
+      );
+      this.notice.set('Period published.');
+      await this.loadPeriods();
+    } catch (error) {
+      this.error.set(this.readError(error));
+    } finally {
+      this.busy.set(false);
     }
   }
 
@@ -1267,6 +1375,7 @@ export class AssessmentsPageComponent implements OnInit {
       const result = await firstValueFrom(
         this.http.get<{
           scheme: AssessmentScheme;
+          periodStatus?: string | null;
           students: ScoreStudent[];
         }>(`${API_BASE}/tenant/exams/score-entry`, {
           params: {
@@ -1277,6 +1386,11 @@ export class AssessmentsPageComponent implements OnInit {
         }),
       );
       this.scoreScheme.set(result.scheme);
+      if (result.periodStatus) {
+        this.scorePeriodClosed.set(result.periodStatus !== 'open');
+      } else {
+        this.updateScorePeriodClosed();
+      }
       this.scoreStudents.set(
         result.students.map((row) => ({
           ...row,

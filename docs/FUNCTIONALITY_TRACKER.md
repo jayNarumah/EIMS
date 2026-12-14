@@ -28,7 +28,7 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 |--------|--------|-------------|--------|----|----|----|------|------|--------------|---------------------|--------------------|
 | Platform auth | AUTH-01 | Login, logout, session, `/me` | done | done | done | done | done | partial | INV-02 | 401 without session; bootstrap admin | Add HTTP auth e2e suite |
 | Platform passkeys | AUTH-05 | WebAuthn register/login | done | done | done | done | done | partial | AUTH-01 | Register from Settings; login on landlord | Multi-node challenge store later |
-| Platform RBAC | INV-03 / AUTH-02 | Permission guards on platform APIs | partial | done | partial | done | done | partial | AUTH-01 | Deny by default; no role-name checks | Custom role editor; deeper scope hierarchy later |
+| Platform RBAC | INV-03 / AUTH-02 | Permission guards on platform APIs | done | done | done | done | done | partial | AUTH-01 | Deny by default; custom roles via `hr.roles.manage` (subset of actor grants); school Staff UI | Deeper scope hierarchy later |
 | Tenant lifecycle | LAND-01 | Suspend / restore / archive | done | done | done | done | done | done | AUTH-02 | Status transitions audited; school_type on provision/update | Reactivation of archived TBD |
 | Support impersonation | LAND-SUP | Impersonate tenant staff | done | done | done | done | done | done | AUTH-02 | Audited 30m staff session + school banner | Reason required |
 | Domains | LAND-02 | Subdomain + custom domains + SSL | done | done | done | done | done | done | AUTH-02 | Auto subdomain; DNS TXT; set primary; openssl/acme SSL issue | ACME needs public DNS |
@@ -38,14 +38,16 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | Staff auth | AUTH-03 | School staff login/session/RBAC | done | done | done | done | done | partial | INV-02 | Tenant host + grants | — |
 | Staff passkeys | AUTH-06 | WebAuthn register/login | done | done | done | done | done | partial | AUTH-03 | Register from Settings; login on school | Requires localhost RP ID locally |
 | Branches | INV-04 / ORG-01 | Multi-branch create/list + limit | partial | done | done | done | done | partial | LAND-03 | Create/list with plan limit; grant-scoped list | Broader record domains next |
-| Navigation | NAV-01 | Permission-aware menus | partial | missing | partial | n/a | partial | missing | AUTH-02 | Menus from grants | Family section nav; grant-driven menu generator later |
+| Navigation | NAV-01 | Permission-aware menus | partial | n/a | done | n/a | done | partial | AUTH-02 | School/family/landlord shells from `nav-catalog` + grants/predicates | — |
 | Portals shell | INV-06 | Platform/school/family portals | done | n/a | done | n/a | done | partial | AUTH-01 | Platform hosts gov/NGO at `/gov` `/ngo`; school + family separate | — |
 | Audit logging | AUDIT-01 | Write platform audit events | partial | done | done | done | done | partial | AUTH-01 | Platform + tenant audit write/read; landlord Audit page | Tenant audit UI polish |
 | Worker jobs | WORK-01 | Async provisioning retries | partial | done | n/a | done | n/a | partial | P01 | Worker polls + API retry-due | SSL/mail jobs later |
-| Platform MFA | AUTH-04b | Platform MFA policy/enforcement | not_started | missing | missing | n/a | missing | missing | AUTH-04 | Platform actors enroll; policy gated | Passkeys exist; MFA policy incomplete |
-| Settings inheritance UI | SET-01b | Branch→user inheritance designer | not_started | partial | missing | done | partial | missing | SET-01 | Resolve chain visible/editable | API resolve exists |
-| SSL/mail jobs | WORK-01b | Worker SSL issue/renew + branded mail | not_started | missing | n/a | n/a | n/a | missing | WORK-01 | Non-blocking jobs | — |
-| Secret vault | SEC-VAULT | Production vault for tenant DB secrets | not_started | missing | n/a | n/a | n/a | missing | P01 | Replace AES-GCM file store | Dev file store only |
+| Platform MFA | AUTH-04b | Platform MFA policy/enforcement | done | done | done | done | done | done | AUTH-04 | Platform actors enroll; policy gated; Nest HTTP login/MFA e2e | Live multi-node challenge store later |
+| Settings inheritance UI | SET-01b | Branch→user inheritance designer | partial | done | done | done | done | partial | SET-01 | Resolve chain tenant→branch→section→class→programme→user (UUID) | Deeper designer polish later |
+| SSL/mail jobs | WORK-01b | Worker SSL issue/renew + branded mail | partial | done | n/a | done | n/a | partial | WORK-01 | Worker polls SSL renew + mail flush via shared secret | Broader ACME polish |
+| Secret vault | SEC-VAULT | Production vault for tenant DB secrets | done | done | n/a | n/a | n/a | partial | P01 | `SECRET_VAULT_BACKEND` file/env/kms; AWS Secrets Manager adapter; boot refuses file + default key outside dev | Live AWS account verify later |
+| Security bridges | SEC-B01..B18 | Trust-boundary remediations | done | done | done | done | done | partial | SEC-VAULT | Paystack/boot gates, MFA encrypt+QR, passkey+MFA, Redis rate limits, webhook index, impersonation exchange, CBT branch/deadline, oversight fee rates, signed media; B04 + KMS vault | Live KMS/HSM account verify |
+| Tenant DB roles | SEC-B04 | Least-privilege app role + migrator | done | done | n/a | done | n/a | done | SEC-VAULT | `TENANT_MIGRATOR_*`; runtime uses per-tenant role; harden SQL after migrate; prod boot refuses file vault + shared migrator | — |
 
 ## Phase 3 — Organization, academics, people
 
@@ -57,8 +59,8 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | Staff / HR | HR-01 | Staff directory + scoped roles | partial | done | done | done | done | done | AUTH-03 | Profile+disability on create/update; reports include gender/category/disability; multi-role assign | Recruitment/exit workflows |
 | Student transfers | STU-02 | Branch/class/session transfers | done | done | done | done | done | done | STU-01 | Audited; branch isolation on both campuses | — |
 | Dual-programme identity | STU-03 | Secular + optional Islamiyyah enrolments | done | done | done | done | done | partial | STU-01 / ISL-01 | Unique per session+programme; Islamiyyah gated | HTTP e2e later |
-| HR recruitment | HR-02 | Vacancy → offer → staff record | partial | done | missing | done | done | missing | HR-01 | API hire path; staff UI still directory-first | Vacancy UI later |
-| HR exit | HR-03 | Offboarding; access revoked | done | done | done | done | done | missing | HR-01 | Sessions revoked; roles ended; history kept | Isolation spec later |
+| HR recruitment | HR-02 | Vacancy → offer → staff record | done | done | done | done | done | done | HR-01 | Staff recruitment tab + branch isolation specs | — |
+| HR exit | HR-03 | Offboarding; access revoked | done | done | done | done | done | done | HR-01 | Sessions revoked; roles ended; history kept; `hr.exit.isolation.spec` | — |
 
 ## Phase 4+ (tracked for planning)
 
@@ -75,11 +77,11 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | Payroll | PAY-01 | partial | Maker-checker + live Paystack transfers; tax/payslips later |
 | Ops modules | OPS-01 | done for shipped | Inventory + transport vehicles/routes/assignments list (V024); campus OPS-02..06 on Campus |
 | Family/Student portals | FAM-01 | partial | Fees/attendance/exams/report cards/assignments/CBT/transport/notices; deeper student portal later |
-| Communications | COM-01 | partial | Branded email (SMTP); SMS/WhatsApp/push fail honestly until adapters exist |
+| Communications | COM-01 | partial | Branded email (SMTP); Twilio/Meta/FCM adapters when env creds complete |
 | Government | GOV-01 | done | Platform `/gov` dashboard + cascade child-agency create + `/gov/reports` generate builder; school-type rollup |
 | NGO | NGO-01 | done | Platform `/ngo` dashboard + `/ngo/reports`; programme catalog |
 | Education intelligence | INT-01 | partial | Privacy-preserving aggregates; deeper intelligence later |
-| Reporting engine | RPT-01 | partial | Catalog/run/schedule/CSV + PDF (pdfkit); Excel later |
+| Reporting engine | RPT-01 | partial | Catalog/run/schedule/CSV + PDF + Excel (SpreadsheetML) |
 | Offline sync | OFF-01 | done | IndexedDB + sync; finance rejected; attendance applied with geofence (INV-10/08) |
 | Staff MFA / rate limit | AUTH-04 | partial | Staff TOTP; Redis-backed login rate limit when REDIS_HOST set; platform MFA later |
 | Landlord analytics | LAND-RPT | done | Tenant overview + provisioning health; charts/export in landlord UI |
@@ -87,13 +89,13 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | Audit UI | AUDIT-01 | done | Platform + tenant audit read APIs; landlord + school Audit pages |
 | Deploy containers | DEP-01 | done | API/worker/web Dockerfiles; compose hooks commented for optional use |
 | Dev demo seed | DEV-SEED | done | Opt-in `SEED_DEMO_DATA` Gusau Model school + Zamfara oversight orgs; refused in production |
-| Islamiyyah RTL/depth | ISL-02 | not_started | RTL UI + memorization history when module on |
-| Exam moderation | EXAM-02 | partial | Score submit→approve/reject + report-card approve with maker≠approver; period close/publish polish later |
-| CBT offline packages | CBT-02 | not_started | Package + sync; INV-09 |
-| Virtual class | LMS-02 | not_started | Entitlement gated; no placeholder |
-| Bank reconciliation | ACC-02 | not_started | Match statements to journals |
-| Tax / payslips | PAY-02 | not_started | Tenant-branded payslip; tax settings |
-| Student self-service | FAM-01b | not_started | Deeper student flows in family portal only |
+| Islamiyyah RTL/depth | ISL-02 | partial | RTL on school hifz section + family hifz history API; broader RTL polish open |
+| Exam moderation | EXAM-02 | partial | Period close/publish API + assessments UI; score entry blocked when period closed |
+| CBT offline packages | CBT-02 | partial | Package create/list + sync without correct answers (INV-09); Learning offline tab |
+| Virtual class | LMS-02 | partial | Virtual sessions API + Learning tab; settings `modules.lms.virtual_class.enabled` for manage |
+| Bank reconciliation | ACC-02 | done | Match statements to journals; school finance UI |
+| Tax / payslips | PAY-02 | done | Tax from settings; payslip_json + PDF download |
+| Student self-service | FAM-01b | partial | Student home KPIs: admission no., open fees, transport, attendance |
 | Hostel | OPS-02 | done | Rooms + allocation; Campus page; capacity enforced |
 | Clinic | OPS-03 | done | School-scoped visits; not in oversight APIs |
 | Library | OPS-04 | done | Catalogue + loans; copies enforced |
@@ -102,49 +104,49 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | SMS | COM-02 | done | Adapter fails honestly without live provider |
 | WhatsApp | COM-03 | done | Adapter fails honestly without live provider |
 | Push | COM-04 | done | Adapter fails honestly without live provider |
-| Excel reports | RPT-02 | not_started | Same authz/scope as interactive APIs |
-| EMIS adapters | INTG-01 | not_started | Configurable; no assumed approval |
-| Auth HTTP e2e | AUTH-E2E | not_started | Login/session/MFA/passkey against API |
+| Excel reports | RPT-02 | partial | SpreadsheetML export wired; same export permissions as CSV/PDF |
+| EMIS adapters | INTG-01 | done | Settings-gated aggregate export; honest 503 when disabled; no pupil PII |
+| Auth HTTP e2e | AUTH-E2E | done | Smoke + Nest HTTP login/MFA suite (`auth-http.e2e.spec.ts`) |
 
 ## Horizon B — Phase 11 jurisdiction platform
 
 | Module | Req ID | Status | Notes |
 |--------|--------|--------|-------|
 | Jurisdiction tree | GEO-01 | partial | Typed `agency_kind` + cascade create (FMO→SMO→UBEC→SUBEB→LGEA); Zamfara remains reference seed; multi-state product still open |
-| Multi-state trees | GEO-02 | not_started | Second state + Zamfara isolation |
-| Unknown jurisdiction deny | GEO-03 | not_started | INV-13 |
-| Maps/labels from data | GEO-04 | partial | INV-17: public `/platform/public/branding`; login/workspace from orgs; map title from state org. LGA geometry still Zamfara seed. |
-| Federal descendant aggregates | GEO-05 | not_started | No cross-tree leakage |
-| Jurisdiction branding | GEO-06 | not_started | Titles, chips, login lists from records |
+| Multi-state trees | GEO-02 | partial | Kaduna MoE→KADSUBEB→LGEA seed in demo-fixture; isolation via jurisdiction filter |
+| Unknown jurisdiction deny | GEO-03 | partial | Oversight report jurisdiction filter validated against actor org tree |
+| Maps/labels from data | GEO-04 | partial | INV-17: public branding; login/workspace from orgs; Kaduna silhouette anchors + Zamfara LGA geometry seed. Full multi-state LGA polygons later. |
+| Federal descendant aggregates | GEO-05 | done | Recursive membership trees; empty when no membership; geo05 spec |
+| Jurisdiction branding | GEO-06 | done | Public branding from orgs; `?jurisdiction=` + PLATFORM_DEFAULT_JURISDICTION |
 
 ## Horizon B — Phase 12 education intelligence
 
 | Module | Req ID | Status | Notes |
 |--------|--------|--------|-------|
 | Aggregate cores | INT-01 | partial | Privacy-preserving rollups shipped; packs later |
-| UBE/UBEC packs | INT-02 | not_started | Enrolment/gender/disability/staff category aggregates |
-| At-risk signals | INT-03 | not_started | Attendance+fees+results; oversight sees rates only (INV-18) |
-| NGO vs attendance | INT-04 | not_started | Never school GL amounts |
-| LGA/type compare | INT-05 | not_started | Privacy-preserving exports |
-| Oversight PII tests | INT-06 | not_started | Names/IDs absent from gov/NGO exports |
+| UBE/UBEC packs | INT-02 | partial | `government.ube.enrolment` report + gender/disability metrics |
+| At-risk signals | INT-03 | partial | `government.at-risk-rates` school-rate proxy |
+| NGO vs attendance | INT-04 | partial | `ngo.programme.vs-attendance` composite |
+| LGA/type compare | INT-05 | partial | `government.lga-compare` jurisdiction group-by |
+| Oversight PII tests | INT-06 | partial | `reporting.oversight-pii.spec.ts` CSV/PDF column guard |
 
 ## Horizon B — Phase 13 school-type policy packs
 
 | Module | Req ID | Status | Notes |
 |--------|--------|--------|-------|
 | Policy packs | TYP-01 | done | Packs hide hostel/clinic/website/Islamiyyah/payroll by school type; APIs + school nav gated; Settings can opt back in |
-| TVET/non-formal structure | TYP-02 | partial | `academics.tvet.enabled` pack flag; enrol `tvet`/`non-formal` gated; no hardcoded class names |
+| TVET/non-formal structure | TYP-02 | partial | TVET section starters on Academics when `academics.tvet.enabled`; dynamic labels only |
 | Pack inheritance | TYP-03 | done | Provision + school-type change upsert pack settings only; history tables untouched |
 
 ## Horizon B — Phase 14 field + family depth
 
 | Module | Req ID | Status | Notes |
 |--------|--------|--------|-------|
-| Inspector visits | FLD-01 | not_started | LGEA/SUBEB; jurisdiction scoped |
-| Visit geofence/offline | FLD-02 | not_started | Same re-validation as attendance |
-| Family admissions | FAM-02 | not_started | Application into school admissions |
+| Inspector visits | FLD-01 | partial | `field_inspection_visits` API + Campus Field tab |
+| Visit geofence/offline | FLD-02 | partial | Geofence on record; `offlineSynced` accepted after server re-check |
+| Family admissions | FAM-02 | partial | Family submit/list; school review → `admission_applications` |
 | Family transport | FAM-03 | done | `GET /family/children/:id/transport` + Family Transport tab vs OPS assignments |
-| Multi-school parent | FAM-04 | not_started | Platform identity + per-tenant grants; INV-01 |
+| Multi-school parent | FAM-04 | done | Register/login/link/list schools; proves tenant family password; INV-01 DBs stay separate |
 
 ## External blockers
 
@@ -253,3 +255,15 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | 2026-12-14 | Oversight immediate-child manage: create only under your agency; update/deactivate + officer accounts only for immediate children (`POST …/officers`, enable/disable). Reporting still aggregates full subtree. |
 | 2026-12-14 | FAM-03 family transport: child route/pickup read API + Family Transport tab; school ops assignment list; Campus forms inline (no modals). |
 | 2026-12-14 | Modal/form polish: shared `pw-modal-content` / footer / context / section styles; oversight create + officers; school fees + attendance forms; fixed ops transport section markup. |
+| 2026-12-14 | Modal a11y/position: focus trap + restore, stacked Escape, scroll-lock without shift, safe-area + mobile sheet, `dvh` height, alertdialog confirm + describedBy. |
+| 2026-12-14 | Modal access fix: nested overflow/flex was collapsing body to 0 height; body now content-sized with max-height scroll; z-index above preloader. |
+| 2026-12-14 | Tenant host DX: default `{slug}.localhost` subdomains; school/family auto-bind browser host; CORS/WebAuthn allow `*.localhost` + verified custom domains; impersonation opens subdomain URL. |
+| 2026-12-14 | Form sheets: `pw-modal` defaults to scrollable in-viewport panel (no clipped body); confirms keep `variant="dialog"`. |
+| 2026-12-14 | Professional onboarding: school provision collects contact + admin login; State MoE/LGEA/UBEC/SUBEB create includes admin credentials; NGO programme onboard API+UI (platform manage). |
+| 2026-12-14 | State/LGA dropdowns on State MoE, LGEA, NGO, school onboard (exclude existing SMO/LGEA); FME Nigeria map vs state maps (Zamfara detailed; others silhouette). |
+| 2026-12-14 | Oversight dashboard actorScope: FMO rolls up by state + Nigeria map; state agencies by LGA; unified Onboard labels (no separate Create). |
+| 2026-12-14 | Horizon B slice: FAM-02 admissions, FAM-01b student home, FLD field visits, ISL-02 RTL/hifz, GEO-02 Kaduna seed + GEO-03 filter deny, INT-02..06 packs + INT-06 PII spec, TYP-02 TVET sections, SET-01b inheritance panel, FAM-04 identity schema + 501 link stub (V029/V017). |
+| 2026-12-14 | SEC-B01..B18 remediations: Paystack/boot + control-DB gates; MFA envelope encrypt + QR-only enroll; passkey UV + MFA step-up; Redis fail-closed rate limits; webhook tenant via reference index; impersonation one-time exchange; CBT branch/deadline; oversight fee rates; signed public media; worker boot assert. |
+| 2026-12-14 | Sprint: SEC-B04 migrator + DML-only app role + prod vault gate; AUTH-E2E rate-limit/invalid-password; HR-02 isolation specs; NAV-01 school nav-catalog; SET-01b multi-scope chain; GEO-05/06 jurisdiction branding; FAM-04 register/login/link/list; INTG-01 EMIS aggregates (V030). External KMS + Nest HTTP e2e still open. |
+| 2026-12-14 | NAV-01 family + landlord nav catalogs; HR-03 `exitStaff` branch isolation spec; SET-01b user scope in inheritance + update modal. |
+| 2026-12-14 | Close-out: KMS Secrets Manager vault (`SECRET_VAULT_BACKEND=kms`); AUTH-E2E Nest HTTP; AUTH-02 custom roles (V031 + Staff UI); SET user in resolve priority; GEO-04 Kaduna anchors; ISL hifz RTL label polish. |

@@ -27,6 +27,7 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
   const createdDbNames: string[] = [];
 
   beforeAll(async () => {
+    process.env['TENANT_BASE_DOMAIN'] = 'school.plentywise.local';
     process.env['SECRET_STORE_DIR'] = secretDir;
     controlDb = new ControlDataSourceService();
     const { RedisService } = await import('../redis/redis.service');
@@ -77,11 +78,17 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
       slug: `alpha-${suffix}`,
       displayName: 'Alpha School',
       planCode: 'starter',
+      adminEmail: `admin@alpha-${suffix}.school.local`,
+      adminDisplayName: 'Alpha Admin',
+      adminPassword: 'ChangeMeNow!',
     });
     const b = await provisioning.createTenant({
       slug: `beta-${suffix}`,
       displayName: 'Beta School',
       planCode: 'starter',
+      adminEmail: `admin@beta-${suffix}.school.local`,
+      adminDisplayName: 'Beta Admin',
+      adminPassword: 'ChangeMeNow!',
     });
 
     expect(a.status).toBe('active');

@@ -2,12 +2,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { isDevRuntime } from '../common/secure-compare';
+import type { SecretStore } from './secret-store';
 
 /**
  * Local vault adapter for Phase 0/1. Secrets are encrypted at rest under infra/secrets.
  * Replace with a real vault before production.
  */
-export class DevSecretStore {
+export class DevSecretStore implements SecretStore {
   constructor(
     private readonly rootDir = process.env.SECRET_STORE_DIR ?? path.resolve(process.cwd(), '../../infra/secrets'),
     private readonly masterKey = DevSecretStore.resolveMasterKey(),
@@ -22,7 +23,7 @@ export class DevSecretStore {
       return configured ?? 'plentywise-dev-only-key';
     }
     throw new Error(
-      'SECRET_STORE_KEY must be set to a non-default value outside development (set ALLOW_DEV_SECRET_STORE=true only for local use)',
+      'SECRET_STORE_KEY must be set to a non-default value outside development/test',
     );
   }
 

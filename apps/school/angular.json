@@ -58,6 +58,11 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
+          "options": {
+            "host": "0.0.0.0",
+            "port": 4301,
+            "allowedHosts": [".localhost", "localhost"]
+          },
           "configurations": {
             "production": {
               "buildTarget": "school:build:production"

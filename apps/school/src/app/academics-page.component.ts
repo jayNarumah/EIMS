@@ -5,6 +5,7 @@ import { IconComponent, ModalComponent, PageHeaderComponent } from '@plentywise/
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
 import { BranchContextService } from './branch-context.service';
+import { InstitutionProfileService } from './institution-profile.service';
 import { slugifyCode } from './form-helpers';
 
 interface BranchSummary {
@@ -47,6 +48,11 @@ const SECTION_STARTERS: ReadonlyArray<{ code: string; name: string; sortOrder: n
   { code: 'primary', name: 'Primary', sortOrder: 20 },
   { code: 'jss', name: 'Junior Secondary (JSS)', sortOrder: 30 },
   { code: 'ss', name: 'Senior Secondary (SS)', sortOrder: 40 },
+];
+
+const TVET_SECTION_STARTERS: ReadonlyArray<{ code: string; name: string; sortOrder: number }> = [
+  { code: 'tvet-workshop', name: 'TVET workshop', sortOrder: 50 },
+  { code: 'non-formal', name: 'Non-formal programme', sortOrder: 60 },
 ];
 
 interface SubjectSummary {
@@ -726,6 +732,7 @@ export class AcademicsPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly fb = inject(FormBuilder);
   readonly auth = inject(AuthService);
+  readonly institution = inject(InstitutionProfileService);
   private readonly branchContext = inject(BranchContextService);
 
   readonly branches = signal<BranchSummary[]>([]);
@@ -780,7 +787,10 @@ export class AcademicsPageComponent implements OnInit {
         }
         return false;
       });
-    return SECTION_STARTERS.filter((starter) => !covered(starter));
+    const starters = this.institution.tvet()
+      ? [...SECTION_STARTERS, ...TVET_SECTION_STARTERS]
+      : [...SECTION_STARTERS];
+    return starters.filter((starter) => !covered(starter));
   });
 
   readonly filteredClasses = computed(() => {

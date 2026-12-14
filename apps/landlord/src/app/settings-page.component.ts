@@ -116,6 +116,35 @@ interface SettingValue {
 
         <section class="pw-panel">
           <header class="pw-panel-head">
+            <h2>Platform MFA</h2>
+            <p>Enroll TOTP for your platform account (required when auth.mfa.required is enabled).</p>
+          </header>
+          <form class="pw-form" [formGroup]="mfaForm" (ngSubmit)="confirmMfa()">
+            <div class="pw-inset">
+              <label class="pw-field">
+                <span>TOTP code</span>
+                <input formControlName="code" inputmode="numeric" autocomplete="one-time-code" />
+              </label>
+            </div>
+            @if (mfaQrDataUrl()) {
+              <div class="pw-inset" style="text-align:center">
+                <img [src]="mfaQrDataUrl()!" alt="Scan with authenticator app" width="200" height="200" />
+                <p class="pw-muted">Scan this QR, then enter a TOTP code to confirm.</p>
+              </div>
+            }
+            <div class="pw-panel-actions">
+              <button class="pw-button pw-button-secondary" type="button" (click)="enrollMfa()" [disabled]="saving()">
+                Enroll
+              </button>
+              <button class="pw-button pw-button-primary" type="submit" [disabled]="mfaForm.invalid || saving()">
+                Confirm
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section class="pw-panel">
+          <header class="pw-panel-head">
             <h2>Passkeys</h2>
             <p>Register a device passkey for passwordless landlord sign-in.</p>
           </header>
@@ -209,6 +238,11 @@ export class SettingsPageComponent implements OnInit {
     valueJson: ['"support@plentywise.local"', Validators.required],
   });
 
+  readonly mfaForm = this.fb.group({
+    code: ['', [Validators.required, Validators.pattern(/^\d{6}$/)]],
+  });
+  readonly mfaQrDataUrl = signal<string | null>(null);
+
   ngOnInit() {
     this.reload();
     this.reloadPasskeys();
@@ -276,6 +310,39 @@ export class SettingsPageComponent implements OnInit {
         this.error.set(err?.error?.message ?? 'Failed to remove passkey');
       },
     });
+  }
+
+  enrollMfa() {
+    this.saving.set(true);
+    this.http.post<{ otpauthUrl: string; qrDataUrl: string }>(`${API_BASE}/platform/auth/mfa/enroll`, {}).subscribe({
+      next: (result) => {
+        this.mfaQrDataUrl.set(result.qrDataUrl);
+        this.saving.set(false);
+      },
+      error: (err) => {
+        this.saving.set(false);
+        this.error.set(err?.error?.message ?? 'MFA enroll failed');
+      },
+    });
+  }
+
+  confirmMfa() {
+    if (this.mfaForm.invalid) {
+      return;
+    }
+    this.saving.set(true);
+    this.http
+      .post(`${API_BASE}/platform/auth/mfa/confirm`, { code: this.mfaForm.value.code })
+      .subscribe({
+        next: () => {
+          this.saving.set(false);
+          this.mfaQrDataUrl.set(null);
+        },
+        error: (err) => {
+          this.saving.set(false);
+          this.error.set(err?.error?.message ?? 'MFA confirm failed');
+        },
+      });
   }
 
   save() {

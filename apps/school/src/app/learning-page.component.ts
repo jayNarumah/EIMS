@@ -118,6 +118,8 @@ interface LmsSubmissionRow {
   scoreMarks: number | null;
 }
 
+type LearningTab = 'hub' | 'virtual' | 'offline';
+
 type LearningModal =
   | 'paper'
   | 'result'
@@ -131,6 +133,25 @@ type LearningModal =
   | 'offline'
   | 'period'
   | null;
+
+interface VirtualSessionRow {
+  id: string;
+  title: string;
+  joinUrl: string;
+  startsAt: string;
+  endsAt: string;
+  courseCode?: string | null;
+  courseTitle?: string | null;
+}
+
+interface OfflinePackageRow {
+  id: string;
+  packageCode: string;
+  paperTitle: string;
+  expiresAt: string;
+  syncCount: number;
+  expired: boolean;
+}
 
 @Component({
   selector: 'pw-learning-page',
@@ -159,6 +180,23 @@ type LearningModal =
       </p>
     }
 
+    <nav class="pw-tabs" aria-label="Learning sections">
+      <button type="button" class="pw-tab" [class.is-active]="learningTab() === 'hub'" (click)="learningTab.set('hub')">
+        Learning hub
+      </button>
+      @if (canVirtualTab()) {
+        <button type="button" class="pw-tab" [class.is-active]="learningTab() === 'virtual'" (click)="learningTab.set('virtual')">
+          Virtual class
+        </button>
+      }
+      @if (auth.hasPermission('cbt.offline.manage')) {
+        <button type="button" class="pw-tab" [class.is-active]="learningTab() === 'offline'" (click)="learningTab.set('offline')">
+          Offline CBT
+        </button>
+      }
+    </nav>
+
+    @if (learningTab() === 'hub') {
     <section class="pw-kpi-grid" aria-label="Learning summary">
       @if (canViewPapers()) {
         <article class="pw-kpi" data-tone="green">
@@ -458,11 +496,11 @@ type LearningModal =
       institution.islamiyyah() &&
       (auth.hasPermission('islamiyyah.records.view') || auth.hasPermission('islamiyyah.records.manage'))
     ) {
-      <section class="pw-table-section">
+      <section class="pw-table-section pw-islamiyyah-panel" dir="rtl" lang="ar">
         <header class="pw-table-section-head">
           <div>
-            <h2>Islamiyyah hifz</h2>
-            <p>{{ filteredHifz().length }} of {{ hifz().length }} records</p>
+            <h2>حِفظ · Islamiyyah hifz</h2>
+            <p>{{ filteredHifz().length }} of {{ hifz().length }} records · optional programme</p>
           </div>
           @if (auth.hasPermission('islamiyyah.records.manage')) {
             <div class="pw-cell-actions">
@@ -626,6 +664,196 @@ type LearningModal =
         @if (syncResult()) {
           <p class="pw-muted">Accepted {{ syncResult()!.acceptedCount }} · Rejected {{ syncResult()!.rejectedCount }}</p>
         }
+      </section>
+    }
+    }
+
+    @if (learningTab() === 'virtual') {
+      <section class="pw-table-section">
+        <header class="pw-table-section-head">
+          <div>
+            <h2>Virtual class sessions</h2>
+            <p>{{ virtualSessions().length }} scheduled sessions</p>
+          </div>
+        </header>
+        @if (auth.hasPermission('lms.virtual.manage') && institution.virtualClass()) {
+          <section class="pw-form-panel" aria-label="Schedule virtual class">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Schedule session</h2>
+                <p>Add a join link for a live class (enable virtual class under LMS settings).</p>
+              </div>
+            </div>
+            <form class="pw-form" [formGroup]="virtualForm" (ngSubmit)="createVirtualSession()">
+              <div class="pw-form-grid">
+                <label class="pw-field pw-span-2">
+                  <span>Title</span>
+                  <input formControlName="title" />
+                </label>
+                <label class="pw-field pw-span-2">
+                  <span>Join URL</span>
+                  <input formControlName="joinUrl" type="url" placeholder="https://meet.example.com/room" />
+                </label>
+                <label class="pw-field">
+                  <span>Starts</span>
+                  <input type="datetime-local" formControlName="startsAt" />
+                </label>
+                <label class="pw-field">
+                  <span>Ends</span>
+                  <input type="datetime-local" formControlName="endsAt" />
+                </label>
+                <label class="pw-field pw-span-2">
+                  <span>Course (optional)</span>
+                  <select formControlName="courseId">
+                    <option value="">No linked course</option>
+                    @for (course of courses(); track course.id) {
+                      <option [value]="course.id">{{ course.code }} · {{ course.title }}</option>
+                    }
+                  </select>
+                </label>
+              </div>
+              <div class="pw-form-actions">
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="virtualForm.invalid || busy()">
+                  Schedule
+                </button>
+              </div>
+            </form>
+          </section>
+        } @else if (auth.hasPermission('lms.virtual.manage')) {
+          <p class="pw-hint">Turn on <strong>modules.lms.virtual_class.enabled</strong> in Settings to schedule sessions.</p>
+        }
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead><tr><th>Title</th><th>Course</th><th>Starts</th><th>Ends</th><th></th></tr></thead>
+            <tbody>
+              @for (row of virtualSessions(); track row.id) {
+                <tr>
+                  <td>{{ row.title }}</td>
+                  <td>{{ row.courseCode ? row.courseCode + ' · ' + row.courseTitle : '—' }}</td>
+                  <td>{{ formatDate(row.startsAt) }}</td>
+                  <td>{{ formatDate(row.endsAt) }}</td>
+                  <td>
+                    <a class="pw-button pw-button-secondary" [href]="row.joinUrl" target="_blank" rel="noopener noreferrer">Join</a>
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td colspan="5" class="pw-table-empty">No virtual sessions yet.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    @if (learningTab() === 'offline') {
+      <section class="pw-table-section">
+        <header class="pw-table-section-head">
+          <div>
+            <h2>Offline CBT packages</h2>
+            <p>Exam payloads without correct answers for field devices (INV-09).</p>
+          </div>
+        </header>
+        @if (auth.hasPermission('cbt.offline.manage')) {
+          <section class="pw-form-panel" aria-label="Create offline package">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Create package</h2>
+                <p>Bundle a CBT session paper for download and later sync.</p>
+              </div>
+            </div>
+            <form class="pw-form" [formGroup]="offlinePackageForm" (ngSubmit)="createOfflinePackage()">
+              <div class="pw-form-grid">
+                <label class="pw-field pw-span-2">
+                  <span>CBT session</span>
+                  <select formControlName="sessionId">
+                    <option value="">Select session</option>
+                    @for (session of cbtSessions(); track session.id) {
+                      <option [value]="session.id">{{ cbtSessionLabel(session) }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field">
+                  <span>Expires</span>
+                  <input type="datetime-local" formControlName="expiresAt" />
+                </label>
+                <label class="pw-field">
+                  <span>Package code (optional)</span>
+                  <input formControlName="packageCode" placeholder="lab-day-1" />
+                </label>
+              </div>
+              <div class="pw-form-actions">
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="offlinePackageForm.invalid || busy()">
+                  Create package
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section class="pw-form-panel" aria-label="Sync offline attempt">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Sync attempt</h2>
+                <p>Upload answers from a device using a unique client receipt.</p>
+              </div>
+            </div>
+            <form class="pw-form" [formGroup]="offlineSyncForm" (ngSubmit)="syncOfflinePackage()">
+              <div class="pw-form-grid">
+                <label class="pw-field pw-span-2">
+                  <span>Package</span>
+                  <select formControlName="packageId">
+                    <option value="">Select package</option>
+                    @for (pkg of offlinePackages(); track pkg.id) {
+                      <option [value]="pkg.id">{{ pkg.packageCode }} · {{ pkg.paperTitle }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field">
+                  <span>Student</span>
+                  <select formControlName="studentId">
+                    <option value="">Select student</option>
+                    @for (student of students(); track student.id) {
+                      <option [value]="student.id">{{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field">
+                  <span>Client receipt</span>
+                  <input formControlName="clientReceipt" placeholder="device-uuid-attempt-1" />
+                </label>
+                <label class="pw-field pw-span-2">
+                  <span>Answers JSON</span>
+                  <textarea formControlName="answersJson" rows="4" placeholder='{"question-id":"answer"}'></textarea>
+                </label>
+              </div>
+              <div class="pw-form-actions">
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="offlineSyncForm.invalid || busy()">
+                  Sync
+                </button>
+              </div>
+            </form>
+            @if (offlineSyncNotice()) {
+              <p class="pw-hint">{{ offlineSyncNotice() }}</p>
+            }
+          </section>
+        }
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead><tr><th>Code</th><th>Paper</th><th>Expires</th><th>Syncs</th><th>Status</th></tr></thead>
+            <tbody>
+              @for (pkg of offlinePackages(); track pkg.id) {
+                <tr>
+                  <td>{{ pkg.packageCode }}</td>
+                  <td>{{ pkg.paperTitle }}</td>
+                  <td>{{ formatDate(pkg.expiresAt) }}</td>
+                  <td>{{ pkg.syncCount }}</td>
+                  <td><span class="pw-pill" [attr.data-tone]="pkg.expired ? 'warning' : 'positive'">{{ pkg.expired ? 'expired' : 'active' }}</span></td>
+                </tr>
+              } @empty {
+                <tr><td colspan="5" class="pw-table-empty">No offline packages yet.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
       </section>
     }
 
@@ -895,8 +1123,12 @@ export class LearningPageComponent implements OnInit {
   readonly error = signal<string | null>(null);
   readonly busy = signal(false);
   readonly modal = signal<LearningModal>(null);
+  readonly learningTab = signal<LearningTab>('hub');
   readonly query = signal('');
   readonly statusFilter = signal('all');
+  readonly virtualSessions = signal<VirtualSessionRow[]>([]);
+  readonly offlinePackages = signal<OfflinePackageRow[]>([]);
+  readonly offlineSyncNotice = signal('');
 
   readonly canViewPapers = computed(
     () => this.auth.hasPermission('exams.papers.view') || this.auth.hasPermission('exams.papers.manage'),
@@ -909,6 +1141,11 @@ export class LearningPageComponent implements OnInit {
   );
   readonly canViewCbt = computed(
     () => this.auth.hasPermission('cbt.sessions.view') || this.auth.hasPermission('cbt.sessions.manage'),
+  );
+  readonly canVirtualTab = computed(
+    () =>
+      this.institution.lms() &&
+      (this.auth.hasPermission('lms.virtual.view') || this.auth.hasPermission('lms.virtual.manage')),
   );
 
   readonly statusOptions = computed(() => {
@@ -1018,6 +1255,27 @@ export class LearningPageComponent implements OnInit {
     code: ['', Validators.required],
   });
 
+  readonly virtualForm = this.fb.nonNullable.group({
+    title: ['Live class', Validators.required],
+    joinUrl: ['https://', [Validators.required, Validators.pattern(/^https?:\/\/.+/)]],
+    startsAt: [this.defaultLocalDateTime(1), Validators.required],
+    endsAt: [this.defaultLocalDateTime(2), Validators.required],
+    courseId: [''],
+  });
+
+  readonly offlinePackageForm = this.fb.nonNullable.group({
+    sessionId: ['', Validators.required],
+    expiresAt: [this.defaultLocalDateTime(24), Validators.required],
+    packageCode: [''],
+  });
+
+  readonly offlineSyncForm = this.fb.nonNullable.group({
+    packageId: ['', Validators.required],
+    studentId: ['', Validators.required],
+    clientReceipt: ['', [Validators.required, Validators.minLength(4)]],
+    answersJson: ['{}', Validators.required],
+  });
+
   private defaultLocalDateTime(hoursFromNow: number): string {
     const date = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -1035,6 +1293,7 @@ export class LearningPageComponent implements OnInit {
 
   ngOnInit() {
     void this.branches.ensureLoaded();
+    void this.institution.refresh();
   }
 
   openModal(kind: Exclude<LearningModal, null>) {
@@ -1156,12 +1415,143 @@ export class LearningPageComponent implements OnInit {
     if (
       this.auth.hasPermission('exams.results.manage') ||
       this.auth.hasPermission('cbt.attempt.take') ||
-      this.auth.hasPermission('islamiyyah.records.manage')
+      this.auth.hasPermission('islamiyyah.records.manage') ||
+      this.auth.hasPermission('cbt.offline.manage')
     ) {
       this.http
         .get<StudentOption[]>(`${API_BASE}/tenant/students`, { params })
         .subscribe({ next: (rows) => this.students.set(rows), error: () => this.students.set([]) });
     }
+    if (this.canVirtualTab()) {
+      this.http
+        .get<VirtualSessionRow[]>(`${API_BASE}/tenant/lms/virtual-sessions`, { params })
+        .subscribe({
+          next: (rows) => this.virtualSessions.set(rows),
+          error: () => this.virtualSessions.set([]),
+        });
+    }
+    if (this.auth.hasPermission('cbt.offline.manage')) {
+      this.http
+        .get<OfflinePackageRow[]>(`${API_BASE}/tenant/cbt/offline-packages`, { params })
+        .subscribe({
+          next: (rows) => this.offlinePackages.set(rows),
+          error: () => this.offlinePackages.set([]),
+        });
+    }
+  }
+
+  private localDateTimeToIso(value: string): string {
+    return new Date(value).toISOString();
+  }
+
+  createVirtualSession() {
+    const branchId = this.branches.branchId();
+    if (!branchId || this.virtualForm.invalid) {
+      return;
+    }
+    const raw = this.virtualForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post<VirtualSessionRow>(`${API_BASE}/tenant/lms/virtual-sessions`, {
+        branchId,
+        title: raw.title.trim(),
+        joinUrl: raw.joinUrl.trim(),
+        startsAt: this.localDateTimeToIso(raw.startsAt),
+        endsAt: this.localDateTimeToIso(raw.endsAt),
+        ...(raw.courseId ? { courseId: raw.courseId } : {}),
+      })
+      .subscribe({
+        next: (row) => {
+          this.virtualSessions.update((rows) => [row, ...rows]);
+          this.virtualForm.patchValue({
+            title: 'Live class',
+            startsAt: this.defaultLocalDateTime(1),
+            endsAt: this.defaultLocalDateTime(2),
+          });
+          this.busy.set(false);
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Could not schedule session');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  createOfflinePackage() {
+    const branchId = this.branches.branchId();
+    if (!branchId || this.offlinePackageForm.invalid) {
+      return;
+    }
+    const raw = this.offlinePackageForm.getRawValue();
+    this.busy.set(true);
+    this.http
+      .post<{ id: string; packageCode: string }>(`${API_BASE}/tenant/cbt/offline-packages`, {
+        branchId,
+        sessionId: raw.sessionId,
+        expiresAt: this.localDateTimeToIso(raw.expiresAt),
+        ...(raw.packageCode.trim() ? { packageCode: raw.packageCode.trim() } : {}),
+      })
+      .subscribe({
+        next: () => {
+          this.offlinePackageForm.patchValue({
+            sessionId: '',
+            expiresAt: this.defaultLocalDateTime(24),
+            packageCode: '',
+          });
+          this.reload();
+          this.busy.set(false);
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Could not create package');
+          this.busy.set(false);
+        },
+      });
+  }
+
+  syncOfflinePackage() {
+    if (this.offlineSyncForm.invalid) {
+      return;
+    }
+    const raw = this.offlineSyncForm.getRawValue();
+    let answersJson: Record<string, string> = {};
+    try {
+      const parsed = JSON.parse(raw.answersJson) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        answersJson = Object.fromEntries(
+          Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, String(v)]),
+        );
+      } else {
+        this.error.set('Answers must be a JSON object');
+        return;
+      }
+    } catch {
+      this.error.set('Answers JSON is invalid');
+      return;
+    }
+    this.busy.set(true);
+    this.offlineSyncNotice.set('');
+    this.http
+      .post<{ attemptId: string; duplicate: boolean }>(`${API_BASE}/tenant/cbt/offline-packages/sync`, {
+        packageId: raw.packageId,
+        studentId: raw.studentId,
+        clientReceipt: raw.clientReceipt.trim(),
+        answersJson,
+      })
+      .subscribe({
+        next: (result) => {
+          this.offlineSyncNotice.set(
+            result.duplicate
+              ? `Receipt already synced (attempt ${result.attemptId}).`
+              : `Synced attempt ${result.attemptId}.`,
+          );
+          this.reload();
+          this.busy.set(false);
+        },
+        error: (err) => {
+          this.error.set(err?.error?.message ?? 'Sync failed');
+          this.busy.set(false);
+        },
+      });
   }
 
   onPeriodNameInput() {

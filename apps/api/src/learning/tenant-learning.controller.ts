@@ -8,15 +8,19 @@ import {
   CreateExamPaperRequestSchema,
   CreateExamResultPeriodRequestSchema,
   CreateHifzRecordRequestSchema,
+  CreateCbtOfflinePackageRequestSchema,
   CreateLmsAssignmentRequestSchema,
   CreateLmsCourseRequestSchema,
+  CreateVirtualClassRequestSchema,
   GenerateReportCardsRequestSchema,
   GradeLmsSubmissionRequestSchema,
   PublishExamPaperRequestSchema,
   RecordExamResultRequestSchema,
   StartCbtAttemptRequestSchema,
   SubmitCbtAttemptRequestSchema,
+  SetExamPeriodStatusRequestSchema,
   SubmitLmsAssignmentRequestSchema,
+  SyncCbtOfflinePackageRequestSchema,
   TransitionExamResultsRequestSchema,
   UpsertAssessmentSchemeRequestSchema,
   UpsertExamPaperWeightingRequestSchema,
@@ -309,6 +313,55 @@ export class TenantLearningController {
     );
   }
 
+  @Get('lms/virtual-sessions')
+  @RequirePermission(PermissionKeys.LMS_VIRTUAL_VIEW)
+  listVirtualSessions(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.learning.listVirtualSessions(getRequestTenant()!.tenantId, actor.grants, branchId);
+  }
+
+  @Post('lms/virtual-sessions')
+  @RequirePermission(PermissionKeys.LMS_VIRTUAL_MANAGE)
+  createVirtualSession(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.createVirtualSession(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateVirtualClassRequestSchema.parse(body),
+    );
+  }
+
+  @Get('cbt/offline-packages')
+  @RequirePermission(PermissionKeys.CBT_OFFLINE_MANAGE)
+  listOfflinePackages(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.learning.listCbtOfflinePackages(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('cbt/offline-packages')
+  @RequirePermission(PermissionKeys.CBT_OFFLINE_MANAGE)
+  createOfflinePackage(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.createCbtOfflinePackage(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateCbtOfflinePackageRequestSchema.parse(body),
+    );
+  }
+
+  @Post('cbt/offline-packages/sync')
+  @RequirePermission(PermissionKeys.CBT_OFFLINE_MANAGE)
+  syncOfflinePackage(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.learning.syncCbtOfflinePackage(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      SyncCbtOfflinePackageRequestSchema.parse(body),
+    );
+  }
+
   @Get('exams/periods')
   @RequirePermission(PermissionKeys.EXAMS_REPORT_CARDS_VIEW)
   listPeriods(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
@@ -323,6 +376,23 @@ export class TenantLearningController {
       actor.id,
       actor.grants,
       CreateExamResultPeriodRequestSchema.parse(body),
+    );
+  }
+
+  @Post('exams/periods/:periodId/status')
+  @RequirePermission(PermissionKeys.EXAMS_REPORT_CARDS_MANAGE)
+  setPeriodStatus(
+    @CurrentStaff() actor: StaffActor,
+    @Param('periodId') periodId: string,
+    @Body() body: unknown,
+  ) {
+    const input = SetExamPeriodStatusRequestSchema.parse(body);
+    return this.learning.setResultPeriodStatus(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      periodId,
+      input.status,
     );
   }
 

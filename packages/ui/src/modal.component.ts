@@ -1,5 +1,4 @@
 import {
-  AfterViewChecked,
   Component,
   ElementRef,
   EventEmitter,
@@ -31,19 +30,28 @@ const FOCUSABLE_SELECTOR = [
       <div
         #rootEl
         class="pw-modal-root"
-        role="presentation"
-        (click)="onBackdrop($event)"
+        [class.pw-form-sheet]="!isDialog"
+        [attr.data-variant]="variant"
+        [attr.role]="isDialog ? 'presentation' : 'region'"
+        [attr.aria-modal]="isDialog ? 'true' : null"
+        [attr.aria-labelledby]="isDialog ? null : titleId"
+        [attr.aria-describedby]="isDialog ? null : descriptionId"
+        (mousedown)="onBackdropMouseDown($event)"
+        (click)="onBackdropClick($event)"
       >
         <div
           #dialogEl
           class="pw-modal"
+          [class.pw-form-sheet-card]="!isDialog"
+          [attr.data-variant]="variant"
           [attr.data-size]="size"
-          [attr.role]="role"
-          aria-modal="true"
+          [attr.role]="isDialog ? dialogRole : null"
+          [attr.aria-modal]="isDialog ? 'true' : null"
           tabindex="-1"
           [attr.aria-labelledby]="titleId"
           [attr.aria-describedby]="descriptionId"
           (click)="$event.stopPropagation()"
+          (mousedown)="$event.stopPropagation()"
         >
           <div class="pw-modal-accent" aria-hidden="true"></div>
           <header class="pw-modal-head">
@@ -56,7 +64,7 @@ const FOCUSABLE_SELECTOR = [
             <button
               type="button"
               class="pw-modal-close"
-              aria-label="Close dialog"
+              aria-label="Close"
               (click)="requestClose()"
             >
               <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none">
@@ -77,7 +85,7 @@ const FOCUSABLE_SELECTOR = [
     }
   `,
 })
-export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
+export class ModalComponent implements OnChanges, OnDestroy {
   private static nextId = 0;
   private static readonly stack: ModalComponent[] = [];
   private static scrollLockCount = 0;
@@ -87,8 +95,9 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
   private readonly uid = ModalComponent.nextId++;
   private lockedScroll = false;
   private registered = false;
-  private needsInitialFocus = false;
   private restoreFocusEl: HTMLElement | null = null;
+  private focusTimer: ReturnType<typeof setTimeout> | null = null;
+  private backdropMouseDown = false;
 
   readonly titleId = `pw-modal-title-${this.uid}`;
   readonly subtitleId = `pw-modal-subtitle-${this.uid}`;
@@ -100,10 +109,14 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
   @Input({ required: true }) title!: string;
   @Input() subtitle = '';
   @Input() size: 'sm' | 'md' | 'lg' = 'md';
-  @Input() role: 'dialog' | 'alertdialog' = 'dialog';
+  /**
+   * `panel` (default): in-page form sheet — visible in normal page flow.
+   * `dialog`: overlay interrupt (confirms).
+   */
+  @Input() variant: 'panel' | 'dialog' = 'panel';
+  @Input() dialogRole: 'dialog' | 'alertdialog' = 'dialog';
   @Input() describedBy: string | null = null;
   @Input({ transform: booleanAttribute }) closeOnBackdrop = true;
-  /** Prefer focusing the first field in the body instead of the close button. */
   @Input({ transform: booleanAttribute }) focusBody = true;
   @Output() readonly closed = new EventEmitter<void>();
 
@@ -112,6 +125,10 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
       return this.describedBy;
     }
     return this.subtitle ? this.subtitleId : null;
+  }
+
+  get isDialog() {
+    return this.variant === 'dialog';
   }
 
   ngOnChanges(changes: SimpleChanges) {
@@ -123,14 +140,6 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
     } else {
       this.deactivate();
     }
-  }
-
-  ngAfterViewChecked() {
-    if (!this.open || !this.needsInitialFocus || !this.dialogEl) {
-      return;
-    }
-    this.needsInitialFocus = false;
-    this.focusInitial();
   }
 
   ngOnDestroy() {
@@ -150,13 +159,25 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
       return;
     }
 
-    if (event.key === 'Tab') {
+    if (this.isDialog && event.key === 'Tab') {
       this.trapFocus(event);
     }
   }
 
-  onBackdrop(event: MouseEvent) {
-    if (!this.closeOnBackdrop || !this.isTopmost()) {
+  onBackdropMouseDown(event: MouseEvent) {
+    if (!this.isDialog) {
+      return;
+    }
+    this.backdropMouseDown = event.target === event.currentTarget;
+  }
+
+  onBackdropClick(event: MouseEvent) {
+    if (!this.isDialog) {
+      return;
+    }
+    const startedOnBackdrop = this.backdropMouseDown;
+    this.backdropMouseDown = false;
+    if (!this.closeOnBackdrop || !this.isTopmost() || !startedOnBackdrop) {
       return;
     }
     if (event.target === event.currentTarget) {
@@ -179,11 +200,18 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
       ModalComponent.stack.push(this);
       this.registered = true;
     }
-    this.syncBodyLock(true);
-    this.needsInitialFocus = true;
+    if (this.isDialog) {
+      this.syncBodyLock(true);
+    }
+    this.scheduleInitialFocus();
   }
 
   private deactivate() {
+    if (this.focusTimer != null) {
+      clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
+
     if (this.registered) {
       const idx = ModalComponent.stack.indexOf(this);
       if (idx >= 0) {
@@ -191,8 +219,9 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
       }
       this.registered = false;
     }
-    this.syncBodyLock(false);
-    this.needsInitialFocus = false;
+    if (this.lockedScroll) {
+      this.syncBodyLock(false);
+    }
 
     const restore = this.restoreFocusEl;
     this.restoreFocusEl = null;
@@ -201,7 +230,7 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
         try {
           restore.focus({ preventScroll: true });
         } catch {
-          /* element may no longer accept focus */
+          /* ignore */
         }
       });
     }
@@ -210,6 +239,35 @@ export class ModalComponent implements OnChanges, OnDestroy, AfterViewChecked {
   private isTopmost() {
     const stack = ModalComponent.stack;
     return stack.length > 0 && stack[stack.length - 1] === this;
+  }
+
+  private scheduleInitialFocus() {
+    if (this.focusTimer != null) {
+      clearTimeout(this.focusTimer);
+    }
+    this.focusTimer = setTimeout(() => {
+      this.focusTimer = null;
+      this.syncStackLayer();
+      this.revealPanel();
+      this.focusInitial();
+    }, 0);
+  }
+
+  private revealPanel() {
+    const root = this.rootEl?.nativeElement;
+    if (!root || this.isDialog) {
+      return;
+    }
+    root.scrollTop = 0;
+  }
+
+  private syncStackLayer() {
+    const root = this.rootEl?.nativeElement;
+    if (!root || !this.isDialog) {
+      return;
+    }
+    const idx = ModalComponent.stack.indexOf(this);
+    root.style.zIndex = String(200 + Math.max(0, idx));
   }
 
   private focusInitial() {

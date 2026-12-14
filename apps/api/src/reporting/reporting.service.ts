@@ -26,6 +26,7 @@ import { EntitlementService } from '../entitlements/entitlement.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 import { getReportDefinition, REPORT_CATALOG } from './report-catalog';
 import { reportToCsv } from './report-csv';
+import { reportToExcel } from './report-excel';
 import { reportToPdf } from './report-pdf';
 
 interface OversightSchoolSnapshot {
@@ -51,6 +52,10 @@ interface OversightSchoolSnapshot {
   examLocked: number;
   lmsCourses: number;
   lmsAssignments: number;
+  studentsFemale: number;
+  studentsMale: number;
+  fieldInspectionVisits: number;
+  atRiskSchoolRate: number;
 }
 
 @Injectable()
@@ -116,6 +121,9 @@ export class ReportingService {
   > {
     const definition = this.requireDefinition(reportKey, 'school');
     await this.assertCanRun(tenantId, grants, definition);
+    if (query.format === 'csv' || query.format === 'pdf' || query.format === 'excel') {
+      this.assertExport(grants, definition);
+    }
     const result = await this.executeSchoolReport(tenantId, grants, definition, query);
     await this.audit.record({
       tenantId,
@@ -125,7 +133,6 @@ export class ReportingService {
       payload: { filters: query, totals: result.totals },
     });
     if (query.format === 'csv') {
-      this.assertExport(grants, definition);
       return {
         contentType: 'text/csv; charset=utf-8',
         body: reportToCsv(result),
@@ -133,11 +140,17 @@ export class ReportingService {
       };
     }
     if (query.format === 'pdf') {
-      this.assertExport(grants, definition);
       return {
         contentType: 'application/pdf',
         body: await reportToPdf(result),
         filename: `${reportKey}-${result.generatedAt.slice(0, 10)}.pdf`,
+      };
+    }
+    if (query.format === 'excel') {
+      return {
+        contentType: 'application/vnd.ms-excel; charset=utf-8',
+        body: reportToExcel(result),
+        filename: `${reportKey}-${result.generatedAt.slice(0, 10)}.xml`,
       };
     }
     return result;
@@ -161,6 +174,16 @@ export class ReportingService {
         contentType: 'text/csv; charset=utf-8',
         body: reportToCsv(result),
         filename: `${reportKey}-${result.generatedAt.slice(0, 10)}.csv`,
+      };
+    }
+    if (query.format === 'excel') {
+      if (!hasPermissionGrant(grants, PermissionKeys.PLATFORM_REPORTS_EXPORT)) {
+        throw new ForbiddenException('Export permission required');
+      }
+      return {
+        contentType: 'application/vnd.ms-excel; charset=utf-8',
+        body: reportToExcel(result),
+        filename: `${reportKey}-${result.generatedAt.slice(0, 10)}.xml`,
       };
     }
     return result;
@@ -188,6 +211,16 @@ export class ReportingService {
         filename: `${reportKey}-${result.generatedAt.slice(0, 10)}.csv`,
       };
     }
+    if (query.format === 'excel') {
+      if (!hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_REPORTS_EXPORT)) {
+        throw new ForbiddenException('Export permission required');
+      }
+      return {
+        contentType: 'application/vnd.ms-excel; charset=utf-8',
+        body: reportToExcel(result),
+        filename: `${reportKey}-${result.generatedAt.slice(0, 10)}.xml`,
+      };
+    }
     return result;
   }
 
@@ -205,6 +238,7 @@ export class ReportingService {
     }
     const snapshots = await this.collectOversightSnapshots(orgType, actorId, query);
     const organisations = await this.listOversightOrganisationsForActor(orgType, actorId);
+    const actorScope = this.resolveActorDashboardScope(orgType, organisations);
     const attendanceEvents = snapshots.reduce((sum, row) => sum + row.attendanceTotal, 0);
     const attendancePresent = snapshots.reduce((sum, row) => sum + row.attendancePresent, 0);
     const attendanceLate = snapshots.reduce((sum, row) => sum + row.attendanceLate, 0);
@@ -284,11 +318,12 @@ export class ReportingService {
         lmsAssignments: row.lmsAssignments,
       }))
       .sort((a, b) => b.students - a.students);
-    const byJurisdiction = this.rollupJurisdiction(snapshots);
+    const byJurisdiction = this.rollupJurisdiction(snapshots, actorScope.level);
     const bySchoolType = this.rollupSchoolType(snapshots);
     const payload = {
       orgType,
       generatedAt: new Date().toISOString(),
+      actorScope,
       organisations,
       metrics,
       bySchool,
@@ -652,6 +687,7 @@ export class ReportingService {
     orgType: 'government' | 'ngo',
     actorId?: string,
   ): Promise<ReportResult> {
+    await this.assertOversightJurisdictionFilters(orgType, actorId, query);
     const snapshots = this.filterOversightSnapshots(
       await this.collectOversightSnapshots(orgType, actorId, query),
       query,
@@ -889,8 +925,73 @@ export class ReportingService {
             examResults: row.examResults,
           }),
         );
+      case 'government.ube.enrolment':
+        return this.buildOversightComposite(definition, query, snapshots, [
+          'students',
+          'studentsFemale',
+          'studentsMale',
+          'studentsWithDisability',
+          'enrollments',
+        ]);
+      case 'government.at-risk-rates':
+        return this.buildOversightComposite(definition, query, snapshots, [
+          'schools',
+          'presentRate',
+          'atRiskSchoolRate',
+          'attendanceAbsent',
+        ]);
+      case 'government.lga-compare':
+        return this.buildOversightComposite(
+          definition,
+          { ...query, groupBy: query.groupBy ?? 'jurisdiction' },
+          snapshots,
+          ['schools', 'students', 'presentRate', 'feeCollectionRate'],
+        );
+      case 'ngo.programme.vs-attendance':
+        return this.buildOversightComposite(definition, query, snapshots, [
+          'schools',
+          'students',
+          'attendanceEvents',
+          'presentRate',
+          'lmsCourses',
+        ]);
       default:
         throw new NotFoundException('Report not found');
+    }
+  }
+
+  /** GEO-03: reject jurisdiction filters outside the actor oversight tree. */
+  private async assertOversightJurisdictionFilters(
+    orgType: 'government' | 'ngo',
+    actorId: string | undefined,
+    query: Pick<ReportQuery, 'jurisdictionCode'>,
+  ) {
+    const requested = this.parseCsvFilter(query.jurisdictionCode);
+    if (!requested.length || !actorId) {
+      return;
+    }
+    const orgs = await this.listOversightOrganisationsForActor(orgType, actorId);
+    const rootCodes: string[] = [];
+    for (const org of orgs) {
+      const code = org.jurisdictionCode ? String(org.jurisdictionCode).trim() : '';
+      if (code) {
+        rootCodes.push(code);
+      }
+    }
+    const roots = Array.from(new Set(rootCodes));
+    if (!roots.length) {
+      throw new BadRequestException('No jurisdiction scope for this oversight account');
+    }
+    for (const code of requested) {
+      const inScope = roots.some(
+        (root) =>
+          code === root ||
+          code.startsWith(`${root}-`) ||
+          root.startsWith(`${code}-`),
+      );
+      if (!inScope) {
+        throw new BadRequestException(`Jurisdiction ${code} is outside your oversight scope`);
+      }
     }
   }
 
@@ -952,6 +1053,10 @@ export class ReportingService {
       'lmsCourses',
       'lmsAssignments',
       'pupilTeacherRatio',
+      'studentsFemale',
+      'studentsMale',
+      'atRiskSchoolRate',
+      'fieldInspectionVisits',
     ];
     const requested = this.parseCsvFilter(raw).filter((key): key is OversightReportMetric =>
       (allowed as string[]).includes(key),
@@ -1054,6 +1159,8 @@ export class ReportingService {
       'NG-ZA-GUS': 'Gusau LGA',
       'NG-ZA-KNM': 'Kaura Namoda LGA',
       'NG-ZA-TMF': 'Talata Mafara LGA',
+      'NG-KD': 'Kaduna State',
+      'NG-KD-MET': 'Kaduna Metropolitan LGA',
       government: 'Government',
       private: 'Private',
       faith_based: 'Faith-based',
@@ -1129,9 +1236,10 @@ export class ReportingService {
       attendanceAbsent,
       presentRate:
         attendanceEvents > 0 ? Math.round((attendancePresent / attendanceEvents) * 1000) / 10 : 0,
-      feeInvoicedMinor,
-      feeCollectedMinor,
-      feeOutstandingMinor,
+      // SEC-B17 / INV-13: oversight aggregates expose rates only — not absolute NGN amounts.
+      feeInvoicedMinor: 0,
+      feeCollectedMinor: 0,
+      feeOutstandingMinor: 0,
       feeCollectionRate:
         feeInvoicedMinor > 0
           ? Math.round((feeCollectedMinor / feeInvoicedMinor) * 1000) / 10
@@ -1141,6 +1249,21 @@ export class ReportingService {
       lmsCourses: snapshots.reduce((sum, row) => sum + row.lmsCourses, 0),
       lmsAssignments: snapshots.reduce((sum, row) => sum + row.lmsAssignments, 0),
       pupilTeacherRatio: staff > 0 ? Math.round((students / staff) * 10) / 10 : 0,
+      studentsFemale: snapshots.reduce((sum, row) => sum + row.studentsFemale, 0),
+      studentsMale: snapshots.reduce((sum, row) => sum + row.studentsMale, 0),
+      fieldInspectionVisits: snapshots.reduce((sum, row) => sum + row.fieldInspectionVisits, 0),
+      atRiskSchoolRate:
+        snapshots.length > 0
+          ? Math.round(
+              (snapshots.filter((row) => {
+                const rate =
+                  row.attendanceTotal > 0 ? row.attendancePresent / row.attendanceTotal : 1;
+                return rate < 0.6;
+              }).length /
+                snapshots.length) *
+                1000,
+            ) / 10
+          : 0,
     };
     const out: Record<string, number> = {};
     for (const metric of metrics) {
@@ -1171,6 +1294,7 @@ export class ReportingService {
           o.jurisdiction_code,
           o.programme_code,
           o.hierarchy_rank,
+          o.agency_kind,
           o.parent_organisation_id,
           TRUE AS direct_member
         FROM oversight_organisations o
@@ -1183,6 +1307,7 @@ export class ReportingService {
           child.jurisdiction_code,
           child.programme_code,
           child.hierarchy_rank,
+          child.agency_kind,
           child.parent_organisation_id,
           FALSE AS direct_member
         FROM oversight_organisations child
@@ -1191,7 +1316,7 @@ export class ReportingService {
       )
       SELECT DISTINCT ON (id)
         id, code, name, jurisdiction_code, programme_code, hierarchy_rank,
-        parent_organisation_id, direct_member
+        agency_kind, parent_organisation_id, direct_member
       FROM tree
       ORDER BY id, direct_member DESC
       `,
@@ -1208,6 +1333,7 @@ export class ReportingService {
           ? String(row.parent_organisation_id)
           : null,
         hierarchyRank: Number(row.hierarchy_rank ?? 100),
+        agencyKind: row.agency_kind ? String(row.agency_kind) : null,
         directMember: Boolean(row.direct_member),
       }))
       .sort(
@@ -1286,6 +1412,11 @@ export class ReportingService {
     }
 
     const snapshots: OversightSchoolSnapshot[] = [];
+    if (scopedTenantIds.size === 0 && orgIds.length) {
+      this.logger.warn(
+        `Oversight ${orgType} tree has ${orgIds.length} orgs but no tenant scopes — dashboard counts will be empty`,
+      );
+    }
     for (const tenantId of scopedTenantIds) {
       try {
         const ds = await this.tenantRuntime.getDataSource(tenantId);
@@ -1350,6 +1481,8 @@ export class ReportingService {
             jurisdictionCode = 'NG-ZA-TMF';
           } else if (/zamfara|za-/i.test(slug)) {
             jurisdictionCode = 'NG-ZA';
+          } else if (/kaduna|kd-/i.test(slug) || /kaduna|kd-/i.test(name)) {
+            jurisdictionCode = 'NG-KD';
           }
         }
         const students = await this.countSql(
@@ -1474,6 +1607,33 @@ export class ReportingService {
           ds,
           `SELECT COUNT(*)::text AS count FROM lms_assignments`,
         );
+        let studentsFemale = 0;
+        let studentsMale = 0;
+        try {
+          studentsFemale = await this.countSql(
+            ds,
+            `SELECT COUNT(*)::text AS count FROM students WHERE status IN ('active', 'prospect') AND gender = 'female'`,
+          );
+          studentsMale = await this.countSql(
+            ds,
+            `SELECT COUNT(*)::text AS count FROM students WHERE status IN ('active', 'prospect') AND gender = 'male'`,
+          );
+        } catch {
+          studentsFemale = 0;
+          studentsMale = 0;
+        }
+        let fieldInspectionVisits = 0;
+        try {
+          fieldInspectionVisits = await this.countSql(
+            ds,
+            `SELECT COUNT(*)::text AS count FROM field_inspection_visits`,
+          );
+        } catch {
+          fieldInspectionVisits = 0;
+        }
+        const schoolPresentRate =
+          attendanceTotal > 0 ? attendancePresent / attendanceTotal : 1;
+        const atRiskSchoolRate = schoolPresentRate < 0.6 ? 100 : 0;
 
         snapshots.push({
           tenantId,
@@ -1498,31 +1658,149 @@ export class ReportingService {
           examLocked,
           lmsCourses,
           lmsAssignments,
+          studentsFemale,
+          studentsMale,
+          fieldInspectionVisits,
+          atRiskSchoolRate,
         });
-      } catch {
-        // Tenant DB unavailable or missing optional tables — skip without leaking errors as PII.
+      } catch (error) {
+        // Tenant DB unavailable or missing optional tables — skip without leaking school PII.
+        this.logger.warn(
+          `Oversight snapshot skipped for tenant ${tenantId}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
       }
     }
     return snapshots;
   }
 
-  private rollupJurisdiction(snapshots: OversightSchoolSnapshot[]) {
+  /**
+   * Dashboard geography level from the actor's direct membership (not descendants).
+   * FMO → federal (state rollups + Nigeria map); state/UBEC/SUBEB → LGA; LGEA → LGA.
+   */
+  private resolveActorDashboardScope(
+    orgType: 'government' | 'ngo',
+    organisations: Array<{
+      jurisdictionCode: string | null;
+      hierarchyRank: number;
+      directMember: boolean;
+    }>,
+  ): {
+    level: 'federal' | 'state' | 'lgea' | 'programme';
+    primaryJurisdiction: string | null;
+    mapVariant: 'nigeria' | 'zamfara' | 'state' | 'plane';
+  } {
+    if (orgType === 'ngo') {
+      const member = organisations.find((org) => org.directMember) ?? organisations[0];
+      const code = member?.jurisdictionCode?.trim().toUpperCase() || null;
+      const state = code?.match(/^(NG-[A-Z]{2})(?:-|$)/)?.[1] ?? null;
+      return {
+        level: 'programme',
+        primaryJurisdiction: code,
+        mapVariant: state === 'NG-ZA' ? 'zamfara' : state ? 'state' : 'plane',
+      };
+    }
+    const members = organisations.filter((org) => org.directMember);
+    const rank = Math.min(
+      ...members.map((org) => Number(org.hierarchyRank ?? 100)),
+      100,
+    );
+    const member = members.sort(
+      (a, b) => Number(a.hierarchyRank ?? 100) - Number(b.hierarchyRank ?? 100),
+    )[0];
+    const code = member?.jurisdictionCode?.trim().toUpperCase() || null;
+    if (rank <= 10 || code === 'NG') {
+      return { level: 'federal', primaryJurisdiction: 'NG', mapVariant: 'nigeria' };
+    }
+    const state = code?.match(/^(NG-[A-Z]{2})(?:-|$)/)?.[1] ?? null;
+    if (rank <= 40) {
+      return {
+        level: 'state',
+        primaryJurisdiction: state || code,
+        mapVariant: state === 'NG-ZA' ? 'zamfara' : state ? 'state' : 'plane',
+      };
+    }
+    return {
+      level: 'lgea',
+      primaryJurisdiction: code,
+      mapVariant: state === 'NG-ZA' ? 'zamfara' : state ? 'state' : 'plane',
+    };
+  }
+
+  private jurisdictionRollupCode(
+    raw: string | null | undefined,
+    level: 'federal' | 'state' | 'lgea' | 'programme',
+  ) {
+    const code = (raw || 'unknown').trim().toUpperCase() || 'unknown';
+    if (level !== 'federal' || code === 'unknown' || code === 'NG') {
+      return code;
+    }
+    const state = code.match(/^(NG-[A-Z]{2})(?:-|$)/)?.[1];
+    return state || code;
+  }
+
+  private jurisdictionDisplayName(code: string) {
     const labels: Record<string, string> = {
       NG: 'Federal (Nigeria)',
+      'NG-AB': 'Abia State',
+      'NG-AD': 'Adamawa State',
+      'NG-AK': 'Akwa Ibom State',
+      'NG-AN': 'Anambra State',
+      'NG-BA': 'Bauchi State',
+      'NG-BY': 'Bayelsa State',
+      'NG-BE': 'Benue State',
+      'NG-BO': 'Borno State',
+      'NG-CR': 'Cross River State',
+      'NG-DE': 'Delta State',
+      'NG-EB': 'Ebonyi State',
+      'NG-ED': 'Edo State',
+      'NG-EK': 'Ekiti State',
+      'NG-EN': 'Enugu State',
+      'NG-FC': 'FCT',
+      'NG-GO': 'Gombe State',
+      'NG-IM': 'Imo State',
+      'NG-JI': 'Jigawa State',
+      'NG-KD': 'Kaduna State',
+      'NG-KN': 'Kano State',
+      'NG-KT': 'Katsina State',
+      'NG-KE': 'Kebbi State',
+      'NG-KO': 'Kogi State',
+      'NG-KW': 'Kwara State',
+      'NG-LA': 'Lagos State',
+      'NG-NA': 'Nasarawa State',
+      'NG-NI': 'Niger State',
+      'NG-OG': 'Ogun State',
+      'NG-ON': 'Ondo State',
+      'NG-OS': 'Osun State',
+      'NG-OY': 'Oyo State',
+      'NG-PL': 'Plateau State',
+      'NG-RI': 'Rivers State',
+      'NG-SO': 'Sokoto State',
+      'NG-TA': 'Taraba State',
+      'NG-YO': 'Yobe State',
       'NG-ZA': 'Zamfara State',
       'NG-ZA-GUS': 'Gusau LGA',
       'NG-ZA-KNM': 'Kaura Namoda LGA',
       'NG-ZA-TMF': 'Talata Mafara LGA',
+      'NG-KD-MET': 'Kaduna Metropolitan LGA',
     };
+    return labels[code] || code;
+  }
+
+  private rollupJurisdiction(
+    snapshots: OversightSchoolSnapshot[],
+    level: 'federal' | 'state' | 'lgea' | 'programme' = 'lgea',
+  ) {
     const buckets = new Map<
       string,
       { code: string; name: string; schools: number; students: number; staff: number }
     >();
     for (const row of snapshots) {
-      const code = row.jurisdictionCode || 'unknown';
+      const code = this.jurisdictionRollupCode(row.jurisdictionCode, level);
       const existing = buckets.get(code) ?? {
         code,
-        name: labels[code] || code,
+        name: this.jurisdictionDisplayName(code),
         schools: 0,
         students: 0,
         staff: 0,

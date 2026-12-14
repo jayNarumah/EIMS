@@ -42,6 +42,17 @@ interface AdmissionSummary {
   guardianName: string | null;
 }
 
+interface FamilyAdmissionRow {
+  id: string;
+  branchId: string;
+  applicantFirstName: string;
+  applicantLastName: string;
+  guardianName: string;
+  guardianEmail: string;
+  status: string;
+  createdAt: string;
+}
+
 interface StudentSummary {
   id: string;
   admissionNumber: string;
@@ -568,6 +579,43 @@ interface StudentExamRow {
     }
 
     @if (!selected()) {
+      @if (auth.hasPermission('students.admissions.family_review')) {
+        <section class="pw-table-section pw-list-panels">
+          <h2>Family portal applications</h2>
+          <p>{{ familyAdmissions().length }} submissions awaiting review</p>
+          <div class="pw-table-wrap">
+            <table class="pw-table">
+              <thead>
+                <tr>
+                  <th>Applicant</th>
+                  <th>Guardian</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of familyAdmissions(); track item.id) {
+                  <tr>
+                    <td>{{ item.applicantFirstName }} {{ item.applicantLastName }}</td>
+                    <td>{{ item.guardianName }} · {{ item.guardianEmail }}</td>
+                    <td><span class="pw-pill">{{ item.status }}</span></td>
+                    <td>
+                      @if (item.status === 'submitted') {
+                        <div class="pw-cell-actions">
+                          <button type="button" class="pw-button pw-button-primary" (click)="reviewFamilyAdmission(item.id, 'accepted')">Accept</button>
+                          <button type="button" class="pw-button pw-button-secondary" (click)="reviewFamilyAdmission(item.id, 'rejected')">Reject</button>
+                        </div>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="4" class="pw-table-empty">No family applications yet.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      }
       <section class="pw-table-section pw-list-panels">
         <h2>Admissions</h2>
         <p>{{ admissions().length }} applications in the pipeline</p>
@@ -1030,6 +1078,7 @@ export class PeoplePageComponent implements OnInit {
   readonly branches = signal<BranchSummary[]>([]);
   readonly classes = signal<ClassSummary[]>([]);
   readonly admissions = signal<AdmissionSummary[]>([]);
+  readonly familyAdmissions = signal<FamilyAdmissionRow[]>([]);
   readonly students = signal<StudentSummary[]>([]);
   readonly report = signal<StudentReport | null>(null);
   readonly busy = signal(false);
@@ -1467,6 +1516,16 @@ export class PeoplePageComponent implements OnInit {
         error: (err) => this.error.set(err?.error?.message ?? 'Failed to load admissions'),
       });
     }
+    if (this.auth.hasPermission('students.admissions.family_review')) {
+      this.http
+        .get<FamilyAdmissionRow[]>(`${API_BASE}/tenant/family/admissions`, {
+          params: { status: 'submitted' },
+        })
+        .subscribe({
+          next: (rows) => this.familyAdmissions.set(rows),
+          error: () => this.familyAdmissions.set([]),
+        });
+    }
     if (this.auth.hasPermission('students.records.view')) {
       this.http.get<StudentSummary[]>(`${API_BASE}/tenant/students`).subscribe({
         next: (rows) => this.students.set(rows),
@@ -1622,6 +1681,22 @@ export class PeoplePageComponent implements OnInit {
       },
       error: () => undefined,
     });
+  }
+
+  reviewFamilyAdmission(id: string, decision: 'accepted' | 'rejected') {
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/tenant/family/admissions/${id}/review`, { decision })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.reload();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Family application review failed');
+        },
+      });
   }
 
   transition(id: string, action: string) {

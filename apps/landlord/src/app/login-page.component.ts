@@ -63,12 +63,35 @@ import { PlatformBrandingService } from './platform-branding.service';
             </span>
           </label>
         </div>
+        @if (mfaStep()) {
+          <label class="pw-field">
+            <span>Authenticator code</span>
+            <input
+              [value]="mfaCode()"
+              (input)="mfaCode.set($any($event.target).value)"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              placeholder="6-digit code"
+            />
+          </label>
+        }
         @if (error()) {
           <p class="pw-banner" role="alert">{{ error() }}</p>
         }
-        <button class="pw-button pw-button-primary pw-button-block" type="submit" [disabled]="form.invalid || busy()">
-          {{ busy() ? 'Signing in…' : 'Sign in' }}
-        </button>
+        @if (mfaStep()) {
+          <button
+            class="pw-button pw-button-primary pw-button-block"
+            type="button"
+            [disabled]="mfaCode().length < 6 || busy()"
+            (click)="submitMfa()"
+          >
+            {{ busy() ? 'Verifying…' : 'Verify MFA' }}
+          </button>
+        } @else {
+          <button class="pw-button pw-button-primary pw-button-block" type="submit" [disabled]="form.invalid || busy()">
+            {{ busy() ? 'Signing in…' : 'Sign in' }}
+          </button>
+        }
       </form>
       <div class="pw-login-divider"><span>or</span></div>
       <button
@@ -95,6 +118,9 @@ export class LoginPageComponent implements OnInit {
   readonly busy = signal(false);
   readonly error = signal('');
   readonly showPassword = signal(false);
+  readonly mfaStep = signal(false);
+  readonly mfaToken = signal('');
+  readonly mfaCode = signal('');
 
   readonly form = this.fb.nonNullable.group({
     email: ['', [Validators.required, Validators.email]],
@@ -127,10 +153,31 @@ export class LoginPageComponent implements OnInit {
     this.error.set('');
     try {
       const { email, password } = this.form.getRawValue();
-      await this.auth.login(email, password);
+      const result = await this.auth.login(email, password);
+      if (result.mfaRequired) {
+        this.mfaToken.set(result.mfaToken);
+        this.mfaStep.set(true);
+        return;
+      }
       await this.router.navigateByUrl(this.homePath());
     } catch (err: unknown) {
       this.error.set(this.readError(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async submitMfa() {
+    if (this.mfaCode().length < 6) {
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await this.auth.verifyMfa(this.mfaToken(), this.mfaCode().trim());
+      await this.router.navigateByUrl(this.homePath());
+    } catch (err: unknown) {
+      this.error.set(this.readError(err, 'MFA verification failed'));
     } finally {
       this.busy.set(false);
     }

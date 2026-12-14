@@ -1,4 +1,14 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  StreamableFile,
+  UseGuards,
+} from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
 import {
   CreateExpenseClaimRequestSchema,
@@ -7,10 +17,13 @@ import {
   CreateFeePaymentGroupRequestSchema,
   CreateFeeStructureRequestSchema,
   CreateGeofenceZoneRequestSchema,
+  CreateBankStatementRequestSchema,
   CreateJournalEntryRequestSchema,
   CreatePayrollRunRequestSchema,
+  MatchBankStatementLineRequestSchema,
   BulkClassAttendanceRequestSchema,
   RecordAttendanceEventRequestSchema,
+  RecordFieldVisitRequestSchema,
   RecordFeePaymentRequestSchema,
   SelfAttendanceRequestSchema,
   RecordInventoryMovementRequestSchema,
@@ -323,6 +336,73 @@ export class TenantOperationsController {
     );
   }
 
+  @Get('accounting/bank-statements')
+  @RequirePermission(PermissionKeys.ACCOUNTING_BANK_RECON_VIEW)
+  listBankStatements(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.operations.listBankStatements(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Get('accounting/bank-statements/:statementId')
+  @RequirePermission(PermissionKeys.ACCOUNTING_BANK_RECON_VIEW)
+  getBankStatement(
+    @CurrentStaff() actor: StaffActor,
+    @Param('statementId') statementId: string,
+  ) {
+    return this.operations.getBankStatement(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      statementId,
+    );
+  }
+
+  @Post('accounting/bank-statements')
+  @RequirePermission(PermissionKeys.ACCOUNTING_BANK_RECON_MANAGE)
+  createBankStatement(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.createBankStatement(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      CreateBankStatementRequestSchema.parse(body),
+    );
+  }
+
+  @Post('accounting/bank-statements/lines/:lineId/match')
+  @RequirePermission(PermissionKeys.ACCOUNTING_BANK_RECON_MANAGE)
+  matchBankLine(
+    @CurrentStaff() actor: StaffActor,
+    @Param('lineId') lineId: string,
+    @Body() body: unknown,
+  ) {
+    return this.operations.matchBankStatementLine(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      lineId,
+      MatchBankStatementLineRequestSchema.parse(body),
+    );
+  }
+
+  @Post('accounting/bank-statements/:statementId/complete')
+  @RequirePermission(PermissionKeys.ACCOUNTING_BANK_RECON_MANAGE)
+  completeBankStatement(
+    @CurrentStaff() actor: StaffActor,
+    @Param('statementId') statementId: string,
+  ) {
+    return this.operations.completeBankStatement(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      statementId,
+    );
+  }
+
   @Get('payroll/runs')
   @RequirePermission(PermissionKeys.PAYROLL_RUNS_VIEW)
   listPayroll(
@@ -357,6 +437,34 @@ export class TenantOperationsController {
       actor.grants,
       runId,
     );
+  }
+
+  @Get('payroll/runs/:runId/payslips')
+  @RequirePermission(PermissionKeys.PAYROLL_PAYSLIPS_VIEW)
+  listPayslips(@CurrentStaff() actor: StaffActor, @Param('runId') runId: string) {
+    return this.operations.listPayslips(getRequestTenant()!.tenantId, actor.grants, runId);
+  }
+
+  @Get('payroll/runs/:runId/payslips/:itemId/pdf')
+  @RequirePermission(PermissionKeys.PAYROLL_PAYSLIPS_VIEW)
+  async getPayslipPdf(
+    @CurrentStaff() actor: StaffActor,
+    @Param('runId') runId: string,
+    @Param('itemId') itemId: string,
+  ) {
+    const tenant = getRequestTenant()!;
+    const { buffer, filename } = await this.operations.getPayslipPdf(
+      tenant.tenantId,
+      actor.grants,
+      runId,
+      itemId,
+      tenant.primaryHostname || '',
+      tenant.slug,
+    );
+    return new StreamableFile(buffer, {
+      type: 'application/pdf',
+      disposition: `attachment; filename="${filename}"`,
+    });
   }
 
   @Get('ops/inventory/items')
@@ -588,6 +696,27 @@ export class TenantOperationsController {
       actor.id,
       actor.grants,
       UpsertWebsitePageRequestSchema.parse(body),
+    );
+  }
+
+  @Get('ops/field-visits')
+  @RequirePermission(PermissionKeys.FIELD_VISITS_VIEW)
+  listFieldVisits(@CurrentStaff() actor: StaffActor, @Query('branchId') branchId?: string) {
+    return this.operations.listFieldInspectionVisits(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+    );
+  }
+
+  @Post('ops/field-visits')
+  @RequirePermission(PermissionKeys.FIELD_VISITS_MANAGE)
+  recordFieldVisit(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
+    return this.operations.recordFieldInspectionVisit(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      RecordFieldVisitRequestSchema.parse(body),
     );
   }
 }

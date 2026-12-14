@@ -53,8 +53,8 @@ Defaults from `.env.example` (`PLATFORM_BOOTSTRAP_*` / `TENANT_BOOTSTRAP_PASSWOR
 | Portal             | URL                   | How to sign in             | Email                                     | Password          |
 | ------------------ | --------------------- | -------------------------- | ----------------------------------------- | ----------------- |
 | Platform (Zamfara) | http://localhost:4300 | Agency login → `/gov`      | see table below                           | `ChangeMeNow!`    |
-| School             | http://localhost:4301 | Tenant host + staff login  | `admin@{slug}.school.local`               | `ChangeMeNow!`    |
-| Family             | http://localhost:4302 | Tenant host + family login | Granted by school (`family.access.grant`) | Set at grant time |
+| School             | http://{slug}.localhost:4301 | Subdomain auto-binds tenant   | `admin@{slug}.school.local`               | `ChangeMeNow!`    |
+| Family             | http://{slug}.localhost:4302 | Same subdomain as the school  | Granted by school (`family.access.grant`) | Set at grant time |
 
 **Education agency logins** (Platform portal · hierarchy: Federal MoE → State MoE → UBEC → ZSUBEB → LGEA → Schools)
 
@@ -74,18 +74,20 @@ Defaults from `.env.example` (`PLATFORM_BOOTSTRAP_*` / `TENANT_BOOTSTRAP_PASSWOR
 
 1. Open the portal on `http://localhost:…` (not `127.0.0.1` — RP ID is `WEBAUTHN_RP_ID=localhost`).
 2. Sign in with password, go to **Settings**, click **Add passkey**.
-3. Next visit, use **Sign in with passkey** (school still needs the tenant hostname first).
+3. Next visit, use **Sign in with passkey** from the school subdomain (RP ID is `localhost`, which covers `*.localhost`).
 
 **School notes**
 
-- After you provision a tenant with slug `acme`, use host `acme.school.plentywise.local` (or the hostname shown in landlord) and email `admin@acme.school.local`.
-- School/family portals send `X-Plentywise-Tenant-Host` (or the browser host) so the API can resolve the tenant DB.
+- After you provision a tenant with slug `acme`, open **http://acme.localhost:4301** (family: **http://acme.localhost:4302**) and sign in as `admin@acme.school.local`.
+- Custom domains are optional verified aliases on the same SPA; add them under landlord → tenant → Domains.
+- Login has no hostname field — open the school subdomain or custom domain so the portal can bind the tenant.
+- Portals send `X-Plentywise-Tenant-Host` when the API is on a platform host (`localhost:3100`).
 
 **Demo dataset (optional)**
 
-Set `SEED_DEMO_DATA=true` in `.env`, restart the API, then use tenant host `gusau-model.school.plentywise.local` on School (`http://localhost:4301`) and Family (`http://localhost:4302`). Password for all rows below is `ChangeMeNow!` (`TENANT_BOOTSTRAP_PASSWORD` / `PLATFORM_BOOTSTRAP_PASSWORD`).
+Set `SEED_DEMO_DATA=true` in `.env`, restart the API, then open School at `http://gusau-model.localhost:4301` and Family at `http://gusau-model.localhost:4302`. Password for all rows below is `ChangeMeNow!` (`TENANT_BOOTSTRAP_PASSWORD` / `PLATFORM_BOOTSTRAP_PASSWORD`).
 
-**School staff logins** (School portal · host `gusau-model.school.plentywise.local`)
+**School staff logins** (School portal · `http://gusau-model.localhost:4301`)
 
 | Role                      | Email                                   | Campus scope        |
 | ------------------------- | --------------------------------------- | ------------------- |
@@ -121,8 +123,9 @@ The seeder is idempotent and refused when `NODE_ENV=production`.
 
 ## Tenant hostnames
 
-Each school gets a platform subdomain automatically: `{slug}.{TENANT_BASE_DOMAIN}` (default `school.plentywise.local`).  
-Custom domains can be added on the landlord tenant page, verified via DNS TXT, issued SSL (`DOMAIN_SSL_MODE=local|acme`), then optionally set as primary. The subdomain remains a valid alternative host.
+Each school gets a platform subdomain automatically: `{slug}.{TENANT_BASE_DOMAIN}` (local default `localhost` → `http://{slug}.localhost:4301`).  
+Custom domains can be added on the landlord tenant page, verified via DNS TXT, issued SSL (`DOMAIN_SSL_MODE=local|acme`), then optionally set as primary. Point the custom domain at the same school SPA; the platform subdomain remains a valid alternative host.  
+Set `TENANT_BASE_DOMAIN` to your production base (e.g. `schools.example.com`) and `TRUST_PROXY=true` when the API sits behind a reverse proxy that forwards `X-Forwarded-Host`.
 
 ## Payments & support access
 

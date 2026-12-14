@@ -46,6 +46,15 @@ interface WebsitePage {
   published: boolean;
 }
 
+interface FieldVisitRow {
+  id: string;
+  visitedOn: string;
+  inspectorName: string;
+  scorePercent: number | null;
+  withinGeofence: boolean | null;
+  offlineSynced: boolean;
+}
+
 interface StudentOption {
   id: string;
   firstName: string;
@@ -80,6 +89,9 @@ interface StudentOption {
         }
         @if (institution.website() && auth.hasPermission('ops.website.view')) {
           <button type="button" class="pw-tab" [class.is-active]="tab() === 'website'" (click)="switchTab('website')">Website</button>
+        }
+        @if (auth.hasPermission('field.visits.view')) {
+          <button type="button" class="pw-tab" [class.is-active]="tab() === 'field'" (click)="switchTab('field')">Field visits</button>
         }
       </div>
 
@@ -408,6 +420,54 @@ interface StudentOption {
           </div>
         </section>
       }
+
+      @if (tab() === 'field' && auth.hasPermission('field.visits.view')) {
+        <section class="pw-table-section">
+          <header class="pw-table-section-head">
+            <div>
+              <h2>Field inspection visits</h2>
+              <p>LGEA / SUBEB visits with geofence validation (FLD-01/02).</p>
+            </div>
+            @if (auth.hasPermission('field.visits.manage')) {
+              <button type="button" class="pw-button pw-button-primary" (click)="open.set('field')">Record visit</button>
+            }
+          </header>
+          @if (open() === 'field' && auth.hasPermission('field.visits.manage')) {
+            <form class="pw-form pw-form-panel" [formGroup]="fieldVisitForm" (ngSubmit)="saveFieldVisit()">
+              <div class="pw-form-grid">
+                <label class="pw-field"><span>Inspector</span><input formControlName="inspectorName" /></label>
+                <label class="pw-field"><span>Visit date</span><input type="date" formControlName="visitedOn" /></label>
+                <label class="pw-field"><span>Score %</span><input type="number" formControlName="scorePercent" min="0" max="100" /></label>
+                <label class="pw-field"><span>Latitude</span><input type="number" step="any" formControlName="latitude" /></label>
+                <label class="pw-field"><span>Longitude</span><input type="number" step="any" formControlName="longitude" /></label>
+              </div>
+              <label class="pw-field"><span>Notes</span><textarea rows="3" formControlName="notes"></textarea></label>
+              <div class="pw-modal-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
+                <button type="submit" class="pw-button pw-button-primary" [disabled]="fieldVisitForm.invalid || busy()">Save</button>
+              </div>
+            </form>
+          }
+          <div class="pw-table-wrap">
+            <table class="pw-table">
+              <thead><tr><th>Date</th><th>Inspector</th><th>Score</th><th>Geofence</th><th>Offline</th></tr></thead>
+              <tbody>
+                @for (row of fieldVisits(); track row.id) {
+                  <tr>
+                    <td>{{ row.visitedOn }}</td>
+                    <td>{{ row.inspectorName }}</td>
+                    <td>{{ row.scorePercent ?? '—' }}</td>
+                    <td>{{ row.withinGeofence === null ? '—' : row.withinGeofence ? 'Inside' : 'Outside' }}</td>
+                    <td>{{ row.offlineSynced ? 'Synced' : 'Live' }}</td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="5" class="pw-table-empty">No visits recorded.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      }
     </div>
   `,
 })
@@ -420,7 +480,7 @@ export class CampusPageComponent implements OnInit {
   readonly branches = inject(BranchContextService);
   readonly slugifyCode = slugifyCode;
 
-  readonly tab = signal<'hostel' | 'clinic' | 'library' | 'procurement' | 'website'>('hostel');
+  readonly tab = signal<'hostel' | 'clinic' | 'library' | 'procurement' | 'website' | 'field'>('hostel');
   readonly open = signal<string | null>(null);
   readonly error = signal('');
   readonly busy = signal(false);
@@ -429,6 +489,7 @@ export class CampusPageComponent implements OnInit {
   readonly library = signal<LibraryItem[]>([]);
   readonly procurement = signal<ProcurementRow[]>([]);
   readonly website = signal<WebsitePage[]>([]);
+  readonly fieldVisits = signal<FieldVisitRow[]>([]);
   readonly students = signal<StudentOption[]>([]);
 
   readonly roomForm = this.fb.nonNullable.group({
@@ -462,6 +523,14 @@ export class CampusPageComponent implements OnInit {
     slug: ['home', Validators.required],
     bodyText: ['', Validators.required],
   });
+  readonly fieldVisitForm = this.fb.nonNullable.group({
+    inspectorName: ['', Validators.required],
+    visitedOn: [new Date().toISOString().slice(0, 10), Validators.required],
+    scorePercent: [null as number | null],
+    latitude: [null as number | null],
+    longitude: [null as number | null],
+    notes: [''],
+  });
 
   ngOnInit() {
     void this.branches.ensureLoaded();
@@ -477,7 +546,7 @@ export class CampusPageComponent implements OnInit {
     this.reload();
   }
 
-  switchTab(next: 'hostel' | 'clinic' | 'library' | 'procurement' | 'website') {
+  switchTab(next: 'hostel' | 'clinic' | 'library' | 'procurement' | 'website' | 'field') {
     this.tab.set(next);
     this.open.set(null);
   }
@@ -514,6 +583,12 @@ export class CampusPageComponent implements OnInit {
       this.http.get<ProcurementRow[]>(`${API_BASE}/tenant/ops/procurement`, { params }).subscribe({
         next: (rows) => this.procurement.set(rows),
         error: () => this.procurement.set([]),
+      });
+    }
+    if (this.auth.hasPermission('field.visits.view')) {
+      this.http.get<FieldVisitRow[]>(`${API_BASE}/tenant/ops/field-visits`, { params }).subscribe({
+        next: (rows) => this.fieldVisits.set(rows),
+        error: () => this.fieldVisits.set([]),
       });
     }
     if (this.institution.website() && this.auth.hasPermission('ops.website.view')) {
@@ -617,5 +692,23 @@ export class CampusPageComponent implements OnInit {
       return;
     }
     this.post(`${API_BASE}/tenant/ops/procurement/${id}/decision`, { decision });
+  }
+
+  saveFieldVisit() {
+    const branchId = this.branchId();
+    if (!branchId || this.fieldVisitForm.invalid) {
+      return;
+    }
+    const value = this.fieldVisitForm.getRawValue();
+    this.post(`${API_BASE}/tenant/ops/field-visits`, {
+      branchId,
+      inspectorName: value.inspectorName,
+      visitedOn: value.visitedOn,
+      scorePercent: value.scorePercent ?? undefined,
+      latitude: value.latitude ?? undefined,
+      longitude: value.longitude ?? undefined,
+      notes: value.notes || undefined,
+      offlineSynced: false,
+    });
   }
 }

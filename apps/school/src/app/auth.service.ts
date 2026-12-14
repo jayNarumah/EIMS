@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
+import { browserTenantHost } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { InstitutionProfileService } from './institution-profile.service';
 
@@ -47,18 +48,35 @@ export class AuthService {
     return this.userSignal()?.permissions.includes(permission) ?? false;
   }
 
-  async acceptImpersonation(input: {
-    accessToken: string;
-    expiresAt: string;
-    tenantHost: string;
-  }): Promise<void> {
+  /**
+   * Bind session tenant host from the browser hostname when on a subdomain
+   * or custom domain (e.g. model.localhost / school.example.com).
+   */
+  bindBrowserTenantHost(): string | null {
+    const bound = browserTenantHost();
+    if (!bound) {
+      return null;
+    }
+    sessionStorage.setItem(TENANT_HOST_KEY, bound);
+    this.tenantHostSignal.set(bound);
+    return bound;
+  }
+
+  /** SEC-B13: exchange one-time code (from URL) for session token via POST. */
+  async exchangeImpersonation(input: { code: string; tenantHost: string }): Promise<void> {
     const host = input.tenantHost.trim().toLowerCase();
     sessionStorage.setItem(TENANT_HOST_KEY, host);
-    sessionStorage.setItem(TOKEN_KEY, input.accessToken);
-    sessionStorage.setItem(EXPIRES_KEY, input.expiresAt);
-    sessionStorage.setItem(IMPERSONATION_KEY, '1');
     this.tenantHostSignal.set(host);
-    this.tokenSignal.set(input.accessToken);
+    const exchanged = await firstValueFrom(
+      this.http.post<{ accessToken: string; expiresAt: string }>(
+        `${API_BASE}/platform/impersonation/exchange`,
+        { code: input.code },
+      ),
+    );
+    sessionStorage.setItem(TOKEN_KEY, exchanged.accessToken);
+    sessionStorage.setItem(EXPIRES_KEY, exchanged.expiresAt);
+    sessionStorage.setItem(IMPERSONATION_KEY, '1');
+    this.tokenSignal.set(exchanged.accessToken);
     const ok = await this.hydrate();
     if (!ok) {
       this.clear();

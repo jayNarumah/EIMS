@@ -1,7 +1,8 @@
+import { isDevRuntime } from '../common/secure-compare';
+
 /**
- * Default Paystack credentials mirrored from ECMS tenant branding
- * (ECMS-V2 `internal/models/tenant/branding.go` PublicDefaults / PrivateDefaults).
- * Env overrides win; never fabricate a successful charge without a real provider response.
+ * Local-only Paystack test defaults (ECMS branding mirror).
+ * Outside development these MUST come from environment — never ship as production fallbacks (SEC-B01).
  */
 export const ECMS_PAYSTACK_DEFAULTS = {
   publicKey: 'pk_test_0e8e87eb3fdf39c788648eefeb54063a3c293a3d',
@@ -18,25 +19,41 @@ export interface PaystackCredentials {
 }
 
 export function resolvePaystackCredentials(): PaystackCredentials {
-  const secretKey = (process.env.PAYSTACK_SECRET_KEY ?? '').trim() || ECMS_PAYSTACK_DEFAULTS.secretKey;
-  const publicKey = (process.env.PAYSTACK_PUBLIC_KEY ?? '').trim() || ECMS_PAYSTACK_DEFAULTS.publicKey;
-  const baseUrl =
-    (process.env.PAYSTACK_BASE_URL ?? process.env.PAYSTACK_PAYMENT_URL ?? '').trim() ||
-    ECMS_PAYSTACK_DEFAULTS.baseUrl;
+  const envSecret = (process.env.PAYSTACK_SECRET_KEY ?? '').trim();
+  const envPublic = (process.env.PAYSTACK_PUBLIC_KEY ?? '').trim();
+  const envBase = (process.env.PAYSTACK_BASE_URL ?? process.env.PAYSTACK_PAYMENT_URL ?? '').trim();
   const callbackUrl = (process.env.PAYSTACK_CALLBACK_URL ?? '').trim() || null;
-  const fromEnv = Boolean(
-    (process.env.PAYSTACK_SECRET_KEY ?? '').trim() || (process.env.PAYSTACK_PUBLIC_KEY ?? '').trim(),
-  );
+
+  if (envSecret || envPublic) {
+    return {
+      publicKey: envPublic || ECMS_PAYSTACK_DEFAULTS.publicKey,
+      secretKey: envSecret || ECMS_PAYSTACK_DEFAULTS.secretKey,
+      baseUrl: (envBase || ECMS_PAYSTACK_DEFAULTS.baseUrl).replace(/\/$/, ''),
+      callbackUrl,
+      source: 'env',
+    };
+  }
+
+  if (!isDevRuntime()) {
+    throw new Error(
+      'PAYSTACK_SECRET_KEY (and ideally PAYSTACK_PUBLIC_KEY) must be set outside development',
+    );
+  }
+
   return {
-    publicKey,
-    secretKey,
-    baseUrl: baseUrl.replace(/\/$/, ''),
+    publicKey: ECMS_PAYSTACK_DEFAULTS.publicKey,
+    secretKey: ECMS_PAYSTACK_DEFAULTS.secretKey,
+    baseUrl: ECMS_PAYSTACK_DEFAULTS.baseUrl,
     callbackUrl,
-    source: fromEnv ? 'env' : 'ecms-defaults',
+    source: 'ecms-defaults',
   };
 }
 
 export function isPaystackConfigured(): boolean {
-  const creds = resolvePaystackCredentials();
-  return Boolean(creds.secretKey && creds.secretKey.startsWith('sk_'));
+  try {
+    const creds = resolvePaystackCredentials();
+    return Boolean(creds.secretKey && creds.secretKey.startsWith('sk_'));
+  } catch {
+    return false;
+  }
 }

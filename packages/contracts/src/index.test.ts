@@ -13,6 +13,18 @@ test('CreateTenantRequestSchema rejects invalid slug', () => {
       slug: 'Bad Slug',
       displayName: 'Test School',
       primaryHostname: 'test.school.plentywise.local',
+      adminEmail: 'admin@test.school.local',
+      adminDisplayName: 'Admin',
+      adminPassword: 'ChangeMeNow!',
+    }),
+  );
+});
+
+test('CreateTenantRequestSchema requires admin credentials', () => {
+  assert.throws(() =>
+    CreateTenantRequestSchema.parse({
+      slug: 'alhikmah',
+      displayName: 'Al-Hikmah College',
     }),
   );
 });
@@ -21,10 +33,14 @@ test('CreateTenantRequestSchema allows omitting primaryHostname for auto subdoma
   const parsed = CreateTenantRequestSchema.parse({
     slug: 'alhikmah',
     displayName: 'Al-Hikmah College',
+    adminEmail: 'admin@alhikmah.school.local',
+    adminDisplayName: 'School Administrator',
+    adminPassword: 'ChangeMeNow!',
   });
   assert.equal(parsed.primaryHostname, undefined);
   assert.equal(parsed.planCode, 'starter');
   assert.equal(parsed.schoolType, 'government');
+  assert.equal(parsed.adminEmail, 'admin@alhikmah.school.local');
 });
 
 test('CreateTenantRequestSchema accepts private school type', () => {
@@ -32,6 +48,9 @@ test('CreateTenantRequestSchema accepts private school type', () => {
     slug: 'sunrise-academy',
     displayName: 'Sunrise Academy',
     schoolType: 'private',
+    adminEmail: 'admin@sunrise.school.local',
+    adminDisplayName: 'Principal',
+    adminPassword: 'ChangeMeNow!',
   });
   assert.equal(parsed.schoolType, 'private');
 });

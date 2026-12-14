@@ -13,6 +13,7 @@ import { AuthService } from './auth.service';
 import { InstitutionProfileService } from './institution-profile.service';
 import { BranchContextService } from './branch-context.service';
 import { TenantBrandingLoader } from './tenant-branding.loader';
+import { filterSchoolNav } from './nav-catalog';
 
 interface SearchHit {
   kind: 'student' | 'staff' | 'class';
@@ -35,150 +36,16 @@ interface SearchHit {
       [short]="shortNav()"
     >
       <nav pwNav aria-label="Primary">
-        <a
-          routerLink="/"
-          routerLinkActive="is-active"
-          [routerLinkActiveOptions]="{ exact: true }"
-          class="pw-nav-item"
-          data-tooltip="Dashboard"
-        >
-          <pw-icon name="home" />
-          <span>Dashboard</span>
-        </a>
-        @if (auth.hasPermission('students.records.view') || auth.hasPermission('students.admissions.view')) {
-          <a routerLink="/people" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Students">
-            <pw-icon name="people" />
-            <span>Students</span>
-          </a>
-        }
-        @if (auth.hasPermission('hr.staff.view')) {
-          <a routerLink="/staff" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Staff">
-            <pw-icon name="heart" />
-            <span>Staff</span>
-          </a>
-        }
-        @if (auth.hasPermission('academics.structure.view') || auth.hasPermission('academics.classes.view')) {
-          <a routerLink="/academics" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Academics">
-            <pw-icon name="book" />
-            <span>Academics</span>
-          </a>
-        }
-        @if (
-          auth.hasPermission('academics.assignments.view') ||
-          auth.hasPermission('academics.assignments.manage') ||
-          auth.hasPermission('exams.schemes.view') ||
-          auth.hasPermission('exams.results.view') ||
-          auth.hasPermission('exams.results.manage') ||
-          auth.hasPermission('exams.results.approve') ||
-          auth.hasPermission('exams.report_cards.view') ||
-          auth.hasPermission('exams.report_cards.manage')
-        ) {
-          <a routerLink="/assessments" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Assessments">
-            <pw-icon name="chart" />
-            <span>Assessments</span>
-          </a>
-        }
-        @if (
-          auth.hasPermission('exams.papers.view') ||
-          auth.hasPermission('exams.results.view') ||
-          auth.hasPermission('exams.results.manage') ||
-          auth.hasPermission('exams.report_cards.view') ||
-          auth.hasPermission('exams.report_cards.manage') ||
-          (institution.lms() &&
-            (auth.hasPermission('lms.courses.view') ||
-              auth.hasPermission('lms.submissions.view') ||
-              auth.hasPermission('lms.submissions.manage'))) ||
-          (institution.islamiyyah() && auth.hasPermission('islamiyyah.records.view')) ||
-          (institution.cbt() &&
-            (auth.hasPermission('cbt.sessions.view') ||
-              auth.hasPermission('cbt.sessions.manage') ||
-              auth.hasPermission('cbt.attempt.take'))) ||
-          auth.hasPermission('comms.send') ||
-          auth.hasPermission('offline.sync')
-        ) {
-          <a routerLink="/learning" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Learning">
-            <pw-icon name="monitor" />
-            <span>Learning</span>
-          </a>
-        }
-        @if (
-          auth.hasPermission('fees.invoices.view') ||
-          auth.hasPermission('fees.structures.view') ||
-          auth.hasPermission('fees.methods.view') ||
-          auth.hasPermission('fees.checkout.initiate') ||
-          auth.hasPermission('fees.payments.record')
-        ) {
-          <a routerLink="/fees" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Fees">
-            <pw-icon name="card" />
-            <span>Fees</span>
-          </a>
-        }
-        @if (
-          auth.hasPermission('attendance.records.view') ||
-          auth.hasPermission('attendance.students.record') ||
-          auth.hasPermission('attendance.zones.configure') ||
-          auth.hasPermission('attendance.self.checkin') ||
-          auth.hasPermission('attendance.self.checkout')
-        ) {
-          <a routerLink="/attendance" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Attendance">
-            <pw-icon name="people" />
-            <span>Attendance</span>
-          </a>
-        }
-        @if (auth.hasPermission('documents.letters.view') || auth.hasPermission('documents.letters.manage')) {
-          <a routerLink="/documents" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Documents">
-            <pw-icon name="mail" />
-            <span>Documents</span>
-          </a>
-        }
-        @if (
-          (institution.financeOps() &&
-            (auth.hasPermission('expenses.claims.view') ||
-              auth.hasPermission('accounting.journals.view') ||
-              auth.hasPermission('payroll.runs.view') ||
-              auth.hasPermission('payroll.payouts.execute'))) ||
-          auth.hasPermission('ops.inventory.view') ||
-          auth.hasPermission('ops.transport.view') ||
-          auth.hasPermission('ops.transport.manage')
-        ) {
-          <a routerLink="/operations" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Operations">
-            <pw-icon name="building" />
-            <span>Operations</span>
-          </a>
-        }
-        @if (
-          institution.campusOps() &&
-          (auth.hasPermission('ops.hostel.view') ||
-            auth.hasPermission('ops.clinic.view') ||
-            auth.hasPermission('ops.library.view') ||
-            auth.hasPermission('ops.procurement.view') ||
-            auth.hasPermission('ops.website.view'))
-        ) {
-          <a routerLink="/campus" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Campus">
-            <pw-icon name="building" />
-            <span>Campus</span>
-          </a>
-        }
-        @if (auth.hasPermission('reports.catalog.view') || auth.hasPermission('reports.run')) {
-          <a routerLink="/reports" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Reports">
-            <pw-icon name="chart" />
-            <span>Reports</span>
-          </a>
-        }
-        @if (auth.hasPermission('organization.branches.view')) {
-          <a routerLink="/branches" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Branches">
-            <pw-icon name="building" />
-            <span>Branches</span>
-          </a>
-        }
-        @if (auth.hasPermission('settings.values.view') || auth.hasPermission('settings.values.update')) {
-          <a routerLink="/audit" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Audit">
-            <pw-icon name="chart" />
-            <span>Audit</span>
-          </a>
-          <a routerLink="/settings" routerLinkActive="is-active" class="pw-nav-item" data-tooltip="Settings">
-            <pw-icon name="card" />
-            <span>Settings</span>
+        @for (item of navItems(); track item.path) {
+          <a
+            [routerLink]="item.path"
+            routerLinkActive="is-active"
+            [routerLinkActiveOptions]="item.exact ? { exact: true } : { exact: false }"
+            class="pw-nav-item"
+            [attr.data-tooltip]="item.label"
+          >
+            <pw-icon [name]="item.icon" />
+            <span>{{ item.label }}</span>
           </a>
         }
       </nav>
@@ -423,76 +290,18 @@ export class ShellComponent implements OnInit {
   private classesCache: Array<{ id: string; name: string; code?: string }> = [];
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
-  readonly navCount = computed(() => {
-    let count = 1; // Dashboard
-    if (this.auth.hasPermission('students.records.view') || this.auth.hasPermission('students.admissions.view')) count += 1;
-    if (this.auth.hasPermission('hr.staff.view')) count += 1;
-    if (this.auth.hasPermission('academics.structure.view') || this.auth.hasPermission('academics.classes.view')) count += 1;
-    if (
-      this.auth.hasPermission('exams.papers.view') ||
-      this.auth.hasPermission('exams.results.view') ||
-      this.auth.hasPermission('exams.results.manage') ||
-      this.auth.hasPermission('exams.report_cards.view') ||
-      this.auth.hasPermission('exams.report_cards.manage') ||
-      this.auth.hasPermission('lms.courses.view') ||
-      this.auth.hasPermission('lms.submissions.view') ||
-      this.auth.hasPermission('lms.submissions.manage') ||
-      this.auth.hasPermission('islamiyyah.records.view') ||
-      this.auth.hasPermission('cbt.sessions.view') ||
-      this.auth.hasPermission('cbt.sessions.manage') ||
-      this.auth.hasPermission('cbt.attempt.take') ||
-      this.auth.hasPermission('comms.send') ||
-      this.auth.hasPermission('offline.sync')
-    ) {
-      count += 1;
-    }
-    if (
-      this.auth.hasPermission('fees.invoices.view') ||
-      this.auth.hasPermission('fees.structures.view') ||
-      this.auth.hasPermission('fees.checkout.initiate') ||
-      this.auth.hasPermission('fees.payments.record')
-    ) {
-      count += 1;
-    }
-    if (
-      this.auth.hasPermission('attendance.records.view') ||
-      this.auth.hasPermission('attendance.students.record') ||
-      this.auth.hasPermission('attendance.zones.configure') ||
-      this.auth.hasPermission('attendance.self.checkin') ||
-      this.auth.hasPermission('attendance.self.checkout')
-    ) {
-      count += 1;
-    }
-    if (
-      this.auth.hasPermission('expenses.claims.view') ||
-      this.auth.hasPermission('accounting.journals.view') ||
-      this.auth.hasPermission('payroll.runs.view') ||
-      this.auth.hasPermission('payroll.payouts.execute') ||
-      this.auth.hasPermission('ops.inventory.view') ||
-      this.auth.hasPermission('ops.transport.view') ||
-      this.auth.hasPermission('ops.transport.manage')
-    ) {
-      count += 1;
-    }
-    if (
-      this.institution.campusOps() &&
-      (this.auth.hasPermission('ops.hostel.view') ||
-        this.auth.hasPermission('ops.clinic.view') ||
-        this.auth.hasPermission('ops.library.view') ||
-        this.auth.hasPermission('ops.procurement.view') ||
-        this.auth.hasPermission('ops.website.view'))
-    ) {
-      count += 1;
-    }
-    if (this.auth.hasPermission('reports.catalog.view') || this.auth.hasPermission('reports.run')) count += 1;
-    if (this.auth.hasPermission('organization.branches.view')) count += 1;
-    if (this.auth.hasPermission('settings.values.view') || this.auth.hasPermission('settings.values.update')) {
-      count += 2; // audit + settings
-    }
-    return count;
-  });
+  /** NAV-01: menus from grant catalog + module flags. */
+  readonly navItems = computed(() =>
+    filterSchoolNav((permission) => this.auth.hasPermission(permission), {
+      lms: this.institution.lms(),
+      cbt: this.institution.cbt(),
+      islamiyyah: this.institution.islamiyyah(),
+      financeOps: this.institution.financeOps(),
+      campusOps: this.institution.campusOps(),
+    }),
+  );
 
-  readonly shortNav = computed(() => this.navCount() <= 2);
+  readonly shortNav = computed(() => this.navItems().length <= 2);
 
   get initials() {
     const name = this.auth.user()?.displayName?.trim() || 'SC';

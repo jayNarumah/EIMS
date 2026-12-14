@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
+import { browserTenantHost } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 
 export interface AuthUser {
@@ -40,6 +41,16 @@ export class AuthService {
     () => !!this.tokenSignal() && !!this.userSignal() && !!this.tenantHostSignal(),
   );
   readonly isStudent = computed(() => this.userSignal()?.accountKind === 'student');
+
+  bindBrowserTenantHost(): string | null {
+    const bound = browserTenantHost();
+    if (!bound) {
+      return null;
+    }
+    sessionStorage.setItem(TENANT_HOST_KEY, bound);
+    this.tenantHostSignal.set(bound);
+    return bound;
+  }
 
   tenantHeaders(): HttpHeaders {
     const host = this.tenantHostSignal();

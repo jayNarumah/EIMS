@@ -5,6 +5,7 @@ import {
   CreateAdmissionRequestSchema,
   CreateEnrollmentRequestSchema,
   CreateStudentRequestSchema,
+  ReviewFamilyAdmissionRequestSchema,
   TransferStudentRequestSchema,
   UpdateStudentRequestSchema,
 } from '@plentywise/contracts';
@@ -136,6 +137,35 @@ export class TenantStudentsController {
       actor.id,
       actor.grants,
       input,
+    );
+  }
+
+  @Get('family/admissions')
+  @RequirePermission(PermissionKeys.STUDENTS_ADMISSIONS_FAMILY_REVIEW)
+  listFamilyAdmissions(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.students.listFamilyAdmissionApplications(getRequestTenant()!.tenantId, actor.grants, {
+      branchId,
+      status,
+    });
+  }
+
+  @Post('family/admissions/:applicationId/review')
+  @RequirePermission(PermissionKeys.STUDENTS_ADMISSIONS_FAMILY_REVIEW)
+  reviewFamilyAdmission(
+    @CurrentStaff() actor: StaffActor,
+    @Param('applicationId') applicationId: string,
+    @Body() body: unknown,
+  ) {
+    return this.students.reviewFamilyAdmissionApplication(
+      getRequestTenant()!.tenantId,
+      actor.id,
+      actor.grants,
+      applicationId,
+      ReviewFamilyAdmissionRequestSchema.parse(body),
     );
   }
 

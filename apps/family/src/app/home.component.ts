@@ -13,6 +13,13 @@ import {
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
 import { TenantBrandingLoader } from './tenant-branding.loader';
+import {
+  type FamilyTabId,
+  familyPageSubtitle,
+  familyPageTitle,
+  filterFamilyNav,
+  isFamilyTabId,
+} from './nav-catalog';
 
 interface FamilyChild {
   studentId: string;
@@ -103,7 +110,20 @@ interface FamilyCbtSession {
   };
 }
 
-type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'transport' | 'notices';
+interface FamilyAdmissionApplication {
+  id: string;
+  branchId: string;
+  applicantFirstName: string;
+  applicantLastName: string;
+  status: string;
+  createdAt: string;
+}
+
+interface AdmissionBranch {
+  id: string;
+  name: string;
+  code: string;
+}
 
 interface FamilyTransport {
   assigned: boolean;
@@ -304,66 +324,18 @@ interface FamilyTransport {
       [markSrc]="branding.branding().logoMarkUrl"
     >
       <nav pwNav aria-label="Primary">
-        <a
-          class="pw-nav-item"
-          data-tooltip="Home"
-          href="#"
-          [class.is-active]="tab() === 'home'"
-          (click)="setTab('home', $event)"
-        >
-          <pw-icon name="home" />
-          <span>Home</span>
-        </a>
-        <a
-          class="pw-nav-item"
-          data-tooltip="Fees"
-          href="#"
-          [class.is-active]="tab() === 'fees'"
-          (click)="setTab('fees', $event)"
-        >
-          <pw-icon name="card" />
-          <span>Fees</span>
-        </a>
-        <a
-          class="pw-nav-item"
-          data-tooltip="Exams"
-          href="#"
-          [class.is-active]="tab() === 'exams'"
-          (click)="setTab('exams', $event)"
-        >
-          <pw-icon name="book" />
-          <span>Exams</span>
-        </a>
-        <a
-          class="pw-nav-item"
-          data-tooltip="Attendance"
-          href="#"
-          [class.is-active]="tab() === 'attendance'"
-          (click)="setTab('attendance', $event)"
-        >
-          <pw-icon name="people" />
-          <span>Attendance</span>
-        </a>
-        <a
-          class="pw-nav-item"
-          data-tooltip="Transport"
-          href="#"
-          [class.is-active]="tab() === 'transport'"
-          (click)="setTab('transport', $event)"
-        >
-          <pw-icon name="building" />
-          <span>Transport</span>
-        </a>
-        <a
-          class="pw-nav-item"
-          data-tooltip="Notices"
-          href="#"
-          [class.is-active]="tab() === 'notices'"
-          (click)="setTab('notices', $event)"
-        >
-          <pw-icon name="bell" />
-          <span>Notices</span>
-        </a>
+        @for (item of navItems(); track item.id) {
+          <a
+            class="pw-nav-item"
+            [attr.data-tooltip]="item.label"
+            href="#"
+            [class.is-active]="tab() === item.id"
+            (click)="setTab(item.id, $event)"
+          >
+            <pw-icon [name]="item.icon" />
+            <span>{{ item.label }}</span>
+          </a>
+        }
       </nav>
       <div pwTopbar class="pw-topbar-account">
         <span class="pw-topbar-avatar" aria-hidden="true">{{ initials }}</span>
@@ -406,24 +378,18 @@ interface FamilyTransport {
         }
 
         <nav class="pw-tabs pw-family-tabs" role="tablist" aria-label="Family sections">
-          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'home'" [attr.aria-selected]="tab() === 'home'" (click)="setTab('home')">
-            Home
-          </button>
-          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'fees'" [attr.aria-selected]="tab() === 'fees'" (click)="setTab('fees')">
-            Fees
-          </button>
-          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'exams'" [attr.aria-selected]="tab() === 'exams'" (click)="setTab('exams')">
-            Exams
-          </button>
-          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'attendance'" [attr.aria-selected]="tab() === 'attendance'" (click)="setTab('attendance')">
-            Attendance
-          </button>
-          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'transport'" [attr.aria-selected]="tab() === 'transport'" (click)="setTab('transport')">
-            Transport
-          </button>
-          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'notices'" [attr.aria-selected]="tab() === 'notices'" (click)="setTab('notices')">
-            Notices
-          </button>
+          @for (item of navItems(); track item.id) {
+            <button
+              type="button"
+              class="pw-tab"
+              role="tab"
+              [class.is-active]="tab() === item.id"
+              [attr.aria-selected]="tab() === item.id"
+              (click)="setTab(item.id)"
+            >
+              {{ item.label }}
+            </button>
+          }
         </nav>
 
         <div class="pw-family-layout" [attr.aria-busy]="loading()">
@@ -473,15 +439,21 @@ interface FamilyTransport {
                     <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
                     <div class="pw-kpi-copy">
                       <span>{{ auth.isStudent() ? 'Profile' : 'Children' }}</span>
-                      <strong>{{ children().length }}</strong>
-                      <em>{{ auth.isStudent() ? 'Your school record' : 'Verified on this account' }}</em>
+                      <strong>
+                        @if (auth.isStudent() && auth.user()?.admissionNumber) {
+                          {{ auth.user()!.admissionNumber }}
+                        } @else {
+                          {{ children().length }}
+                        }
+                      </strong>
+                      <em>{{ auth.isStudent() ? 'Admission number' : 'Verified on this account' }}</em>
                     </div>
                   </article>
                   <button type="button" class="pw-kpi" data-tone="amber" (click)="setTab('fees')">
                     <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="card" /></span>
                     <div class="pw-kpi-copy">
                       <span>Open fees</span>
-                      <strong>{{ selected() ? outstandingCount() : '—' }}</strong>
+                      <strong>{{ auth.isStudent() ? studentOpenFeesCount() : selected() ? outstandingCount() : '—' }}</strong>
                       <em>
                         @if (selected()) {
                           Unpaid for {{ selected()!.firstName }}
@@ -507,6 +479,16 @@ interface FamilyTransport {
                       </em>
                     </div>
                   </button>
+                  @if (auth.isStudent()) {
+                    <button type="button" class="pw-kpi" data-tone="teal" (click)="setTab('transport')">
+                      <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="building" /></span>
+                      <div class="pw-kpi-copy">
+                        <span>Transport</span>
+                        <strong>{{ transport()?.assigned ? transport()!.routeCode || 'Yes' : '—' }}</strong>
+                        <em>Route assignment</em>
+                      </div>
+                    </button>
+                  }
                 </section>
               }
 
@@ -600,7 +582,7 @@ interface FamilyTransport {
                       >
                         {{ busy() ? 'Starting…' : 'Pay selected' }}
                       </button>
-                    </div>
+    </div>
                   } @else {
                     <div class="pw-empty">
                       <strong>No open invoices</strong>
@@ -1051,6 +1033,52 @@ interface FamilyTransport {
               }
             }
 
+            @if (tab() === 'admissions') {
+              <section class="pw-panel">
+                <header class="pw-panel-head">
+                  <div>
+                    <h2>New application</h2>
+                    <p>Submitted applications are reviewed by the school admissions desk.</p>
+                  </div>
+                </header>
+                <div class="pw-form">
+                  <label class="pw-field">
+                    <span>Campus</span>
+                    <select [value]="admissionBranchId()" (change)="admissionBranchId.set($any($event.target).value)">
+                      <option value="">Select branch</option>
+                      @for (branch of admissionBranches(); track branch.id) {
+                        <option [value]="branch.id">{{ branch.name }}</option>
+                      }
+                    </select>
+                  </label>
+                  <section class="pw-form-grid">
+                    <label class="pw-field"><span>Applicant first name</span><input [value]="admissionFirstName()" (input)="admissionFirstName.set($any($event.target).value)" /></label>
+                    <label class="pw-field"><span>Applicant last name</span><input [value]="admissionLastName()" (input)="admissionLastName.set($any($event.target).value)" /></label>
+                    <label class="pw-field"><span>Date of birth</span><input type="date" [value]="admissionDob()" (input)="admissionDob.set($any($event.target).value)" /></label>
+                    <label class="pw-field"><span>Guardian name</span><input [value]="admissionGuardianName()" (input)="admissionGuardianName.set($any($event.target).value)" /></label>
+                    <label class="pw-field"><span>Guardian email</span><input type="email" [value]="admissionGuardianEmail()" (input)="admissionGuardianEmail.set($any($event.target).value)" /></label>
+                    <label class="pw-field"><span>Guardian phone</span><input [value]="admissionGuardianPhone()" (input)="admissionGuardianPhone.set($any($event.target).value)" /></label>
+                  </section>
+                  <label class="pw-field"><span>Notes</span><textarea rows="3" [value]="admissionNotes()" (input)="admissionNotes.set($any($event.target).value)"></textarea></label>
+                  <button type="button" class="pw-button pw-button-primary" [disabled]="busy() || !canSubmitAdmission()" (click)="submitAdmission()">Submit application</button>
+                </div>
+              </section>
+              <section class="pw-panel">
+                <header class="pw-panel-head"><div><h2>Your applications</h2></div><p>{{ myAdmissions().length }}</p></header>
+                <ul class="pw-notice-list">
+                  @for (app of myAdmissions(); track app.id) {
+                    <li>
+                      <strong>{{ app.applicantFirstName }} {{ app.applicantLastName }}</strong>
+                      <span class="pw-pill">{{ app.status }}</span>
+                      <em>{{ formatDate(app.createdAt) }}</em>
+                    </li>
+                  } @empty {
+                    <li><span>No submissions yet.</span></li>
+                  }
+                </ul>
+              </section>
+            }
+
             @if (tab() === 'notices') {
               <section class="pw-panel">
                 <header class="pw-panel-head">
@@ -1094,7 +1122,15 @@ export class HomeComponent implements OnInit {
   private readonly brandingLoader = inject(TenantBrandingLoader);
   private readonly confirm = inject(ConfirmService);
 
-  readonly tab = signal<FamilyTab>('home');
+  readonly tab = signal<FamilyTabId>('home');
+
+  readonly navFlags = computed(() => ({
+    admissions: !this.auth.isStudent(),
+  }));
+
+  readonly navItems = computed(() => filterFamilyNav(this.navFlags()));
+
+  readonly activeNavItem = computed(() => this.navItems().find((item) => item.id === this.tab()));
   readonly children = signal<FamilyChild[]>([]);
   readonly notices = signal<Notice[]>([]);
   readonly selected = signal<FamilyChild | null>(null);
@@ -1119,6 +1155,17 @@ export class HomeComponent implements OnInit {
   readonly paymentNotice = signal('');
   readonly busy = signal(false);
   readonly loading = signal(true);
+  readonly admissionBranches = signal<AdmissionBranch[]>([]);
+  readonly myAdmissions = signal<FamilyAdmissionApplication[]>([]);
+  readonly admissionBranchId = signal('');
+  readonly admissionFirstName = signal('');
+  readonly admissionLastName = signal('');
+  readonly admissionDob = signal('');
+  readonly admissionGuardianName = signal('');
+  readonly admissionGuardianEmail = signal('');
+  readonly admissionGuardianPhone = signal('');
+  readonly admissionNotes = signal('');
+  readonly studentOpenFeesCount = signal(0);
 
   readonly selectedOpenOutstandingMinor = computed(() =>
     this.openFees()
@@ -1139,39 +1186,11 @@ export class HomeComponent implements OnInit {
   }
 
   get tabTitle() {
-    switch (this.tab()) {
-      case 'fees':
-        return 'Fees';
-      case 'exams':
-        return 'Exams & learning';
-      case 'attendance':
-        return 'Attendance';
-      case 'transport':
-        return 'Transport';
-      case 'notices':
-        return 'Notices';
-      default:
-        return this.greeting;
-    }
+    return familyPageTitle(this.tab(), this.activeNavItem(), this.greeting);
   }
 
   get tabSubtitle() {
-    switch (this.tab()) {
-      case 'fees':
-        return 'Review invoices and pay online for linked children.';
-      case 'exams':
-        return 'Results, report cards, assignments, and CBT for the selected profile.';
-      case 'attendance':
-        return 'Recent presence events for the selected profile.';
-      case 'transport':
-        return 'School bus route and pickup for the selected profile.';
-      case 'notices':
-        return 'Updates published by the school.';
-      default:
-        return this.auth.isStudent()
-          ? 'Review fees, results, attendance, and notices from one place.'
-          : 'Stay close to school life for every linked child.';
-    }
+    return familyPageSubtitle(this.tab(), this.activeNavItem(), this.auth.isStudent());
   }
 
   get accountHint() {
@@ -1193,14 +1212,7 @@ export class HomeComponent implements OnInit {
   ngOnInit() {
     void this.brandingLoader.refreshFromSession();
     const requestedTab = this.route.snapshot.queryParamMap.get('tab');
-    if (
-      requestedTab === 'fees' ||
-      requestedTab === 'exams' ||
-      requestedTab === 'attendance' ||
-      requestedTab === 'transport' ||
-      requestedTab === 'notices' ||
-      requestedTab === 'home'
-    ) {
+    if (isFamilyTabId(requestedTab) && this.navItems().some((item) => item.id === requestedTab)) {
       this.tab.set(requestedTab);
     }
     this.loading.set(true);
@@ -1221,16 +1233,75 @@ export class HomeComponent implements OnInit {
       next: (rows) => this.notices.set(rows),
       error: () => this.notices.set([]),
     });
+    this.loadOpenFees();
+    this.http.get<AdmissionBranch[]>(`${API_BASE}/family/admission-branches`).subscribe({
+      next: (rows) => {
+        this.admissionBranches.set(rows);
+        if (rows[0] && !this.admissionBranchId()) {
+          this.admissionBranchId.set(rows[0].id);
+        }
+      },
+      error: () => this.admissionBranches.set([]),
+    });
     if (!this.auth.isStudent()) {
-      this.loadOpenFees();
+      this.loadMyAdmissions();
     }
     this.verifyReturnPayment();
+  }
+
+  loadMyAdmissions() {
+    this.http.get<FamilyAdmissionApplication[]>(`${API_BASE}/family/admissions`).subscribe({
+      next: (rows) => this.myAdmissions.set(rows),
+      error: () => this.myAdmissions.set([]),
+    });
+  }
+
+  canSubmitAdmission() {
+    return Boolean(
+      this.admissionBranchId() &&
+      this.admissionFirstName().trim() &&
+      this.admissionLastName().trim() &&
+      this.admissionGuardianName().trim() &&
+      this.admissionGuardianEmail().trim(),
+    );
+  }
+
+  submitAdmission() {
+    if (!this.canSubmitAdmission()) {
+      return;
+    }
+    this.busy.set(true);
+    this.http
+      .post(`${API_BASE}/family/admissions`, {
+        branchId: this.admissionBranchId(),
+        applicantFirstName: this.admissionFirstName().trim(),
+        applicantLastName: this.admissionLastName().trim(),
+        dateOfBirth: this.admissionDob() || undefined,
+        guardianName: this.admissionGuardianName().trim(),
+        guardianEmail: this.admissionGuardianEmail().trim(),
+        guardianPhone: this.admissionGuardianPhone().trim() || undefined,
+        notes: this.admissionNotes().trim() || undefined,
+      })
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.admissionNotes.set('');
+          this.loadMyAdmissions();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.error.set(err?.error?.message ?? 'Application submit failed');
+        },
+      });
   }
 
   loadOpenFees() {
     this.http.get<FamilyOpenFee[]>(`${API_BASE}/family/fees/open`).subscribe({
       next: (rows) => {
         this.openFees.set(rows);
+        if (this.auth.isStudent()) {
+          this.studentOpenFeesCount.set(rows.length);
+        }
         const ids = new Set(rows.map((row) => row.id));
         this.selectedOpenFeeIds.set(ids);
         this.syncGroupPayAmountFromSelection();
@@ -1329,7 +1400,7 @@ export class HomeComponent implements OnInit {
     return value.replace(/_/g, ' ');
   }
 
-  setTab(next: FamilyTab, event?: Event) {
+  setTab(next: FamilyTabId, event?: Event) {
     event?.preventDefault();
     this.tab.set(next);
     if (next !== 'home' && next !== 'notices') {

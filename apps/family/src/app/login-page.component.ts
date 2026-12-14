@@ -6,6 +6,7 @@ import {
   IconComponent,
   LoginShellComponent,
   PageHeaderComponent,
+  browserTenantHost,
 } from '@plentywise/ui';
 import { AuthService } from './auth.service';
 import { TenantBrandingLoader } from './tenant-branding.loader';
@@ -54,79 +55,74 @@ type LoginMode = 'parent' | 'student';
         <p class="pw-banner" role="alert">{{ error() }}</p>
       }
 
-      <form class="pw-form" [formGroup]="form" (ngSubmit)="submit()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>School hostname</span>
-            <span class="pw-field-control">
-              <span class="pw-field-icon" aria-hidden="true"><pw-icon name="building" /></span>
-              <input
-                formControlName="tenantHost"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="gusau-model.school.plentywise.local"
-                (blur)="onHostBlur()"
-              />
-            </span>
-          </label>
+      @if (!tenantHost()) {
+        <p class="pw-banner" role="status">
+          Open your school family link to sign in (for example
+          <code>https://your-school.example</code>
+          or
+          <code>http://your-slug.localhost:4302</code>).
+        </p>
+      } @else {
+        <form class="pw-form" [formGroup]="form" (ngSubmit)="submit()">
+          <div class="pw-inset">
+            @if (mode() === 'parent') {
+              <label class="pw-field">
+                <span>Email address</span>
+                <span class="pw-field-control">
+                  <span class="pw-field-icon" aria-hidden="true"><pw-icon name="mail" /></span>
+                  <input
+                    type="email"
+                    formControlName="email"
+                    autocomplete="username"
+                    placeholder="parent@example.ng"
+                  />
+                </span>
+              </label>
+            } @else {
+              <label class="pw-field">
+                <span>Admission number</span>
+                <span class="pw-field-control">
+                  <span class="pw-field-icon" aria-hidden="true"><pw-icon name="people" /></span>
+                  <input
+                    formControlName="admissionNumber"
+                    autocomplete="username"
+                    spellcheck="false"
+                    placeholder="MPSG/2024/0142"
+                  />
+                </span>
+              </label>
+            }
 
-          @if (mode() === 'parent') {
             <label class="pw-field">
-              <span>Email address</span>
+              <span>Password</span>
               <span class="pw-field-control">
-                <span class="pw-field-icon" aria-hidden="true"><pw-icon name="mail" /></span>
+                <span class="pw-field-icon" aria-hidden="true"><pw-icon name="lock" /></span>
                 <input
-                  type="email"
-                  formControlName="email"
-                  autocomplete="username"
-                  placeholder="parent@example.ng"
+                  formControlName="password"
+                  [type]="showPassword() ? 'text' : 'password'"
+                  autocomplete="current-password"
+                  placeholder="Enter your password"
                 />
+                <button
+                  type="button"
+                  class="pw-field-toggle"
+                  (click)="showPassword.set(!showPassword())"
+                  [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
+                >
+                  <pw-icon [name]="showPassword() ? 'eye-off' : 'eye'" />
+                </button>
               </span>
             </label>
-          } @else {
-            <label class="pw-field">
-              <span>Admission number</span>
-              <span class="pw-field-control">
-                <span class="pw-field-icon" aria-hidden="true"><pw-icon name="people" /></span>
-                <input
-                  formControlName="admissionNumber"
-                  autocomplete="username"
-                  spellcheck="false"
-                  placeholder="MPSG/2024/0142"
-                />
-              </span>
-            </label>
-          }
-
-          <label class="pw-field">
-            <span>Password</span>
-            <span class="pw-field-control">
-              <span class="pw-field-icon" aria-hidden="true"><pw-icon name="lock" /></span>
-              <input
-                formControlName="password"
-                [type]="showPassword() ? 'text' : 'password'"
-                autocomplete="current-password"
-                placeholder="Enter your password"
-              />
-              <button
-                type="button"
-                class="pw-field-toggle"
-                (click)="showPassword.set(!showPassword())"
-                [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
-              >
-                <pw-icon [name]="showPassword() ? 'eye-off' : 'eye'" />
-              </button>
-            </span>
-          </label>
-        </div>
-        <button
-          class="pw-button pw-button-primary pw-button-block"
-          type="submit"
-          [disabled]="!canSubmit() || busy()"
-        >
-          {{ busy() ? 'Signing in…' : mode() === 'student' ? 'Student sign in' : 'Parent sign in' }}
-        </button>
-      </form>
+          </div>
+          <button
+            class="pw-button pw-button-primary pw-button-block"
+            type="submit"
+            [disabled]="!canSubmit() || busy()"
+          >
+            {{ busy() ? 'Signing in…' : mode() === 'student' ? 'Student sign in' : 'Parent sign in' }}
+          </button>
+        </form>
+      }
     </pw-login-shell>
   `,
 })
@@ -141,27 +137,30 @@ export class LoginPageComponent implements OnInit {
   readonly error = signal('');
   readonly showPassword = signal(false);
   readonly mode = signal<LoginMode>('parent');
+  readonly tenantHost = signal<string | null>(null);
 
   readonly form = this.fb.nonNullable.group({
-    tenantHost: ['gusau-model.school.plentywise.local', Validators.required],
     email: ['', [Validators.email]],
     admissionNumber: [''],
     password: ['', [Validators.required, Validators.minLength(8)]],
   });
 
   canSubmit() {
-    const raw = this.form.getRawValue();
-    if (!raw.tenantHost.trim() || this.form.controls.password.invalid) {
+    if (!this.tenantHost() || this.form.controls.password.invalid) {
       return false;
     }
     if (this.mode() === 'parent') {
-      return Boolean(raw.email.trim()) && !this.form.controls.email.errors;
+      return Boolean(this.form.controls.email.value?.trim()) && !this.form.controls.email.errors;
     }
-    return Boolean(raw.admissionNumber.trim());
+    return Boolean(this.form.controls.admissionNumber.value?.trim());
   }
 
   ngOnInit() {
-    void this.onHostBlur();
+    const host = this.auth.bindBrowserTenantHost() || browserTenantHost() || this.auth.tenantHost();
+    this.tenantHost.set(host);
+    if (host) {
+      void this.brandingLoader.loadForHost(host);
+    }
     this.applyModeValidators(this.mode());
   }
 
@@ -190,30 +189,23 @@ export class LoginPageComponent implements OnInit {
     }
     return school !== 'Plentywise'
       ? `Family access for ${school}`
-      : 'Sign in with your school hostname and family email';
-  }
-
-  async onHostBlur() {
-    const host = this.form.controls.tenantHost.value?.trim();
-    if (!host) {
-      return;
-    }
-    await this.brandingLoader.loadForHost(host);
+      : 'Sign in with your family email';
   }
 
   async submit() {
-    if (!this.canSubmit()) {
+    const host = this.tenantHost();
+    if (!host || !this.canSubmit()) {
       return;
     }
     this.busy.set(true);
     this.error.set('');
     const raw = this.form.getRawValue();
     try {
-      await this.brandingLoader.loadForHost(raw.tenantHost);
+      await this.brandingLoader.loadForHost(host);
       if (this.mode() === 'student') {
-        await this.auth.loginAsStudent(raw.tenantHost, raw.admissionNumber.trim(), raw.password);
+        await this.auth.loginAsStudent(host, raw.admissionNumber.trim(), raw.password);
       } else {
-        await this.auth.loginAsGuardian(raw.tenantHost, raw.email.trim(), raw.password);
+        await this.auth.loginAsGuardian(host, raw.email.trim(), raw.password);
       }
       await this.router.navigateByUrl('/');
     } catch (err: unknown) {

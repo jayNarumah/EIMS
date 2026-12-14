@@ -30,6 +30,7 @@ import { TenantAuthModule } from './tenant-auth/tenant-auth.module';
 import { SeedModule } from './seed/seed.module';
 import { DocumentsModule } from './documents/documents.module';
 import { StorageModule } from './storage/storage.module';
+import { IntegrationsModule } from './integrations/integrations.module';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { StorageModule } from './storage/storage.module';
     AuditModule,
     MetricsModule,
     SeedModule,
+    IntegrationsModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ZodExceptionFilter }],
 })

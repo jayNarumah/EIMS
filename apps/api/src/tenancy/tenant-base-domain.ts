@@ -24,7 +24,8 @@ const RESERVED_SUBDOMAINS = new Set([
 
 /** Apex domain under which every tenant receives `{slug}.{base}` (INV-02). */
 export function tenantBaseDomain(env: NodeJS.ProcessEnv = process.env): string {
-  const raw = (env.TENANT_BASE_DOMAIN ?? 'school.plentywise.local').trim().toLowerCase();
+  // Local default: `{slug}.localhost` → open school at http://{slug}.localhost:4301
+  const raw = (env.TENANT_BASE_DOMAIN ?? 'localhost').trim().toLowerCase();
   return raw.replace(/^\.+/, '').replace(/\.+$/, '');
 }
 

@@ -1,12 +1,28 @@
 import { DecimalPipe } from '@angular/common';
 import { Component, ElementRef, Input, inject, signal } from '@angular/core';
 import {
+  GENERIC_STATE_OUTLINE_PATH,
+  GENERIC_STATE_VIEW,
+  NIGERIA_OUTLINE_PATH,
+  NIGERIA_STATE_REGIONS,
+  NIGERIA_VIEW,
+  nigeriaAnchorForCode,
+  stateRegionPath,
+} from './nigeria-map';
+import {
   ZAMFARA_FOCUS_CODES,
   ZAMFARA_LGA_REGIONS,
   ZAMFARA_OUTLINE_PATH,
   ZAMFARA_VIEW,
   zamfaraAnchorForCode,
 } from './zamfara-map';
+
+interface MapRegion {
+  code: string;
+  name: string;
+  focus: boolean;
+  path: string;
+}
 
 export interface CountMapPoint {
   id: string;
@@ -78,8 +94,8 @@ interface MapTooltip {
             <filter id="pwPinShadow" x="-40%" y="-40%" width="180%" height="180%">
               <feDropShadow dx="0" dy="2" stdDeviation="1.6" flood-opacity="0.28" />
             </filter>
-            <clipPath id="pwZamfaraClip">
-              <path [attr.d]="zamfaraOutline" />
+            <clipPath id="pwMapLandClip">
+              <path [attr.d]="activeOutline" />
             </clipPath>
           </defs>
 
@@ -100,8 +116,8 @@ interface MapTooltip {
             rx="18"
           />
 
-          @if (mapVariant === 'zamfara') {
-            <text class="pw-count-map-title" x="18" y="28">{{ mapTitle || 'Zamfara State' }}</text>
+          @if (mapVariant === 'nigeria' || mapVariant === 'zamfara' || mapVariant === 'state') {
+            <text class="pw-count-map-title" x="18" y="28">{{ resolvedMapTitle }}</text>
 
             <g class="pw-count-map-compass-rose" [attr.transform]="'translate(' + (viewWidth - 32) + ' 32)'">
               <circle r="13" fill="rgba(255,255,255,0.85)" stroke="#8aa692" stroke-width="0.9" />
@@ -112,35 +128,37 @@ interface MapTooltip {
 
             <path
               class="pw-count-map-land-shadow"
-              [attr.d]="zamfaraOutline"
+              [attr.d]="activeOutline"
               filter="url(#pwMapShadow)"
               transform="translate(2 3)"
             />
 
-            <path class="pw-count-map-land" [attr.d]="zamfaraOutline" />
+            <path class="pw-count-map-land" [attr.d]="activeOutline" />
 
-            <g clip-path="url(#pwZamfaraClip)">
-              @for (region of zamfaraRegions; track region.code) {
-                <path
-                  class="pw-count-map-lga"
-                  [class.is-focus]="region.focus"
-                  [class.is-active]="hasCount(region.code)"
-                  [class.is-hover]="tooltip()?.code === region.code"
-                  [attr.d]="region.path"
-                  [attr.fill]="choroplethFill(region.code)"
-                  tabindex="0"
-                  role="img"
-                  [attr.aria-label]="regionTooltipLabel(region.code, region.name)"
-                  (mouseenter)="showRegionTooltip($event, region.code, region.name)"
-                  (mousemove)="moveTooltip($event, region.code, region.name)"
-                  (focus)="showRegionTooltip($event, region.code, region.name)"
-                  (blur)="clearTooltip()"
-                  (keydown.escape)="clearTooltip()"
-                ></path>
-              }
-            </g>
+            @if (activeRegions.length) {
+              <g clip-path="url(#pwMapLandClip)">
+                @for (region of activeRegions; track region.code) {
+                  <path
+                    class="pw-count-map-lga"
+                    [class.is-focus]="region.focus"
+                    [class.is-active]="hasCount(region.code)"
+                    [class.is-hover]="tooltip()?.code === region.code"
+                    [attr.d]="region.path"
+                    [attr.fill]="choroplethFill(region.code)"
+                    tabindex="0"
+                    role="img"
+                    [attr.aria-label]="regionTooltipLabel(region.code, region.name)"
+                    (mouseenter)="showRegionTooltip($event, region.code, region.name)"
+                    (mousemove)="moveTooltip($event, region.code, region.name)"
+                    (focus)="showRegionTooltip($event, region.code, region.name)"
+                    (blur)="clearTooltip()"
+                    (keydown.escape)="clearTooltip()"
+                  ></path>
+                }
+              </g>
+            }
 
-            <path class="pw-count-map-land-stroke" [attr.d]="zamfaraOutline" fill="none" />
+            <path class="pw-count-map-land-stroke" [attr.d]="activeOutline" fill="none" />
 
             <g class="pw-count-map-scale" [attr.transform]="'translate(16 ' + (viewHeight - 24) + ')'">
               <text class="pw-count-map-scale-label" x="0" y="-5">Fewer</text>
@@ -149,7 +167,7 @@ interface MapTooltip {
               <text class="pw-count-map-scale-label" x="128" y="-5">More</text>
             </g>
             <text class="pw-count-map-credit" [attr.x]="viewWidth - 16" [attr.y]="viewHeight - 10" text-anchor="end">
-              Boundary: geoBoundaries / GRID3
+              {{ mapCredit }}
             </text>
           } @else {
             <path
@@ -270,32 +288,144 @@ export class CountMapComponent {
   @Input() rankTitle = 'Top areas';
   /** When true, zero-count pins still render (useful for empty LGEAs in scope). */
   @Input() showZeros = true;
-  /** `zamfara` draws the state outline with georeferenced LGA choropleth. */
-  @Input() mapVariant: 'zamfara' | 'plane' = 'plane';
+  /**
+   * `nigeria` — federal FME country outline with state pins.
+   * `zamfara` — detailed ADM1 LGA choropleth (reference seed).
+   * `state` — generic state silhouette for other states.
+   * `plane` — abstract placement plane.
+   */
+  @Input() mapVariant: 'nigeria' | 'zamfara' | 'state' | 'plane' = 'plane';
 
   private readonly host = inject(ElementRef<HTMLElement>);
 
+  readonly nigeriaOutline = NIGERIA_OUTLINE_PATH;
   readonly zamfaraOutline = ZAMFARA_OUTLINE_PATH;
-  readonly zamfaraRegions = ZAMFARA_LGA_REGIONS;
   readonly tooltip = signal<MapTooltip | null>(null);
 
+  get activeOutline() {
+    if (this.mapVariant === 'nigeria') {
+      return this.nigeriaOutline;
+    }
+    if (this.mapVariant === 'zamfara') {
+      return this.zamfaraOutline;
+    }
+    if (this.mapVariant === 'state') {
+      return GENERIC_STATE_OUTLINE_PATH;
+    }
+    return this.zamfaraOutline;
+  }
+
+  /** Same choropleth region interaction model for federal, Zamfara, and other states. */
+  get activeRegions(): MapRegion[] {
+    if (this.mapVariant === 'zamfara') {
+      return ZAMFARA_LGA_REGIONS.map((region) => ({
+        code: region.code,
+        name: region.name,
+        focus: region.focus,
+        path: region.path,
+      }));
+    }
+    if (this.mapVariant === 'nigeria') {
+      return NIGERIA_STATE_REGIONS.map((region) => ({ ...region }));
+    }
+    if (this.mapVariant === 'state') {
+      return this.stateRegionCells;
+    }
+    return [];
+  }
+
+  get mapCredit() {
+    if (this.mapVariant === 'zamfara') {
+      return 'Boundary: geoBoundaries / GRID3';
+    }
+    if (this.mapVariant === 'nigeria') {
+      return 'Federal map · state regions';
+    }
+    if (this.mapVariant === 'state') {
+      return 'State scope · LGA regions';
+    }
+    return '';
+  }
+
+  get resolvedMapTitle() {
+    if (this.mapTitle) {
+      return this.mapTitle;
+    }
+    if (this.mapVariant === 'nigeria') {
+      return 'Federal Republic of Nigeria';
+    }
+    if (this.mapVariant === 'zamfara') {
+      return 'Zamfara State';
+    }
+    return 'State';
+  }
+
   get viewWidth() {
-    return this.mapVariant === 'zamfara' ? ZAMFARA_VIEW.width : 400;
+    if (this.mapVariant === 'nigeria') {
+      return NIGERIA_VIEW.width;
+    }
+    if (this.mapVariant === 'zamfara') {
+      return ZAMFARA_VIEW.width;
+    }
+    if (this.mapVariant === 'state') {
+      return GENERIC_STATE_VIEW.width;
+    }
+    return 400;
   }
 
   get viewHeight() {
-    return this.mapVariant === 'zamfara' ? ZAMFARA_VIEW.height : 280;
+    if (this.mapVariant === 'nigeria') {
+      return NIGERIA_VIEW.height;
+    }
+    if (this.mapVariant === 'zamfara') {
+      return ZAMFARA_VIEW.height;
+    }
+    if (this.mapVariant === 'state') {
+      return GENERIC_STATE_VIEW.height;
+    }
+    return 280;
+  }
+
+  private stateCellCenter(index: number, total: number): { x: number; y: number; radius: number } {
+    const count = Math.max(total, 1);
+    const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
+    const rows = Math.max(1, Math.ceil(count / cols));
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    return {
+      x: 88 + (col + 0.5) * ((this.viewWidth - 130) / cols),
+      y: 96 + (row + 0.5) * ((this.viewHeight - 150) / rows),
+      radius: Math.max(18, Math.min(34, 120 / Math.sqrt(count))),
+    };
+  }
+
+  private get stateRegionCells(): MapRegion[] {
+    const source = this.mapPoints;
+    return source.map((point, index) => {
+      const cell = this.stateCellCenter(index, source.length);
+      return {
+        code: point.id,
+        name: point.label,
+        focus: point.count > 0,
+        path: stateRegionPath(cell.x, cell.y, cell.radius),
+      };
+    });
   }
 
   get mapPoints() {
-    if (this.mapVariant !== 'zamfara') {
-      return this.points;
+    if (this.mapVariant === 'zamfara') {
+      const lgas = this.points.filter((point) => ZAMFARA_FOCUS_CODES.has(point.id));
+      if (lgas.length) {
+        return lgas;
+      }
+      return this.points.filter((point) => point.id === 'NG-ZA' || point.id.startsWith('NG-ZA'));
     }
-    const lgas = this.points.filter((point) => ZAMFARA_FOCUS_CODES.has(point.id));
-    if (lgas.length) {
-      return lgas;
+    if (this.mapVariant === 'nigeria') {
+      return this.points.filter(
+        (point) => /^NG-[A-Z]{2}$/i.test(point.id) || !!nigeriaAnchorForCode(point.id),
+      );
     }
-    return this.points.filter((point) => point.id === 'NG-ZA' || point.id.startsWith('NG-ZA'));
+    return this.points;
   }
 
   get placedPoints(): PlacedPoint[] {
@@ -320,6 +450,30 @@ export class CountMapComponent {
             share,
           };
         }
+      }
+      if (this.mapVariant === 'nigeria') {
+        const anchor = nigeriaAnchorForCode(point.id);
+        if (anchor) {
+          return {
+            ...point,
+            svgX: anchor.x,
+            svgY: anchor.y,
+            pin: point.pinLabel || anchor.pin,
+            rank,
+            share,
+          };
+        }
+      }
+      if (this.mapVariant === 'state') {
+        const cell = this.stateCellCenter(index, source.length);
+        return {
+          ...point,
+          svgX: cell.x,
+          svgY: cell.y,
+          pin: point.pinLabel || this.shortLabel(point.label) || `Area ${index + 1}`,
+          rank,
+          share,
+        };
       }
       return {
         ...point,
@@ -376,7 +530,7 @@ export class CountMapComponent {
   }
 
   highlightLegend(code: string) {
-    const region = this.zamfaraRegions.find((row) => row.code === code);
+    const region = this.activeRegions.find((row) => row.code === code);
     const point = this.mapPoints.find((row) => row.id === code);
     const name = region?.name || point?.label || code;
     const plane = this.host.nativeElement.querySelector('.pw-count-map-plane') as HTMLElement | null;

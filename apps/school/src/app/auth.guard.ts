@@ -7,6 +7,7 @@ export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const institution = inject(InstitutionProfileService);
   const router = inject(Router);
+  auth.bindBrowserTenantHost();
   if (auth.isAuthenticated()) {
     if (!institution.profile()) {
       await institution.refresh();

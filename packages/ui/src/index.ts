@@ -1,4 +1,11 @@
 export { dismissBootPreloader } from './boot-preloader';
+export {
+  browserTenantHost,
+  familyPortalOrigin,
+  localPortalOrigin,
+  schoolPortalOrigin,
+  tenantBaseDomainLabel,
+} from './browser-tenant-host';
 export { BrandingService } from './branding.service';
 export {
   PaystackCheckoutService,
@@ -20,6 +27,12 @@ export {
   zamfaraAnchorForCode,
   projectZamfara,
 } from './zamfara-map';
+export {
+  NIGERIA_OUTLINE_PATH,
+  NIGERIA_STATE_ANCHORS,
+  NIGERIA_VIEW,
+  nigeriaAnchorForCode,
+} from './nigeria-map';
 export { FrameComponent } from './frame.component';
 export { IconComponent } from './icon.component';
 export { LoginShellComponent } from './login-shell.component';
@@ -29,9 +42,14 @@ export { ModalComponent } from './modal.component';
 export {
   NIGERIA_LGAS,
   NIGERIA_STATES,
+  nigeriaAvailableStates,
+  nigeriaLgaJurisdictionCode,
   nigeriaLgaOptions,
+  nigeriaLgaSelectOptions,
   nigeriaLgasForState,
+  nigeriaStateCodeFromJurisdiction,
   nigeriaStateName,
+  nigeriaStateSlug,
 } from './nigeria-geo';
 export { PageHeaderComponent, type PageBreadcrumb } from './page-header.component';
 export { PreloaderComponent } from './preloader.component';

@@ -12,7 +12,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: 'modules.core',
     supportsComparison: true,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'school.academics.structure',
@@ -24,7 +24,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: 'modules.core',
     supportsComparison: false,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'school.hr.staff',
@@ -36,7 +36,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: 'modules.core',
     supportsComparison: true,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'school.attendance.daily',
@@ -48,7 +48,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: 'modules.attendance',
     supportsComparison: true,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'school.revenue.fees',
@@ -60,7 +60,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: 'modules.fees',
     supportsComparison: true,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'school.accounting.trial-balance',
@@ -72,7 +72,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: 'modules.accounting',
     supportsComparison: false,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'school.payroll.summary',
@@ -84,7 +84,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: 'modules.payroll',
     supportsComparison: true,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'school.ops.inventory',
@@ -96,7 +96,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: 'modules.ops',
     supportsComparison: false,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'landlord.tenants.overview',
@@ -108,7 +108,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'landlord.provisioning.health',
@@ -120,7 +120,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: false,
     supportsDrilldown: true,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'government.jurisdiction.summary',
@@ -133,7 +133,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'government.custom.composite',
@@ -146,7 +146,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'government.jurisdiction.enrollment',
@@ -158,7 +158,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'government.jurisdiction.staff',
@@ -170,7 +170,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'government.jurisdiction.attendance',
@@ -182,7 +182,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'government.jurisdiction.structure',
@@ -194,7 +194,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: false,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'government.jurisdiction.fees',
@@ -206,7 +206,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'government.jurisdiction.exams',
@@ -218,7 +218,45 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
+  },
+  {
+    key: 'government.ube.enrolment',
+    title: 'UBE enrolment indicators',
+    description:
+      'Gender and disability enrolment counts by school or LGA — aggregates only (INT-02, INV-18).',
+    audience: 'government',
+    category: 'enrollment',
+    permission: PermissionKeys.OVERSIGHT_REPORTS_VIEW,
+    moduleKey: null,
+    supportsComparison: true,
+    supportsDrilldown: false,
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
+  },
+  {
+    key: 'government.at-risk-rates',
+    title: 'At-risk attendance rates',
+    description:
+      'Share of schools below attendance threshold and absence volumes — rates only (INT-03).',
+    audience: 'government',
+    category: 'attendance',
+    permission: PermissionKeys.OVERSIGHT_REPORTS_VIEW,
+    moduleKey: null,
+    supportsComparison: true,
+    supportsDrilldown: false,
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
+  },
+  {
+    key: 'government.lga-compare',
+    title: 'LGA comparison',
+    description: 'Side-by-side LGA aggregates for enrolment, attendance and fee collection rates.',
+    audience: 'government',
+    category: 'composite',
+    permission: PermissionKeys.OVERSIGHT_REPORTS_VIEW,
+    moduleKey: null,
+    supportsComparison: true,
+    supportsDrilldown: false,
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'ngo.programme.summary',
@@ -231,7 +269,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'ngo.custom.composite',
@@ -244,7 +282,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'ngo.programme.reach',
@@ -256,7 +294,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'ngo.programme.staff',
@@ -268,7 +306,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'ngo.programme.attendance',
@@ -280,7 +318,20 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: true,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
+  },
+  {
+    key: 'ngo.programme.vs-attendance',
+    title: 'Programme reach vs attendance',
+    description:
+      'Learner reach against attendance volumes for programme schools — no pupil identifiers (INT-05).',
+    audience: 'ngo',
+    category: 'composite',
+    permission: PermissionKeys.OVERSIGHT_REPORTS_VIEW,
+    moduleKey: null,
+    supportsComparison: true,
+    supportsDrilldown: false,
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'ngo.programme.learning',
@@ -292,7 +343,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: false,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
   {
     key: 'ngo.programme.structure',
@@ -304,7 +355,7 @@ export const REPORT_CATALOG: ReportCatalogItem[] = [
     moduleKey: null,
     supportsComparison: false,
     supportsDrilldown: false,
-    exportFormats: ['json', 'csv', 'pdf'],
+    exportFormats: ['json', 'csv', 'pdf', 'excel'],
   },
 ];
 

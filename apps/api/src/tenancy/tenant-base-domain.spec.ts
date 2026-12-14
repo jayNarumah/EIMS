@@ -9,6 +9,11 @@ import {
 describe('tenant base domain helpers', () => {
   const env = { TENANT_BASE_DOMAIN: 'school.plentywise.local' };
 
+  it('defaults to localhost for local subdomain DX', () => {
+    expect(tenantBaseDomain({})).toBe('localhost');
+    expect(tenantSubdomainHostname('model', {})).toBe('model.localhost');
+  });
+
   it('builds slug subdomains from the configured base', () => {
     expect(tenantBaseDomain(env)).toBe('school.plentywise.local');
     expect(tenantSubdomainHostname('alhikmah', env)).toBe('alhikmah.school.plentywise.local');

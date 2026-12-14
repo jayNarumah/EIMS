@@ -7,8 +7,10 @@ import {
   ConfirmService,
   IconComponent,
   LocationsMapComponent,
+  NIGERIA_STATES,
   PageHeaderComponent,
   SkeletonComponent,
+  nigeriaLgaSelectOptions,
   type LocationMapPin,
 } from '@plentywise/ui';
 import { API_BASE } from './api-base';
@@ -67,10 +69,10 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
         [crumbs]="[
           { label: 'Home', link: '/' },
           { label: 'Schools', action: 'list' },
-          { label: 'Provision' }
+          { label: 'Onboard' }
         ]"
-        title="Provision school"
-        subtitle="Creates a dedicated operational database and an automatic subdomain."
+        title="Onboard school"
+        subtitle="Collect institution details and the first administrator login, then provision an isolated database."
         (crumbAction)="closeProvision()"
       >
         <button type="button" class="pw-button pw-button-secondary" (click)="closeProvision()">Cancel</button>
@@ -79,22 +81,34 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
       @if (error()) {
         <p class="pw-banner" role="alert">{{ error() }}</p>
       }
+      @if (provisionNotice()) {
+        <p class="pw-banner" role="status">{{ provisionNotice() }}</p>
+      }
 
-      <section class="pw-form-panel" aria-label="Provision school form">
+      <section class="pw-form-panel" aria-label="School onboarding form">
         <form class="pw-form" [formGroup]="form" (ngSubmit)="create()">
           <fieldset class="pw-form-section">
-            <legend>School identity</legend>
+            <legend>Institution</legend>
             <div class="pw-form-grid">
               <label class="pw-field">
+                <span>School name</span>
+                <input formControlName="displayName" autocomplete="organization" placeholder="Model Primary School Gusau" />
+              </label>
+              <label class="pw-field">
                 <span>Slug</span>
-                <input formControlName="slug" autocomplete="off" spellcheck="false" placeholder="alhikmah" />
+                <input formControlName="slug" autocomplete="off" spellcheck="false" placeholder="gusau-model" />
                 @if (form.controls.slug.dirty && form.controls.slug.hasError('pattern')) {
                   <span class="pw-field-error">Use lowercase letters, numbers, and hyphens.</span>
                 }
+                <span class="pw-field-hint">Portal URL will be {{ subdomainFor(form.controls.slug.value) }}</span>
               </label>
               <label class="pw-field">
-                <span>Display name</span>
-                <input formControlName="displayName" autocomplete="organization" placeholder="Al-Hikmah Schools" />
+                <span>School type</span>
+                <select formControlName="schoolType">
+                  @for (option of schoolTypeOptions; track option.value) {
+                    <option [value]="option.value">{{ option.label }}</option>
+                  }
+                </select>
               </label>
               <label class="pw-field">
                 <span>Plan</span>
@@ -106,24 +120,84 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
                 </select>
               </label>
               <label class="pw-field">
-                <span>School type</span>
-                <select formControlName="schoolType">
-                  @for (option of schoolTypeOptions; track option.value) {
-                    <option [value]="option.value">{{ option.label }}</option>
+                <span>State</span>
+                <select formControlName="stateCode" (change)="onProvisionStateChange()">
+                  <option value="">Select state</option>
+                  @for (state of nigeriaStates; track state.code) {
+                    <option [value]="state.code">{{ state.name }}</option>
                   }
                 </select>
               </label>
+              <label class="pw-field">
+                <span>Local government</span>
+                <select
+                  formControlName="jurisdictionCode"
+                  [disabled]="!form.controls.stateCode.value"
+                >
+                  <option value="">
+                    {{ form.controls.stateCode.value ? 'Select LGA' : 'Select state first' }}
+                  </option>
+                  @for (lga of provisionLgaOptions(); track lga.code) {
+                    <option [value]="lga.code">{{ lga.name }}</option>
+                  }
+                </select>
+                <span class="pw-field-hint">Optional LGEA scope for maps and oversight</span>
+              </label>
+              <label class="pw-field">
+                <span>City / town</span>
+                <input formControlName="city" autocomplete="address-level2" placeholder="Gusau" />
+              </label>
+              <label class="pw-field pw-span-2">
+                <span>Address</span>
+                <input formControlName="addressLine" autocomplete="street-address" placeholder="Adjacent Emir Palace Road" />
+              </label>
             </div>
-            <p class="pw-hint">
-              Subdomain
-              <strong>{{ subdomainFor(form.controls.slug.value) }}</strong>
-              is assigned automatically. Custom domains can be added later on the school page.
-            </p>
           </fieldset>
+
+          <fieldset class="pw-form-section">
+            <legend>School contact</legend>
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Contact email</span>
+                <input formControlName="contactEmail" type="email" autocomplete="email" placeholder="info@school.gov.ng" />
+              </label>
+              <label class="pw-field">
+                <span>Contact phone</span>
+                <input formControlName="contactPhone" type="tel" autocomplete="tel" placeholder="+234…" />
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="pw-form-section">
+            <legend>Administrator login</legend>
+            <p class="pw-hint">This account signs in to the school portal as school super admin.</p>
+            <div class="pw-form-grid">
+              <label class="pw-field">
+                <span>Admin full name</span>
+                <input formControlName="adminDisplayName" autocomplete="name" placeholder="Fatima Abdullahi" />
+              </label>
+              <label class="pw-field">
+                <span>Admin email</span>
+                <input formControlName="adminEmail" type="email" autocomplete="username" placeholder="admin@school.local" />
+              </label>
+              <label class="pw-field">
+                <span>Temporary password</span>
+                <input formControlName="adminPassword" type="text" autocomplete="new-password" placeholder="Min. 8 characters" />
+              </label>
+              <label class="pw-field">
+                <span>Confirm password</span>
+                <input formControlName="adminPasswordConfirm" type="text" autocomplete="new-password" />
+                @if (form.hasError('passwordMismatch') && form.controls.adminPasswordConfirm.dirty) {
+                  <span class="pw-field-error">Passwords do not match.</span>
+                }
+              </label>
+            </div>
+          </fieldset>
+
           <div class="pw-form-actions">
             <button type="button" class="pw-button pw-button-secondary" (click)="closeProvision()">Cancel</button>
             <button class="pw-button pw-button-primary" type="submit" [disabled]="form.invalid || creating()">
-              {{ creating() ? 'Provisioning…' : 'Provision' }}
+              {{ creating() ? 'Provisioning…' : 'Provision school' }}
             </button>
           </div>
         </form>
@@ -153,7 +227,7 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
     >
       @if (auth.hasPermission('platform.tenants.create')) {
         <button type="button" class="pw-button pw-button-primary" (click)="openProvision()">
-          + Provision school
+          + Onboard school
         </button>
       }
     </pw-page-header>
@@ -363,6 +437,7 @@ export class TenantsPageComponent implements OnInit {
   readonly typeFilter = signal('all');
   readonly planFilter = signal('all');
   readonly provisionOpen = signal(false);
+  readonly provisionNotice = signal('');
 
   readonly mapPins = computed((): LocationMapPin[] =>
     this.mapLocations().map((row) => ({
@@ -419,13 +494,33 @@ export class TenantsPageComponent implements OnInit {
   });
 
   readonly schoolTypeOptions = SCHOOL_TYPE_OPTIONS;
+  readonly nigeriaStates = NIGERIA_STATES;
 
-  readonly form = this.fb.nonNullable.group({
-    slug: ['', [Validators.required, Validators.pattern(/^[a-z0-9-]+$/)]],
-    displayName: ['', Validators.required],
-    planCode: ['starter', Validators.required],
-    schoolType: ['government', Validators.required],
-  });
+  readonly form = this.fb.nonNullable.group(
+    {
+      slug: ['', [Validators.required, Validators.pattern(/^[a-z0-9-]+$/)]],
+      displayName: ['', Validators.required],
+      planCode: ['starter', Validators.required],
+      schoolType: ['government', Validators.required],
+      stateCode: [''],
+      jurisdictionCode: [''],
+      city: [''],
+      addressLine: [''],
+      contactEmail: ['', [Validators.email]],
+      contactPhone: [''],
+      adminDisplayName: ['', [Validators.required, Validators.minLength(2)]],
+      adminEmail: ['', [Validators.required, Validators.email]],
+      adminPassword: ['', [Validators.required, Validators.minLength(8)]],
+      adminPasswordConfirm: ['', [Validators.required, Validators.minLength(8)]],
+    },
+    {
+      validators: (group) => {
+        const password = group.get('adminPassword')?.value;
+        const confirm = group.get('adminPasswordConfirm')?.value;
+        return password && confirm && password !== confirm ? { passwordMismatch: true } : null;
+      },
+    },
+  );
 
   ngOnInit() {
     this.reload();
@@ -433,7 +528,17 @@ export class TenantsPageComponent implements OnInit {
 
   subdomainFor(slug: string) {
     const value = slug.trim().toLowerCase() || 'slug';
-    return `${value}.school.plentywise.local`;
+    const base =
+      (globalThis as { PW_TENANT_BASE_DOMAIN?: string }).PW_TENANT_BASE_DOMAIN?.trim() || 'localhost';
+    return `${value}.${base.replace(/^\.+/, '').replace(/\.+$/, '')}`;
+  }
+
+  provisionLgaOptions() {
+    return nigeriaLgaSelectOptions(this.form.controls.stateCode.value);
+  }
+
+  onProvisionStateChange() {
+    this.form.controls.jurisdictionCode.setValue('');
   }
 
   countByStatus(status: string) {
@@ -441,11 +546,28 @@ export class TenantsPageComponent implements OnInit {
   }
 
   openProvision() {
+    this.error.set('');
+    this.provisionNotice.set('');
+    this.form.reset({
+      planCode: 'starter',
+      schoolType: 'government',
+      stateCode: '',
+      jurisdictionCode: '',
+      city: '',
+      addressLine: '',
+      contactEmail: '',
+      contactPhone: '',
+      adminDisplayName: '',
+      adminEmail: '',
+      adminPassword: '',
+      adminPasswordConfirm: '',
+    });
     this.provisionOpen.set(true);
   }
 
   closeProvision() {
     this.provisionOpen.set(false);
+    this.creating.set(false);
   }
 
   onQuery(event: Event) {
@@ -560,14 +682,37 @@ export class TenantsPageComponent implements OnInit {
 
   create() {
     if (this.form.invalid) {
+      this.form.markAllAsTouched();
       return;
     }
+    const raw = this.form.getRawValue();
+    const payload = {
+      slug: raw.slug.trim().toLowerCase(),
+      displayName: raw.displayName.trim(),
+      planCode: raw.planCode,
+      schoolType: raw.schoolType,
+      ...(raw.jurisdictionCode.trim()
+        ? { jurisdictionCode: raw.jurisdictionCode.trim().toUpperCase() }
+        : raw.stateCode.trim()
+          ? { jurisdictionCode: raw.stateCode.trim().toUpperCase() }
+          : {}),
+      ...(raw.city.trim() ? { city: raw.city.trim() } : {}),
+      ...(raw.addressLine.trim() ? { addressLine: raw.addressLine.trim() } : {}),
+      ...(raw.contactEmail.trim() ? { contactEmail: raw.contactEmail.trim() } : {}),
+      ...(raw.contactPhone.trim() ? { contactPhone: raw.contactPhone.trim() } : {}),
+      adminEmail: raw.adminEmail.trim().toLowerCase(),
+      adminDisplayName: raw.adminDisplayName.trim(),
+      adminPassword: raw.adminPassword,
+    };
     this.creating.set(true);
-    this.http.post<TenantSummary>(`${API_BASE}/platform/tenants`, this.form.getRawValue()).subscribe({
-      next: () => {
+    this.error.set('');
+    this.http.post<TenantSummary>(`${API_BASE}/platform/tenants`, payload).subscribe({
+      next: (tenant) => {
         this.creating.set(false);
-        this.form.reset({ planCode: 'starter', schoolType: 'government' });
         this.provisionOpen.set(false);
+        this.provisionNotice.set(
+          `${tenant.displayName} is ready. Admin ${payload.adminEmail} can sign in at http://${tenant.primaryHostname || this.subdomainFor(tenant.slug)}:4301`,
+        );
         this.reload();
       },
       error: (err) => {
