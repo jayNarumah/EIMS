@@ -63,18 +63,22 @@ interface SchoolLetter {
       @if (loading()) {
         <pw-skeleton preset="list" [rows]="5" />
       } @else {
-        <section class="pw-metrics" aria-label="Letters Summary">
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="mail" /></span>
-            <span class="pw-metric-label">Letters</span>
-            <strong class="pw-metric-value">{{ letters().length }}</strong>
-            <span class="pw-metric-hint">Latest Campus Records</span>
+        <section class="pw-kpi-grid" aria-label="Letters Summary">
+          <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="mail" /></span>
+            <div class="pw-kpi-copy">
+              <span>Letters</span>
+              <strong>{{ letters().length }}</strong>
+              <em>Latest Campus Records</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="gold">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="lock" /></span>
-            <span class="pw-metric-label">Issued</span>
-            <strong class="pw-metric-value">{{ issuedCount() }}</strong>
-            <span class="pw-metric-hint">Ready For Collection</span>
+          <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="lock" /></span>
+            <div class="pw-kpi-copy">
+              <span>Issued</span>
+              <strong>{{ issuedCount() }}</strong>
+              <em>Ready For Collection</em>
+            </div>
           </article>
         </section>
 
@@ -122,7 +126,7 @@ interface SchoolLetter {
 
         @if (selected(); as letter) {
           <section class="pw-panel" style="margin-top: 1rem">
-            <header class="pw-fees-panel-head">
+            <header class="pw-panel-head">
               <div>
                 <h2>{{ letter.subject }}</h2>
                 <p>{{ letter.letterNumber }} · {{ letter.letterType }}</p>

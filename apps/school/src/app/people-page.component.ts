@@ -431,31 +431,39 @@ interface StudentExamRow {
         <p class="pw-banner" role="alert">{{ error() }}</p>
       }
 
-      <section class="pw-metrics" aria-label="Student summary">
-        <article class="pw-metric" data-tone="green">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="people" /></span>
-          <span class="pw-metric-label">Total Students</span>
-          <strong class="pw-metric-value">{{ students().length }}</strong>
-          <span class="pw-metric-hint">Directory roll</span>
-        </article>
-        <article class="pw-metric" data-tone="mint">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="heart" /></span>
-          <span class="pw-metric-label">Active</span>
-          <strong class="pw-metric-value">{{ activeStudentCount() }}</strong>
-          <span class="pw-metric-hint">{{ inactiveStudentCount() }} inactive / other</span>
-        </article>
-        <article class="pw-metric" data-tone="gold">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="book" /></span>
-          <span class="pw-metric-label">Open Admissions</span>
-          <strong class="pw-metric-value">{{ report()?.openAdmissions ?? admissions().length }}</strong>
-          <span class="pw-metric-hint">Pipeline applications</span>
-        </article>
-        <article class="pw-metric" data-tone="blue">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
-          <span class="pw-metric-label">Matching Filters</span>
-          <strong class="pw-metric-value">{{ filteredStudents().length }}</strong>
-          <span class="pw-metric-hint">Current search result</span>
-        </article>
+      <section class="pw-kpi-grid" aria-label="Student summary">
+        <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
+            <div class="pw-kpi-copy">
+              <span>Total Students</span>
+              <strong>{{ students().length }}</strong>
+              <em>Directory roll</em>
+            </div>
+          </article>
+        <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="heart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Active</span>
+              <strong>{{ activeStudentCount() }}</strong>
+              <em>{{ inactiveStudentCount() }} inactive / other</em>
+            </div>
+          </article>
+        <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="book" /></span>
+            <div class="pw-kpi-copy">
+              <span>Open Admissions</span>
+              <strong>{{ report()?.openAdmissions ?? admissions().length }}</strong>
+              <em>Pipeline applications</em>
+            </div>
+          </article>
+        <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="search" /></span>
+            <div class="pw-kpi-copy">
+              <span>Matching Filters</span>
+              <strong>{{ filteredStudents().length }}</strong>
+              <em>Current search result</em>
+            </div>
+          </article>
       </section>
 
       <div class="pw-filters">

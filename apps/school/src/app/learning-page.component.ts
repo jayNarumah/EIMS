@@ -159,38 +159,46 @@ type LearningModal =
       </p>
     }
 
-    <section class="pw-metrics" aria-label="Learning summary">
+    <section class="pw-kpi-grid" aria-label="Learning summary">
       @if (canViewPapers()) {
-        <article class="pw-metric" data-tone="green">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="book" /></span>
-          <span class="pw-metric-label">Exam Papers</span>
-          <strong class="pw-metric-value">{{ papers().length }}</strong>
-          <span class="pw-metric-hint">{{ draftPaperCount() }} in draft</span>
-        </article>
+        <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="book" /></span>
+            <div class="pw-kpi-copy">
+              <span>Exam Papers</span>
+              <strong>{{ papers().length }}</strong>
+              <em>{{ draftPaperCount() }} in draft</em>
+            </div>
+          </article>
       }
       @if (canViewResults()) {
-        <article class="pw-metric" data-tone="mint">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-          <span class="pw-metric-label">Results</span>
-          <strong class="pw-metric-value">{{ results().length }}</strong>
-          <span class="pw-metric-hint">{{ lockedResultCount() }} locked</span>
-        </article>
+        <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Results</span>
+              <strong>{{ results().length }}</strong>
+              <em>{{ lockedResultCount() }} locked</em>
+            </div>
+          </article>
       }
       @if (canViewCourses()) {
-        <article class="pw-metric" data-tone="gold">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="monitor" /></span>
-          <span class="pw-metric-label">LMS Courses</span>
-          <strong class="pw-metric-value">{{ courses().length }}</strong>
-          <span class="pw-metric-hint">{{ assignments().length }} assignments</span>
-        </article>
+        <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="monitor" /></span>
+            <div class="pw-kpi-copy">
+              <span>LMS Courses</span>
+              <strong>{{ courses().length }}</strong>
+              <em>{{ assignments().length }} assignments</em>
+            </div>
+          </article>
       }
       @if (canViewCbt()) {
-        <article class="pw-metric" data-tone="blue">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="lock" /></span>
-          <span class="pw-metric-label">CBT Sessions</span>
-          <strong class="pw-metric-value">{{ cbtSessions().length }}</strong>
-          <span class="pw-metric-hint">Server-timed</span>
-        </article>
+        <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="lock" /></span>
+            <div class="pw-kpi-copy">
+              <span>CBT Sessions</span>
+              <strong>{{ cbtSessions().length }}</strong>
+              <em>Server-timed</em>
+            </div>
+          </article>
       }
     </section>
 

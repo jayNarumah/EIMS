@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ControlDataSourceService } from '../control-plane/control-data-source.service';
+import { CacheKeys, CacheService, CacheTtlMs } from '../redis/cache.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 export interface PublicTenantBranding {
@@ -64,6 +65,7 @@ export class TenantBrandingService {
   constructor(
     private readonly tenantRuntime: TenantRuntimeService,
     private readonly controlDb: ControlDataSourceService,
+    private readonly cache: CacheService,
   ) {}
 
   async getPublicBranding(
@@ -71,6 +73,11 @@ export class TenantBrandingService {
     host: string,
     slug: string,
   ): Promise<PublicTenantBranding> {
+    const cached = await this.cache.getJson<PublicTenantBranding>(CacheKeys.branding(tenantId));
+    if (cached) {
+      return { ...cached, host, slug };
+    }
+
     const ds = await this.tenantRuntime.getDataSource(tenantId);
     const rows: Array<{ key: string; value_json: unknown }> = await ds.query(
       `
@@ -97,7 +104,7 @@ export class TenantBrandingService {
     const logoMarkUrl = asString(map.get('branding.logo_mark_url')) || '/brand/plentywise-mark.svg';
     const logoUrl = asString(map.get('branding.logo_url')) || '/brand/plentywise-logo.svg';
 
-    return {
+    const branding: PublicTenantBranding = {
       host,
       slug,
       displayName,
@@ -107,6 +114,8 @@ export class TenantBrandingService {
       theme: asTheme(map.get('branding.theme')),
       documents: asDocuments(map.get('branding.documents')),
     };
+    await this.cache.setJson(CacheKeys.branding(tenantId), branding, CacheTtlMs.branding);
+    return branding;
   }
 
   private async controlDisplayName(tenantId: string): Promise<string> {

@@ -3135,9 +3135,19 @@ fieldset.pw-fieldset legend {
   border: 1px solid color-mix(in srgb, var(--pw-separator) 92%, #cdd5c8);
   box-shadow: var(--pw-shadow);
   overflow: hidden;
+  text-decoration: none;
+  color: inherit;
   transition:
     box-shadow 180ms var(--pw-ease),
     border-color 180ms var(--pw-ease);
+}
+
+button.pw-kpi {
+  appearance: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
 }
 
 .pw-kpi::before {

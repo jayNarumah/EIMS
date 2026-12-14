@@ -8,6 +8,7 @@ import { promises as dns } from 'node:dns';
 import { randomBytes } from 'node:crypto';
 import type { CreateDomainRequest, DomainKind, DomainSummary } from '@plentywise/contracts';
 import { PlatformAuditService } from '../auth/platform-audit.service';
+import { CacheService } from '../redis/cache.service';
 import {
   isPlatformManagedSubdomain,
   slugFromManagedSubdomain,
@@ -21,6 +22,7 @@ export class DomainsService {
   constructor(
     private readonly controlDb: ControlDataSourceService,
     private readonly audit: PlatformAuditService,
+    private readonly cache: CacheService,
   ) {}
 
   async list(tenantId: string): Promise<DomainSummary[]> {
@@ -152,6 +154,7 @@ export class DomainsService {
       resourceId: domain.id,
       payload: { tenantId, hostname },
     });
+    await this.cache.invalidateTenant(tenantId);
     return domain;
   }
 
@@ -193,6 +196,7 @@ export class DomainsService {
       resourceId: domain.id,
       payload: { tenantId, hostname: domain.hostname, kind: domain.kind },
     });
+    await this.cache.invalidateTenant(tenantId);
     return domain;
   }
 

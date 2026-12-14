@@ -250,7 +250,13 @@ type LifecycleAction = 'suspend' | 'restore' | 'archive';
       </select>
     </div>
 
-    <section [attr.aria-busy]="loading()">
+    <section class="pw-panel" [attr.aria-busy]="loading()">
+      <header class="pw-panel-head">
+        <div>
+          <h2>School directory</h2>
+          <p>{{ visible().length }} of {{ tenants().length }} schools</p>
+        </div>
+      </header>
       @if (loading()) {
         <pw-skeleton preset="list" [rows]="5" />
       } @else if (error() && !tenants().length) {

@@ -29,24 +29,30 @@ interface AuditRow {
       }
 
       @if (!loading()) {
-        <section class="pw-metrics" aria-label="Audit summary">
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="lock" /></span>
-            <span class="pw-metric-label">Recent Events</span>
-            <strong class="pw-metric-value">{{ rows().length }}</strong>
-            <span class="pw-metric-hint">Latest control-plane entries</span>
+        <section class="pw-kpi-grid" aria-label="Audit summary">
+          <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="lock" /></span>
+            <div class="pw-kpi-copy">
+              <span>Recent Events</span>
+              <strong>{{ rows().length }}</strong>
+              <em>Latest control-plane entries</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="gold">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-            <span class="pw-metric-label">Distinct Actions</span>
-            <strong class="pw-metric-value">{{ actionOptions().length }}</strong>
-            <span class="pw-metric-hint">{{ resourceOptions().length }} resource types</span>
+          <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Distinct Actions</span>
+              <strong>{{ actionOptions().length }}</strong>
+              <em>{{ resourceOptions().length }} resource types</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="blue">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
-            <span class="pw-metric-label">Matching Filters</span>
-            <strong class="pw-metric-value">{{ filteredRows().length }}</strong>
-            <span class="pw-metric-hint">Current search result</span>
+          <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="search" /></span>
+            <div class="pw-kpi-copy">
+              <span>Matching Filters</span>
+              <strong>{{ filteredRows().length }}</strong>
+              <em>Current search result</em>
+            </div>
           </article>
         </section>
       }

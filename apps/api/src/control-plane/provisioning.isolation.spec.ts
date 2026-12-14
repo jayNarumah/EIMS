@@ -29,12 +29,17 @@ describeDb('Provisioning dual-tenant isolation (R01/R02)', () => {
   beforeAll(async () => {
     process.env['SECRET_STORE_DIR'] = secretDir;
     controlDb = new ControlDataSourceService();
-    registry = new LandlordRegistryService(controlDb);
+    const { RedisService } = await import('../redis/redis.service');
+    const { CacheService } = await import('../redis/cache.service');
+    const redis = new RedisService();
+    await redis.onModuleInit();
+    const cache = new CacheService(redis);
+    registry = new LandlordRegistryService(controlDb, cache);
     tenantConnections = new TenantConnectionRegistry();
     const secrets = new DevSecretStore(secretDir);
     const tenantRuntime = new TenantRuntimeService(controlDb, secrets, tenantConnections);
-    const staffAuth = new StaffAuthService(tenantRuntime, new RateLimitService());
-    const policyPacks = new PolicyPackService(new TenantSettingsService(tenantRuntime));
+    const staffAuth = new StaffAuthService(tenantRuntime, new RateLimitService(redis));
+    const policyPacks = new PolicyPackService(new TenantSettingsService(tenantRuntime, cache));
     provisioning = new ProvisioningService(
       controlDb,
       registry,

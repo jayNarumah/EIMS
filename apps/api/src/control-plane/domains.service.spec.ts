@@ -1,4 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
+import { CacheService } from '../redis/cache.service';
+import { RedisService } from '../redis/redis.service';
 import { DomainsService } from './domains.service';
 
 describe('DomainsService', () => {
@@ -7,12 +9,27 @@ describe('DomainsService', () => {
   const controlDb = {
     getDataSource: jest.fn().mockResolvedValue({ query }),
   };
-  const service = new DomainsService(controlDb as never, audit as never);
+  const previousHost = process.env.REDIS_HOST;
+  let redis: RedisService;
+  let service: DomainsService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    delete process.env.REDIS_HOST;
     jest.clearAllMocks();
     process.env.DOMAIN_VERIFY_ALLOW_LOCAL = 'true';
     process.env.TENANT_BASE_DOMAIN = 'school.plentywise.local';
+    redis = new RedisService();
+    await redis.onModuleInit();
+    service = new DomainsService(controlDb as never, audit as never, new CacheService(redis));
+  });
+
+  afterEach(async () => {
+    await redis.onModuleDestroy();
+    if (previousHost === undefined) {
+      delete process.env.REDIS_HOST;
+    } else {
+      process.env.REDIS_HOST = previousHost;
+    }
   });
 
   it('verifies custom .local hostnames when a challenge token is present', async () => {

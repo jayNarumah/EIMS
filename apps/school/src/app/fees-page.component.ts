@@ -151,35 +151,10 @@ interface CheckoutConfig {
         outline: none;
         box-shadow: var(--pw-ring);
       }
-      .pw-fees-panel {
-        border: 1px solid var(--pw-separator);
-        border-radius: 0.85rem;
-        background: var(--pw-elevated);
-        overflow: hidden;
-      }
-      .pw-fees-panel + .pw-fees-panel {
+      .pw-panel + .pw-panel {
         margin-top: 0.9rem;
       }
-      .pw-fees-panel-head {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 0.85rem;
-        padding: 1rem 1.1rem;
-        border-bottom: 1px solid var(--pw-separator);
-      }
-      .pw-fees-panel-head h2 {
-        margin: 0;
-        font-size: 1rem;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-      }
-      .pw-fees-panel-head p {
-        margin: 0.2rem 0 0;
-        font-size: 0.82rem;
-        color: var(--pw-secondary);
-      }
-      .pw-fees-panel .pw-table-wrap {
+      .pw-panel .pw-table-wrap {
         border: 0;
         border-radius: 0;
       }
@@ -335,12 +310,6 @@ interface CheckoutConfig {
           grid-template-columns: 1fr;
         }
       }
-      .pw-fees-panel-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.45rem;
-        align-items: center;
-      }
     `,
   ],
   template: `
@@ -359,7 +328,7 @@ interface CheckoutConfig {
           </button>
         }
         @if (section() === 'structures' && auth.hasPermission('fees.structures.manage')) {
-          <div class="pw-fees-panel-actions">
+          <div class="pw-panel-actions">
             <button type="button" class="pw-button pw-button-primary" (click)="openModal('group')">
               New Payment Group
             </button>
@@ -466,7 +435,7 @@ interface CheckoutConfig {
       </div>
 
       @if (section() === 'catalog' && canViewStructures()) {
-        <section class="pw-fees-panel">
+        <section class="pw-panel">
           <header class="pw-panel-head">
             <div>
               <h2>Fee Structures</h2>
@@ -501,21 +470,30 @@ interface CheckoutConfig {
       }
 
       @if (section() === 'collections' && canViewInvoices()) {
-        <section class="pw-metrics" aria-label="Collections summary">
-          <article class="pw-metric" data-tone="amber">
-            <span class="pw-metric-label">Open invoices</span>
-            <strong>{{ openInvoiceCount() }}</strong>
+        <section class="pw-kpi-grid" aria-label="Collections summary">
+          <article class="pw-kpi" data-tone="amber">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="card" /></span>
+            <div class="pw-kpi-copy">
+              <span>Open invoices</span>
+              <strong>{{ openInvoiceCount() }}</strong>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-metric-label">Paid</span>
-            <strong>{{ paidInvoiceCount() }}</strong>
+          <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="heart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Paid</span>
+              <strong>{{ paidInvoiceCount() }}</strong>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="sky">
-            <span class="pw-metric-label">Outstanding</span>
-            <strong>{{ formatMoney(openInvoiceAmountMinor()) }}</strong>
+          <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Outstanding</span>
+              <strong>{{ formatMoney(openInvoiceAmountMinor()) }}</strong>
+            </div>
           </article>
         </section>
-        <section class="pw-fees-panel">
+        <section class="pw-panel">
           <header class="pw-panel-head">
             <div>
               <h2>Collect fees</h2>
@@ -563,24 +541,30 @@ interface CheckoutConfig {
       }
 
       @if (section() === 'structures' && canViewStructures()) {
-        <section class="pw-metrics" aria-label="Payment Group Summary">
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="card" /></span>
-            <span class="pw-metric-label">Groups</span>
-            <strong class="pw-metric-value">{{ groups().length }}</strong>
-            <span class="pw-metric-hint">Payment Bundles</span>
+        <section class="pw-kpi-grid" aria-label="Payment Group Summary">
+          <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="card" /></span>
+            <div class="pw-kpi-copy">
+              <span>Groups</span>
+              <strong>{{ groups().length }}</strong>
+              <em>Payment Bundles</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="mint">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="heart" /></span>
-            <span class="pw-metric-label">Active</span>
-            <strong class="pw-metric-value">{{ activeGroupCount() }}</strong>
-            <span class="pw-metric-hint">Ready To Assign</span>
+          <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="heart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Active</span>
+              <strong>{{ activeGroupCount() }}</strong>
+              <em>Ready To Assign</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="gold">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-            <span class="pw-metric-label">Catalogue Value</span>
-            <strong class="pw-metric-value">{{ formatMoney(groupCatalogueTotal()) }}</strong>
-            <span class="pw-metric-hint">Sum Of Group Totals</span>
+          <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Catalogue Value</span>
+              <strong>{{ formatMoney(groupCatalogueTotal()) }}</strong>
+              <em>Sum Of Group Totals</em>
+            </div>
           </article>
         </section>
 
@@ -597,8 +581,8 @@ interface CheckoutConfig {
           </label>
         </div>
 
-        <section class="pw-fees-panel">
-          <header class="pw-fees-panel-head">
+        <section class="pw-panel">
+          <header class="pw-panel-head">
             <div>
               <h2>Payment Groups</h2>
               <p>{{ filteredGroups().length }} Of {{ groups().length }} Groups</p>
@@ -677,30 +661,38 @@ interface CheckoutConfig {
       }
 
       @if (section() === 'invoices' && canViewInvoices()) {
-        <section class="pw-metrics" aria-label="Invoice Summary">
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="card" /></span>
-            <span class="pw-metric-label">Invoices</span>
-            <strong class="pw-metric-value">{{ invoices().length }}</strong>
-            <span class="pw-metric-hint">{{ openInvoiceCount() }} Awaiting Payment</span>
+        <section class="pw-kpi-grid" aria-label="Invoice Summary">
+          <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="card" /></span>
+            <div class="pw-kpi-copy">
+              <span>Invoices</span>
+              <strong>{{ invoices().length }}</strong>
+              <em>{{ openInvoiceCount() }} Awaiting Payment</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="mint">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-            <span class="pw-metric-label">Billed</span>
-            <strong class="pw-metric-value">{{ formatMoney(invoiceTotal('all')) }}</strong>
-            <span class="pw-metric-hint">All Invoices</span>
+          <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Billed</span>
+              <strong>{{ formatMoney(invoiceTotal('all')) }}</strong>
+              <em>All Invoices</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="gold">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="heart" /></span>
-            <span class="pw-metric-label">Collected</span>
-            <strong class="pw-metric-value">{{ formatMoney(invoiceTotal('paid')) }}</strong>
-            <span class="pw-metric-hint">Settled Invoices</span>
+          <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="heart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Collected</span>
+              <strong>{{ formatMoney(invoiceTotal('paid')) }}</strong>
+              <em>Settled Invoices</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="blue">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
-            <span class="pw-metric-label">Matching</span>
-            <strong class="pw-metric-value">{{ filteredInvoices().length }}</strong>
-            <span class="pw-metric-hint">Current Filters</span>
+          <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="search" /></span>
+            <div class="pw-kpi-copy">
+              <span>Matching</span>
+              <strong>{{ filteredInvoices().length }}</strong>
+              <em>Current Filters</em>
+            </div>
           </article>
         </section>
 
@@ -729,8 +721,8 @@ interface CheckoutConfig {
           </select>
         </div>
 
-        <section class="pw-fees-panel">
-          <header class="pw-fees-panel-head">
+        <section class="pw-panel">
+          <header class="pw-panel-head">
             <div>
               <h2>Fee Invoices</h2>
               <p>{{ filteredInvoices().length }} Of {{ invoices().length }} Invoices</p>
@@ -818,8 +810,8 @@ interface CheckoutConfig {
       }
 
       @if (section() === 'methods' && canViewMethods()) {
-        <section class="pw-fees-panel">
-          <header class="pw-fees-panel-head">
+        <section class="pw-panel">
+          <header class="pw-panel-head">
             <div>
               <h2>Institution Payment Methods</h2>
               <p>Choose How Families And Cashiers Can Settle Fees.</p>
@@ -891,8 +883,8 @@ interface CheckoutConfig {
       }
 
       @if (section() === 'settings' && canViewSettings()) {
-        <section class="pw-fees-panel">
-          <header class="pw-fees-panel-head">
+        <section class="pw-panel">
+          <header class="pw-panel-head">
             <div>
               <h2>Payment Settings</h2>
               <p>Defaults Used When Creating Invoices And Accepting Payments.</p>

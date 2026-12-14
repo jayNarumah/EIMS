@@ -1,20 +1,38 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { CacheService } from '../redis/cache.service';
+import { RedisService } from '../redis/redis.service';
 import { TenantLifecycleService } from './tenant-lifecycle.service';
 
 describe('TenantLifecycleService', () => {
   const query = jest.fn();
   const getTenant = jest.fn();
   const audit = { record: jest.fn() };
-  const service = new TenantLifecycleService(
-    { getDataSource: async () => ({ query }) } as never,
-    { getTenant } as never,
-    audit as never,
-  );
+  const previousHost = process.env.REDIS_HOST;
+  let redis: RedisService;
+  let service: TenantLifecycleService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    delete process.env.REDIS_HOST;
     query.mockReset();
     getTenant.mockReset();
     audit.record.mockReset();
+    redis = new RedisService();
+    await redis.onModuleInit();
+    service = new TenantLifecycleService(
+      { getDataSource: async () => ({ query }) } as never,
+      { getTenant } as never,
+      audit as never,
+      new CacheService(redis),
+    );
+  });
+
+  afterEach(async () => {
+    await redis.onModuleDestroy();
+    if (previousHost === undefined) {
+      delete process.env.REDIS_HOST;
+    } else {
+      process.env.REDIS_HOST = previousHost;
+    }
   });
 
   it('suspends an active tenant', async () => {

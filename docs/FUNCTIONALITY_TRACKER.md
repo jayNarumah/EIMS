@@ -1,6 +1,6 @@
 # Plentywise Functionality Tracker
 
-Updated: 2026-12-13 (Horizon A slice: INV-17, STU-02/03, HR-02/03, OPS-02–06, COM-02–04)  
+Updated: 2026-12-14 (school-style KPI/panel parity across portals)  
 Baseline: `docs/IMPLEMENTATION_MASTER.md` v3.2  
 Status values: `not_started` · `partial` · `in_progress` · `blocked` · `done`  
 Honesty note: Core-slice `done` is not full master DoD. Horizon B (11–14) is `not_started`. INV-17/18 apply to all new work.
@@ -239,9 +239,11 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | 2026-12-13 | School-type policy packs (TYP-01/03): government/private/faith/community hide unused campus/Islamiyyah/payroll; APIs + nav gated; type change updates settings only. |
 | 2026-12-14 | Academics sections manage UI: create/edit/status/sort; optional Nursery/Primary/JSS/SS starters; `PUT /tenant/academics/sections/:id`. |
 | 2026-12-14 | Attendance self-sign: staff check-in/out with live GPS only; proxy staff recording blocked; redesigned `/attendance` board (V027). |
+| 2026-12-14 | Shared Redis + cache: host resolution, entitlements, branding; rate-limit via RedisService; `/health/ready` reports Redis. |
 | 2026-12-14 | Assessments workspace (V026): class subjects + teacher assignment + student roster; schemes/grade bands; bulk CA/Exam score entry; submit/approve/reject; report-card generate/approve UI. |
 | 2026-12-14 | Settings/profile/assessments polish; fees catalog + collections desk; class register bulk attendance; shell first-login attendance nudge. |
 | 2026-12-14 | Branding logos: file upload (no URL fields); local disk fallback + optional S3; public `/media/public` serve. |
 | 2026-12-14 | Shared `ConfirmService` / `pw-confirm-host` on school, landlord, family; confirms on destructive finance, HR, exams, lifecycle, security, and sign-out. |
 | 2026-12-14 | Light mode uses full school brand (sidebar/bg/accents); dark mode is generic platform navy; UI copy says School not Tenant. |
 | 2026-12-14 | Family portal: Home / Fees / Exams / Attendance / Notices as true tab panels (sidebar + in-page tabs, `?tab=`). |
+| 2026-12-14 | Card/dashboard parity: family, landlord, and school module summaries use school-home `pw-kpi` / `pw-panel` (replaced `pw-metric` / custom fee panels). |

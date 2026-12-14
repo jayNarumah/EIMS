@@ -95,26 +95,32 @@ const HIGHLIGHT_TOTAL_KEYS = [
       <p class="pw-banner" role="alert">{{ error() }}</p>
     }
 
-    <section class="pw-metrics" aria-label="Report summary">
-      <article class="pw-metric" data-tone="green">
-        <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-        <span class="pw-metric-label">Available Reports</span>
-        <strong class="pw-metric-value">{{ catalog().length }}</strong>
-        <span class="pw-metric-hint">{{ categoryOptions().length }} categories</span>
-      </article>
-      <article class="pw-metric" data-tone="mint">
-        <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
-        <span class="pw-metric-label">Matching Filters</span>
-        <strong class="pw-metric-value">{{ filteredCatalog().length }}</strong>
-        <span class="pw-metric-hint">Current search result</span>
-      </article>
+    <section class="pw-kpi-grid" aria-label="Report summary">
+      <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Available Reports</span>
+              <strong>{{ catalog().length }}</strong>
+              <em>{{ categoryOptions().length }} categories</em>
+            </div>
+          </article>
+      <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="search" /></span>
+            <div class="pw-kpi-copy">
+              <span>Matching Filters</span>
+              <strong>{{ filteredCatalog().length }}</strong>
+              <em>Current search result</em>
+            </div>
+          </article>
       @if (auth.hasPermission('reports.schedule.manage')) {
-        <article class="pw-metric" data-tone="gold">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="mail" /></span>
-          <span class="pw-metric-label">Scheduled</span>
-          <strong class="pw-metric-value">{{ schedules().length }}</strong>
-          <span class="pw-metric-hint">Email deliveries</span>
-        </article>
+        <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="mail" /></span>
+            <div class="pw-kpi-copy">
+              <span>Scheduled</span>
+              <strong>{{ schedules().length }}</strong>
+              <em>Email deliveries</em>
+            </div>
+          </article>
       }
     </section>
 
@@ -272,32 +278,32 @@ const HIGHLIGHT_TOTAL_KEYS = [
 
         @if (highlightTotalEntries(data.totals).length) {
           <h3 class="pw-report-section-title">Totals</h3>
-          <div class="pw-metrics" aria-label="Key report totals">
+          <div class="pw-kpi-grid" aria-label="Key report totals">
             @for (entry of highlightTotalEntries(data.totals); track entry.key) {
-              <article class="pw-metric" [attr.data-tone]="totalTone(entry.key)">
-                <span class="pw-metric-label">{{ humanize(entry.key) }}</span>
-                <strong class="pw-metric-value">{{ formatTotal(entry.key, entry.value) }}</strong>
-                @if (data.comparison; as comparison) {
-                  <span class="pw-metric-hint">
-                    Δ {{ formatTotal(entry.key, comparison.deltas[entry.key] ?? 0) }} vs comparison
-                  </span>
-                }
+              <article class="pw-kpi" [attr.data-tone]="totalTone(entry.key)">
+                <div class="pw-kpi-copy">
+                  <span>{{ humanize(entry.key) }}</span>
+                  <strong>{{ formatTotal(entry.key, entry.value) }}</strong>
+                  @if (data.comparison; as comparison) {
+                    <em>Δ {{ formatTotal(entry.key, comparison.deltas[entry.key] ?? 0) }} vs comparison</em>
+                  }
+                </div>
               </article>
             }
           </div>
         }
 
         @if (secondaryTotalEntries(data.totals).length) {
-          <div class="pw-metrics pw-report-secondary-metrics" aria-label="Additional totals">
+          <div class="pw-kpi-grid pw-report-secondary-metrics" aria-label="Additional totals">
             @for (entry of secondaryTotalEntries(data.totals); track entry.key) {
-              <article class="pw-metric" data-tone="mint">
-                <span class="pw-metric-label">{{ humanize(entry.key) }}</span>
-                <strong class="pw-metric-value">{{ formatTotal(entry.key, entry.value) }}</strong>
-                @if (data.comparison; as comparison) {
-                  <span class="pw-metric-hint">
-                    Δ {{ formatTotal(entry.key, comparison.deltas[entry.key] ?? 0) }} vs comparison
-                  </span>
-                }
+              <article class="pw-kpi" data-tone="mint">
+                <div class="pw-kpi-copy">
+                  <span>{{ humanize(entry.key) }}</span>
+                  <strong>{{ formatTotal(entry.key, entry.value) }}</strong>
+                  @if (data.comparison; as comparison) {
+                    <em>Δ {{ formatTotal(entry.key, comparison.deltas[entry.key] ?? 0) }} vs comparison</em>
+                  }
+                </div>
               </article>
             }
           </div>

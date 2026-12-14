@@ -130,7 +130,7 @@ Custom domains can be added on the landlord tenant page, verified via DNS TXT, i
 - School and family portals open **Paystack Inline** (`@paystack/inline-js`) with a server-issued access code; channels are configurable under Fees → Payment Settings.
 - Point the Paystack dashboard webhook to `POST /api/v1/webhooks/paystack` (HMAC SHA512 of the raw body with the secret key via `x-paystack-signature`). Charge and transfer events settle intents/payouts without mocking.
 - Fee payments post Cash→Fee Income journals when chart accounts exist; `provider_reference` prevents double settlement.
-- Login rate limits use Redis when `REDIS_HOST` is set (compose Redis by default); otherwise in-process fallback.
+- Redis (`REDIS_HOST`, compose on `6381`) backs login rate limits, tenant host/entitlement/branding caches, BullMQ worker jobs; memory fallback when unset or down.
 - Communications: branded **email** only. SMS/WhatsApp/push are rejected honestly until adapters exist.
 - **Impersonation:** landlord users with `platform.tenants.impersonate` can open a time-limited school staff session from the tenant detail page (audited).
 

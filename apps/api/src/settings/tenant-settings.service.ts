@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { SettingValue } from '@plentywise/contracts';
+import { CacheService } from '../redis/cache.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 interface SettingRow {
@@ -23,7 +24,10 @@ const SCOPE_PRIORITY = ['tenant', 'branch', 'section', 'class_group', 'class', '
 
 @Injectable()
 export class TenantSettingsService {
-  constructor(private readonly tenantRuntime: TenantRuntimeService) {}
+  constructor(
+    private readonly tenantRuntime: TenantRuntimeService,
+    private readonly cache: CacheService,
+  ) {}
 
   async list(tenantId: string): Promise<SettingValue[]> {
     const ds = await this.tenantRuntime.getDataSource(tenantId);
@@ -166,7 +170,12 @@ export class TenantSettingsService {
           `,
           [current.id, current.revision, JSON.stringify(value), actorId],
         );
-        return this.toValue(current);
+        const created = this.toValue(current);
+        await this.cache.invalidateEntitlements(tenantId);
+        if (key.startsWith('branding.')) {
+          await this.cache.invalidateBranding(tenantId);
+        }
+        return created;
       }
 
       if (current.is_locked) {
@@ -197,7 +206,12 @@ export class TenantSettingsService {
         [current.id, nextRevision, JSON.stringify(current.value_json), JSON.stringify(value), actorId],
       );
 
-      return this.toValue(updated[0]);
+      const result = this.toValue(updated[0]);
+      await this.cache.invalidateEntitlements(tenantId);
+      if (key.startsWith('branding.')) {
+        await this.cache.invalidateBranding(tenantId);
+      }
+      return result;
     });
   }
 

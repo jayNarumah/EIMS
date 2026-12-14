@@ -5,6 +5,7 @@ import {
   type ResolvedTenant,
 } from '@plentywise/tenant-context';
 import type { TenantSummary } from '@plentywise/contracts';
+import { CacheKeys, CacheService, CacheTtlMs } from '../redis/cache.service';
 import { ControlDataSourceService } from './control-data-source.service';
 
 interface TenantRow {
@@ -22,7 +23,10 @@ interface TenantRow {
 
 @Injectable()
 export class LandlordRegistryService {
-  constructor(private readonly controlDb: ControlDataSourceService) {}
+  constructor(
+    private readonly controlDb: ControlDataSourceService,
+    private readonly cache: CacheService,
+  ) {}
 
   async listTenants(): Promise<TenantSummary[]> {
     const ds = await this.controlDb.getDataSource();
@@ -69,6 +73,8 @@ export class LandlordRegistryService {
     if (!rows[0]) {
       throw new Error(`Tenant ${id} not found`);
     }
+    await this.cache.invalidateEntitlements(id);
+    await this.cache.invalidateBranding(id);
     const refreshed = await this.getTenant(id);
     if (!refreshed) {
       throw new Error(`Tenant ${id} not found after school type update`);
@@ -77,6 +83,13 @@ export class LandlordRegistryService {
   }
 
   async resolveByHostname(hostname: string): Promise<ResolvedTenant> {
+    const host = hostname.trim().toLowerCase();
+    const cacheKey = CacheKeys.host(host);
+    const cached = await this.cache.getJson<ResolvedTenant>(cacheKey);
+    if (cached) {
+      return assertActiveTenant(cached);
+    }
+
     const ds = await this.controlDb.getDataSource();
     const rows: Array<{
       id: string;
@@ -92,7 +105,7 @@ export class LandlordRegistryService {
       LEFT JOIN tenant_database_registry r ON r.tenant_id = t.id
       WHERE lower(d.hostname) = lower($1) AND d.verified_at IS NOT NULL
       `,
-      [hostname],
+      [host],
     );
     const row = rows[0];
     if (!row) {
@@ -108,7 +121,10 @@ export class LandlordRegistryService {
       cachePrefix: `tenant:${row.slug}`,
       source: 'verified_domain',
     };
-    return assertActiveTenant(resolved);
+    const active = assertActiveTenant(resolved);
+    await this.cache.setJson(cacheKey, active, CacheTtlMs.host);
+    await this.cache.rememberHost(active.tenantId, host);
+    return active;
   }
 
   private toSummary(row: TenantRow): TenantSummary {

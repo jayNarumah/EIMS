@@ -7,7 +7,6 @@ import {
   ConfirmService,
   FrameComponent,
   IconComponent,
-  PageHeaderComponent,
   PaystackCheckoutService,
   SkeletonComponent,
 } from '@plentywise/ui';
@@ -110,7 +109,6 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
   imports: [
     FrameComponent,
     IconComponent,
-    PageHeaderComponent,
     SkeletonComponent,
     ConfirmHostComponent,
   ],
@@ -201,14 +199,6 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
         .pw-family-layout .pw-kpi-grid {
           grid-template-columns: 1fr;
         }
-      }
-      button.pw-kpi {
-        appearance: none;
-        font: inherit;
-        text-align: left;
-        cursor: pointer;
-        width: 100%;
-        color: inherit;
       }
       .pw-notice-list {
         list-style: none;

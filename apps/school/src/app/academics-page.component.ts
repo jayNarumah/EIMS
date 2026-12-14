@@ -128,31 +128,39 @@ type AcademicTab = 'classes' | 'sessions' | 'terms' | 'sections' | 'groups' | 's
       <p class="pw-banner" role="alert">{{ error() }}</p>
     }
 
-    <section class="pw-metrics" aria-label="Academic summary">
-      <article class="pw-metric" data-tone="green">
-        <span class="pw-glyph" aria-hidden="true"><pw-icon name="book" /></span>
-        <span class="pw-metric-label">Classes</span>
-        <strong class="pw-metric-value">{{ classes().length }}</strong>
-        <span class="pw-metric-hint">{{ activeClassCount() }} active</span>
-      </article>
-      <article class="pw-metric" data-tone="mint">
-        <span class="pw-glyph" aria-hidden="true"><pw-icon name="home" /></span>
-        <span class="pw-metric-label">Sessions</span>
-        <strong class="pw-metric-value">{{ sessions().length }}</strong>
-        <span class="pw-metric-hint">{{ terms().length }} terms</span>
-      </article>
-      <article class="pw-metric" data-tone="gold">
-        <span class="pw-glyph" aria-hidden="true"><pw-icon name="people" /></span>
-        <span class="pw-metric-label">Sections</span>
-        <strong class="pw-metric-value">{{ sections().length }}</strong>
-        <span class="pw-metric-hint">{{ classGroups().length }} class groups</span>
-      </article>
-      <article class="pw-metric" data-tone="blue">
-        <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-        <span class="pw-metric-label">Subjects</span>
-        <strong class="pw-metric-value">{{ subjects().length }}</strong>
-        <span class="pw-metric-hint">Teachable catalogue</span>
-      </article>
+    <section class="pw-kpi-grid" aria-label="Academic summary">
+      <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="book" /></span>
+            <div class="pw-kpi-copy">
+              <span>Classes</span>
+              <strong>{{ classes().length }}</strong>
+              <em>{{ activeClassCount() }} active</em>
+            </div>
+          </article>
+      <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="home" /></span>
+            <div class="pw-kpi-copy">
+              <span>Sessions</span>
+              <strong>{{ sessions().length }}</strong>
+              <em>{{ terms().length }} terms</em>
+            </div>
+          </article>
+      <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
+            <div class="pw-kpi-copy">
+              <span>Sections</span>
+              <strong>{{ sections().length }}</strong>
+              <em>{{ classGroups().length }} class groups</em>
+            </div>
+          </article>
+      <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Subjects</span>
+              <strong>{{ subjects().length }}</strong>
+              <em>Teachable catalogue</em>
+            </div>
+          </article>
     </section>
 
     <div class="pw-tabs" role="tablist" aria-label="Academic structure">

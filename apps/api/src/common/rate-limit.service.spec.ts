@@ -1,14 +1,19 @@
 import { HttpException } from '@nestjs/common';
+import { RedisService } from '../redis/redis.service';
 import { RateLimitService } from './rate-limit.service';
 
 describe('RateLimitService', () => {
   const previousHost = process.env.REDIS_HOST;
+  let redis: RedisService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     delete process.env.REDIS_HOST;
+    redis = new RedisService();
+    await redis.onModuleInit();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await redis.onModuleDestroy();
     if (previousHost === undefined) {
       delete process.env.REDIS_HOST;
     } else {
@@ -17,10 +22,9 @@ describe('RateLimitService', () => {
   });
 
   it('allows traffic under the limit and blocks after (in-process)', async () => {
-    const service = new RateLimitService();
+    const service = new RateLimitService(redis);
     await service.assertWithinLimit('k1', 2);
     await service.assertWithinLimit('k1', 2);
     await expect(service.assertWithinLimit('k1', 2)).rejects.toBeInstanceOf(HttpException);
-    await service.onModuleDestroy();
   });
 });

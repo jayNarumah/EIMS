@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import type { TenantLifecycleAction, TenantSummary } from '@plentywise/contracts';
 import { PlatformAuditService } from '../auth/platform-audit.service';
+import { CacheService } from '../redis/cache.service';
 import { ControlDataSourceService } from './control-data-source.service';
 import { LandlordRegistryService } from './landlord-registry.service';
 
@@ -20,6 +21,7 @@ export class TenantLifecycleService {
     private readonly controlDb: ControlDataSourceService,
     private readonly registry: LandlordRegistryService,
     private readonly audit: PlatformAuditService,
+    private readonly cache: CacheService,
   ) {}
 
   async transition(
@@ -56,6 +58,8 @@ export class TenantLifecycleService {
       resourceId: tenantId,
       payload: { from: tenant.status, to: rule.to, reason: reason ?? null },
     });
+
+    await this.cache.invalidateTenant(tenantId);
 
     const summary = await this.registry.getTenant(tenantId);
     if (!summary) {

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { CacheKeys, CacheService, CacheTtlMs } from '../redis/cache.service';
 import { ControlDataSourceService } from './control-data-source.service';
 
 export interface PlatformPublicBranding {
@@ -11,9 +12,18 @@ export interface PlatformPublicBranding {
 
 @Injectable()
 export class PlatformBrandingService {
-  constructor(private readonly controlDb: ControlDataSourceService) {}
+  constructor(
+    private readonly controlDb: ControlDataSourceService,
+    private readonly cache: CacheService,
+  ) {}
 
   async getPublicBranding(): Promise<PlatformPublicBranding> {
+    return this.cache.getOrSet(CacheKeys.platformBranding(), CacheTtlMs.platformBranding, () =>
+      this.loadPublicBranding(),
+    );
+  }
+
+  private async loadPublicBranding(): Promise<PlatformPublicBranding> {
     const ds = await this.controlDb.getDataSource();
     const orgs = await ds.query(
       `

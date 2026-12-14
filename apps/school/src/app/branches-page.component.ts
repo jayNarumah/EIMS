@@ -132,24 +132,30 @@ interface BranchSummary {
       </section>
 
       @if (!loading()) {
-        <section class="pw-metrics" aria-label="Branch summary">
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="building" /></span>
-            <span class="pw-metric-label">Total Branches</span>
-            <strong class="pw-metric-value">{{ branches().length }}</strong>
-            <span class="pw-metric-hint">Campus directory</span>
+        <section class="pw-kpi-grid" aria-label="Branch summary">
+          <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="building" /></span>
+            <div class="pw-kpi-copy">
+              <span>Total Branches</span>
+              <strong>{{ branches().length }}</strong>
+              <em>Campus directory</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="mint">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="heart" /></span>
-            <span class="pw-metric-label">Active</span>
-            <strong class="pw-metric-value">{{ activeCount() }}</strong>
-            <span class="pw-metric-hint">{{ branches().length - activeCount() }} other status</span>
+          <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="heart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Active</span>
+              <strong>{{ activeCount() }}</strong>
+              <em>{{ branches().length - activeCount() }} other status</em>
+            </div>
           </article>
-          <article class="pw-metric" data-tone="blue">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="search" /></span>
-            <span class="pw-metric-label">Matching Filters</span>
-            <strong class="pw-metric-value">{{ filteredBranches().length }}</strong>
-            <span class="pw-metric-hint">Current search result</span>
+          <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="search" /></span>
+            <div class="pw-kpi-copy">
+              <span>Matching Filters</span>
+              <strong>{{ filteredBranches().length }}</strong>
+              <em>Current search result</em>
+            </div>
           </article>
         </section>
       }

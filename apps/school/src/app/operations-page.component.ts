@@ -434,29 +434,35 @@ type OperationsModal =
     }
 
     @if (opsTab() === 'finance' && institution.financeOps()) {
-      <section class="pw-metrics" aria-label="Finance summary">
+      <section class="pw-kpi-grid" aria-label="Finance summary">
         @if (canViewExpenses()) {
-          <article class="pw-metric" data-tone="gold">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="card" /></span>
-            <span class="pw-metric-label">Expense Claims</span>
-            <strong class="pw-metric-value">{{ expenses().length }}</strong>
-            <span class="pw-metric-hint">{{ pendingExpenseCount() }} awaiting approval</span>
+          <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="card" /></span>
+            <div class="pw-kpi-copy">
+              <span>Expense Claims</span>
+              <strong>{{ expenses().length }}</strong>
+              <em>{{ pendingExpenseCount() }} awaiting approval</em>
+            </div>
           </article>
         }
         @if (canViewJournals()) {
-          <article class="pw-metric" data-tone="green">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="book" /></span>
-            <span class="pw-metric-label">Journal Entries</span>
-            <strong class="pw-metric-value">{{ journals().length }}</strong>
-            <span class="pw-metric-hint">Dr {{ formatMoney(journalDebitTotal()) }}</span>
+          <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="book" /></span>
+            <div class="pw-kpi-copy">
+              <span>Journal Entries</span>
+              <strong>{{ journals().length }}</strong>
+              <em>Dr {{ formatMoney(journalDebitTotal()) }}</em>
+            </div>
           </article>
         }
         @if (canViewPayroll()) {
-          <article class="pw-metric" data-tone="blue">
-            <span class="pw-glyph" aria-hidden="true"><pw-icon name="people" /></span>
-            <span class="pw-metric-label">Payroll Runs</span>
-            <strong class="pw-metric-value">{{ payroll().length }}</strong>
-            <span class="pw-metric-hint">{{ draftPayrollCount() }} in draft</span>
+          <article class="pw-kpi" data-tone="sky">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="people" /></span>
+            <div class="pw-kpi-copy">
+              <span>Payroll Runs</span>
+              <strong>{{ payroll().length }}</strong>
+              <em>{{ draftPayrollCount() }} in draft</em>
+            </div>
           </article>
         }
       </section>
@@ -621,25 +627,31 @@ type OperationsModal =
     }
 
     @if (opsTab() === 'inventory' && (auth.hasPermission('ops.inventory.view') || auth.hasPermission('ops.inventory.manage'))) {
-      <section class="pw-metrics" aria-label="Inventory summary">
-        <article class="pw-metric" data-tone="green">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="building" /></span>
-          <span class="pw-metric-label">Items</span>
-          <strong class="pw-metric-value">{{ inventory().length }}</strong>
-          <span class="pw-metric-hint">Tracked SKUs</span>
-        </article>
-        <article class="pw-metric" data-tone="mint">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="chart" /></span>
-          <span class="pw-metric-label">Units On Hand</span>
-          <strong class="pw-metric-value">{{ totalUnits() }}</strong>
-          <span class="pw-metric-hint">Across all items</span>
-        </article>
-        <article class="pw-metric" data-tone="gold">
-          <span class="pw-glyph" aria-hidden="true"><pw-icon name="bell" /></span>
-          <span class="pw-metric-label">Out Of Stock</span>
-          <strong class="pw-metric-value">{{ outOfStockCount() }}</strong>
-          <span class="pw-metric-hint">Needs restocking</span>
-        </article>
+      <section class="pw-kpi-grid" aria-label="Inventory summary">
+        <article class="pw-kpi" data-tone="green">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="building" /></span>
+            <div class="pw-kpi-copy">
+              <span>Items</span>
+              <strong>{{ inventory().length }}</strong>
+              <em>Tracked SKUs</em>
+            </div>
+          </article>
+        <article class="pw-kpi" data-tone="mint">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="chart" /></span>
+            <div class="pw-kpi-copy">
+              <span>Units On Hand</span>
+              <strong>{{ totalUnits() }}</strong>
+              <em>Across all items</em>
+            </div>
+          </article>
+        <article class="pw-kpi" data-tone="gold">
+            <span class="pw-kpi-icon" aria-hidden="true"><pw-icon name="bell" /></span>
+            <div class="pw-kpi-copy">
+              <span>Out Of Stock</span>
+              <strong>{{ outOfStockCount() }}</strong>
+              <em>Needs restocking</em>
+            </div>
+          </article>
       </section>
 
       <div class="pw-filters">

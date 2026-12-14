@@ -1,15 +1,33 @@
 import { ForbiddenException } from '@nestjs/common';
 import { PolicyFeatureKeys } from '@plentywise/contracts';
+import { CacheService } from '../redis/cache.service';
+import { RedisService } from '../redis/redis.service';
 import { EntitlementService } from './entitlement.service';
 
 describe('EntitlementService', () => {
   const query = jest.fn();
-  const service = new EntitlementService({
-    getDataSource: async () => ({ query }),
-  } as never);
+  const previousHost = process.env.REDIS_HOST;
+  let redis: RedisService;
+  let service: EntitlementService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    delete process.env.REDIS_HOST;
     query.mockReset();
+    redis = new RedisService();
+    await redis.onModuleInit();
+    service = new EntitlementService(
+      { getDataSource: async () => ({ query }) } as never,
+      new CacheService(redis),
+    );
+  });
+
+  afterEach(async () => {
+    await redis.onModuleDestroy();
+    if (previousHost === undefined) {
+      delete process.env.REDIS_HOST;
+    } else {
+      process.env.REDIS_HOST = previousHost;
+    }
   });
 
   it('resolves modules and limits from plan entitlements', async () => {

@@ -9,6 +9,7 @@ import { PlatformOpsModule } from './control-plane/platform-ops.module';
 import { DatabaseModule } from './database/database.module';
 import { EntitlementsModule } from './entitlements/entitlements.module';
 import { HealthModule } from './health/health.module';
+import { RedisModule } from './redis/redis.module';
 import { MetricsModule } from './observability/metrics.module';
 import { AcademicsModule } from './academics/academics.module';
 import { AuditModule } from './audit/audit.module';
@@ -41,6 +42,7 @@ import { StorageModule } from './storage/storage.module';
     }),
     StorageModule,
     DatabaseModule,
+    RedisModule,
     HealthModule,
     AuthModule,
     TenantAuthModule,

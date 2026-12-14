@@ -231,11 +231,6 @@ interface LearningSnapshot {
       .pw-home-activity .pw-list {
         margin-top: 0.35rem;
       }
-      a.pw-metric.pw-metric-link {
-        text-decoration: none;
-        color: inherit;
-        cursor: pointer;
-      }
       .pw-home-expand {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));

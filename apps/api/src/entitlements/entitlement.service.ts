@@ -8,16 +8,24 @@ import {
   policyPackFor,
 } from '@plentywise/contracts';
 import { ControlDataSourceService } from '../control-plane/control-data-source.service';
+import { CacheKeys, CacheService, CacheTtlMs } from '../redis/cache.service';
 import { TenantRuntimeService } from '../tenancy/tenant-runtime.service';
 
 @Injectable()
 export class EntitlementService {
   constructor(
     private readonly controlDb: ControlDataSourceService,
+    private readonly cache: CacheService,
     @Optional() private readonly tenantRuntime?: TenantRuntimeService,
   ) {}
 
   async resolve(tenantId: string): Promise<TenantEntitlements> {
+    return this.cache.getOrSet(CacheKeys.entitlements(tenantId), CacheTtlMs.entitlements, () =>
+      this.resolveUncached(tenantId),
+    );
+  }
+
+  private async resolveUncached(tenantId: string): Promise<TenantEntitlements> {
     const ds = await this.controlDb.getDataSource();
     const tenants: Array<{ id: string; plan_code: string | null; school_type: string | null }> =
       await ds.query(`SELECT id, plan_code, school_type FROM tenants WHERE id = $1`, [tenantId]);
