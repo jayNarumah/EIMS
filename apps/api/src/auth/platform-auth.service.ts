@@ -8,7 +8,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { AuthUser, LoginResponse } from '@plentywise/contracts';
 import type { GrantTuple, ScopeType } from '@plentywise/authz';
 import { ControlDataSourceService } from '../control-plane/control-data-source.service';
-import { DEMO_OVERSIGHT_ORGS, DEMO_OVERSIGHT_USERS } from '../seed/demo-fixture';
+import {
+  DEMO_OVERSIGHT_ORGS,
+  DEMO_OVERSIGHT_USERS,
+  agencyKindForDemoOrg,
+} from '../seed/demo-fixture';
 import { PlatformAuditService } from './platform-audit.service';
 import { hashPassword, verifyPassword } from './password.util';
 import type { PlatformActor } from './request-user';
@@ -334,18 +338,27 @@ export class PlatformAuthService implements OnModuleInit {
       await ds.query(
         `
         INSERT INTO oversight_organisations (
-          org_type, code, name, jurisdiction_code, programme_code, active, hierarchy_rank
+          org_type, code, name, jurisdiction_code, programme_code, active, hierarchy_rank, agency_kind
         )
-        VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, TRUE, $6::int)
+        VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, TRUE, $6::int, $7::text)
         ON CONFLICT (code) DO UPDATE SET
           name = EXCLUDED.name,
           jurisdiction_code = EXCLUDED.jurisdiction_code,
           programme_code = EXCLUDED.programme_code,
           org_type = EXCLUDED.org_type,
           hierarchy_rank = EXCLUDED.hierarchy_rank,
+          agency_kind = EXCLUDED.agency_kind,
           active = TRUE
         `,
-        [org.orgType, org.code, org.name, org.jurisdictionCode, org.programmeCode, org.hierarchyRank],
+        [
+          org.orgType,
+          org.code,
+          org.name,
+          org.jurisdictionCode,
+          org.programmeCode,
+          org.hierarchyRank,
+          agencyKindForDemoOrg(org),
+        ],
       );
     }
     for (const org of DEMO_OVERSIGHT_ORGS) {

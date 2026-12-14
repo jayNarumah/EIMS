@@ -1,9 +1,12 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { PermissionKeys } from '@plentywise/authz';
-import { BindOversightMemberRequestSchema } from '@plentywise/contracts';
+import {
+  BindOversightMemberRequestSchema,
+  CreateOversightOrganisationRequestSchema,
+} from '@plentywise/contracts';
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { RequirePermission } from '../auth/permissions.decorator';
+import { RequireAnyPermission, RequirePermission } from '../auth/permissions.decorator';
 import { PermissionsGuard } from '../auth/permissions.guard';
 import type { PlatformActor } from '../auth/request-user';
 import { OversightService } from './oversight.service';
@@ -23,6 +26,19 @@ export class OversightController {
   @RequirePermission(PermissionKeys.OVERSIGHT_REPORTS_VIEW)
   mine(@CurrentUser() actor: PlatformActor) {
     return this.oversight.myOrganisations(actor.id);
+  }
+
+  @Post('organisations')
+  @RequireAnyPermission(
+    PermissionKeys.OVERSIGHT_ORGS_CREATE,
+    PermissionKeys.OVERSIGHT_ORGS_MANAGE,
+  )
+  create(@CurrentUser() actor: PlatformActor, @Body() body: unknown) {
+    return this.oversight.createOrganisation(
+      actor.id,
+      actor.grants,
+      CreateOversightOrganisationRequestSchema.parse(body),
+    );
   }
 
   @Get('organisations/:organisationId/members')

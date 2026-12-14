@@ -114,6 +114,7 @@ export const PermissionKeys = {
   FAMILY_NOTICES_PUBLISH: 'family.notices.publish',
   AUTH_MFA_MANAGE: 'auth.mfa.manage',
   OVERSIGHT_ORGS_MANAGE: 'oversight.orgs.manage',
+  OVERSIGHT_ORGS_CREATE: 'oversight.orgs.create',
   DOCUMENTS_LETTERS_VIEW: 'documents.letters.view',
   DOCUMENTS_LETTERS_MANAGE: 'documents.letters.manage',
 } as const;

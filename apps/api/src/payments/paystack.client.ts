@@ -90,16 +90,18 @@ export class PaystackClient {
     email: string;
     amountMinor: number;
     reference: string;
+    currency?: string;
     callbackUrl?: string;
     channels?: PaystackChannel[];
     metadata?: Record<string, unknown>;
   }): Promise<PaystackInitResult> {
     const creds = resolvePaystackCredentials();
+    const currency = (input.currency || 'NGN').trim().toUpperCase() || 'NGN';
     const body: Record<string, unknown> = {
       email: input.email,
       amount: input.amountMinor,
       reference: input.reference,
-      currency: 'NGN',
+      currency,
       metadata: input.metadata ?? {},
     };
     const callback = input.callbackUrl ?? creds.callbackUrl;

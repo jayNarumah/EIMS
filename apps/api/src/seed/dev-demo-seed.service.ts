@@ -14,6 +14,7 @@ import {
   DEMO_INVENTORY,
   DEMO_INVOICES,
   DEMO_OVERSIGHT_ORGS,
+  agencyKindForDemoOrg,
   DEMO_SECTIONS,
   DEMO_SESSION,
   DEMO_STAFF,
@@ -91,18 +92,27 @@ export class DevDemoSeedService implements OnModuleInit {
       await ds.query(
         `
         INSERT INTO oversight_organisations (
-          org_type, code, name, jurisdiction_code, programme_code, active, hierarchy_rank
+          org_type, code, name, jurisdiction_code, programme_code, active, hierarchy_rank, agency_kind
         )
-        VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, TRUE, $6::int)
+        VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, TRUE, $6::int, $7::text)
         ON CONFLICT (code) DO UPDATE SET
           name = EXCLUDED.name,
           jurisdiction_code = EXCLUDED.jurisdiction_code,
           programme_code = EXCLUDED.programme_code,
           org_type = EXCLUDED.org_type,
           hierarchy_rank = EXCLUDED.hierarchy_rank,
+          agency_kind = EXCLUDED.agency_kind,
           active = TRUE
         `,
-        [org.orgType, org.code, org.name, org.jurisdictionCode, org.programmeCode, org.hierarchyRank],
+        [
+          org.orgType,
+          org.code,
+          org.name,
+          org.jurisdictionCode,
+          org.programmeCode,
+          org.hierarchyRank,
+          agencyKindForDemoOrg(org),
+        ],
       );
     }
 

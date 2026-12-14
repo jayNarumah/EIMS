@@ -32,6 +32,8 @@ interface FeeInvoice {
   invoiceNumber: string;
   description: string;
   amountMinor: number;
+  paidMinor?: number;
+  outstandingMinor?: number;
   currency?: string;
   status: string;
   branchId: string;
@@ -506,7 +508,7 @@ interface CheckoutConfig {
                 <tr>
                   <th>Invoice</th>
                   <th>Description</th>
-                  <th>Amount</th>
+                  <th>Outstanding</th>
                   <th>Status</th>
                   <th></th>
                 </tr>
@@ -516,11 +518,18 @@ interface CheckoutConfig {
                   <tr>
                     <td>{{ row.invoiceNumber }}</td>
                     <td>{{ row.description }}</td>
-                    <td>{{ formatMoney(row.amountMinor, row.currency) }}</td>
+                    <td>
+                      <div class="pw-cell-stack">
+                        <strong>{{ formatMoney(outstandingOf(row), row.currency) }}</strong>
+                        @if ((row.paidMinor ?? 0) > 0) {
+                          <span>of {{ formatMoney(row.amountMinor, row.currency) }}</span>
+                        }
+                      </div>
+                    </td>
                     <td><span class="pw-pill" data-tone="warning">{{ statusLabel(row.status) }}</span></td>
                     <td>
                       <div class="pw-cell-actions">
-                        @if (auth.hasPermission('fees.payments.record')) {
+                        @if (canRecordCash()) {
                           <button type="button" class="pw-button pw-button-secondary" (click)="openCashModal(row)">Cash</button>
                         }
                         @if (auth.hasPermission('fees.checkout.initiate') && onlineCheckoutEnabled()) {
@@ -734,7 +743,8 @@ interface CheckoutConfig {
                 <tr>
                   <th>Invoice</th>
                   <th>Description</th>
-                  <th>Amount</th>
+                  <th>Billed</th>
+                  <th>Outstanding</th>
                   <th>Partial Rules</th>
                   <th>Status</th>
                   <th></th>
@@ -746,6 +756,13 @@ interface CheckoutConfig {
                     <td>{{ invoice.invoiceNumber }}</td>
                     <td>{{ invoice.description }}</td>
                     <td>{{ formatMoney(invoice.amountMinor, invoice.currency) }}</td>
+                    <td>
+                      @if (invoice.status === 'paid') {
+                        <span class="pw-hint" style="margin: 0">Settled</span>
+                      } @else {
+                        {{ formatMoney(outstandingOf(invoice), invoice.currency) }}
+                      }
+                    </td>
                     <td>
                       @if (invoice.minPaymentMinor != null && invoice.minPaymentMinor > 0) {
                         <span class="pw-hint" style="display: block; margin: 0">
@@ -773,7 +790,7 @@ interface CheckoutConfig {
                     <td>
                       @if (invoice.status !== 'paid' && invoice.status !== 'void') {
                         <div class="pw-cell-actions">
-                          @if (auth.hasPermission('fees.payments.record')) {
+                          @if (canRecordCash()) {
                             <button
                               type="button"
                               class="pw-button pw-button-secondary"
@@ -800,7 +817,7 @@ interface CheckoutConfig {
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="6" class="pw-table-empty">No Invoices Match These Filters.</td>
+                    <td colspan="7" class="pw-table-empty">No Invoices Match These Filters.</td>
                   </tr>
                 }
               </tbody>
@@ -1161,15 +1178,20 @@ interface CheckoutConfig {
             <p class="pw-hint" style="margin: 0 0 0.5rem">
               {{ invoice.invoiceNumber }} · {{ invoice.description }}
             </p>
+            <p class="pw-hint" style="margin: 0 0 0.75rem">
+              Billed {{ formatMoney(invoice.amountMinor, invoice.currency) }}
+              · Paid {{ formatMoney(invoice.paidMinor ?? 0, invoice.currency) }}
+              · Due {{ formatMoney(outstandingOf(invoice), invoice.currency) }}
+            </p>
             <label class="pw-field">
-              <span>Amount ({{ currencyCode() }})</span>
+              <span>Amount To Collect ({{ currencyCode() }})</span>
               <input type="number" min="0" step="1" formControlName="amountMajor" />
               <p class="pw-money-hint">
-                Invoice Total {{ formatMoney(invoice.amountMinor, invoice.currency) }}.
+                Defaults to the outstanding balance.
                 @if (invoice.allowPartial === false) {
-                  Full Payment Required.
+                  Full payment of the outstanding balance is required.
                 } @else if (invoice.minPaymentMinor && invoice.minPaymentMinor > 0) {
-                  Minimum {{ formatMoney(invoice.minPaymentMinor, invoice.currency) }} When Paying Partially.
+                  Minimum {{ formatMoney(invoice.minPaymentMinor, invoice.currency) }} when paying partially.
                 }
               </p>
             </label>
@@ -1385,10 +1407,12 @@ export class FeesPageComponent implements OnInit {
     () => this.invoices().filter((row) => row.status === 'paid').length,
   );
   readonly collectibleInvoices = computed(() =>
-    this.invoices().filter((row) => row.status !== 'paid' && row.status !== 'void'),
+    this.invoices().filter(
+      (row) => row.status !== 'paid' && row.status !== 'void' && this.outstandingOf(row) > 0,
+    ),
   );
   readonly openInvoiceAmountMinor = computed(() =>
-    this.collectibleInvoices().reduce((sum, row) => sum + Number(row.amountMinor || 0), 0),
+    this.collectibleInvoices().reduce((sum, row) => sum + this.outstandingOf(row), 0),
   );
   readonly onlineCheckoutEnabled = computed(() => this.settingsForm.controls.onlineCheckout.value);
 
@@ -1473,8 +1497,12 @@ export class FeesPageComponent implements OnInit {
     const reference =
       this.route.snapshot.queryParamMap.get('reference') ||
       this.route.snapshot.queryParamMap.get('trxref');
-    if (reference && this.auth.hasPermission('fees.checkout.verify')) {
-      this.section.set('invoices');
+    if (
+      reference &&
+      (this.auth.hasPermission('fees.checkout.verify') ||
+        this.auth.hasPermission('fees.checkout.initiate'))
+    ) {
+      this.section.set('collections');
       this.verifyCheckoutReference(reference);
     }
   }
@@ -1686,10 +1714,25 @@ export class FeesPageComponent implements OnInit {
     this.cashInvoice.set(null);
   }
 
+  canRecordCash() {
+    return (
+      this.auth.hasPermission('fees.payments.record') ||
+      this.auth.hasPermission('fees.invoices.manage')
+    );
+  }
+
+  outstandingOf(invoice: Pick<FeeInvoice, 'amountMinor' | 'paidMinor' | 'outstandingMinor'>) {
+    if (invoice.outstandingMinor != null) {
+      return Math.max(0, Number(invoice.outstandingMinor));
+    }
+    return Math.max(0, Number(invoice.amountMinor || 0) - Number(invoice.paidMinor || 0));
+  }
+
   openCashModal(invoice: FeeInvoice) {
     this.error.set('');
     this.cashInvoice.set(invoice);
-    const defaultMajor = Math.round(invoice.amountMinor / 100);
+    const outstanding = this.outstandingOf(invoice);
+    const defaultMajor = Math.round(outstanding / 100);
     this.cashForm.reset({ amountMajor: defaultMajor > 0 ? defaultMajor : 0 });
     this.modal.set('cash');
   }
@@ -2008,9 +2051,14 @@ export class FeesPageComponent implements OnInit {
       this.error.set('Signed-In Staff Email Is Required For Online Checkout');
       return;
     }
+    const due = this.outstandingOf(invoice);
+    if (due <= 0) {
+      this.error.set('Invoice Has No Outstanding Balance');
+      return;
+    }
     const ok = await this.confirm.ask({
       title: 'Start online checkout?',
-      message: `Open Paystack for invoice ${invoice.invoiceNumber} (${this.formatMoney(invoice.amountMinor, invoice.currency)}).`,
+      message: `Open Paystack for invoice ${invoice.invoiceNumber} (${this.formatMoney(due, invoice.currency)} outstanding).`,
       confirmLabel: 'Continue to Paystack',
     });
     if (!ok) {
@@ -2027,7 +2075,7 @@ export class FeesPageComponent implements OnInit {
       }>(`${API_BASE}/tenant/payments/fees/checkout`, {
         invoiceId: invoice.id,
         payerEmail: email,
-        callbackUrl: `${window.location.origin}/fees?section=invoices`,
+        callbackUrl: `${window.location.origin}/fees?section=collections`,
       })
       .subscribe({
         next: (result) => {
@@ -2041,7 +2089,7 @@ export class FeesPageComponent implements OnInit {
             .then((outcome) => {
               if (outcome.status === 'redirected') {
                 this.busy.set(false);
-                this.notice.set('Continue Payment In Paystack. We Will Verify When You Return.');
+                this.notice.set('Continue payment in Paystack. We will verify when you return.');
                 return;
               }
               if (outcome.status === 'success') {
@@ -2050,35 +2098,43 @@ export class FeesPageComponent implements OnInit {
               }
               this.busy.set(false);
               if (outcome.status === 'cancelled') {
-                this.error.set('Checkout Was Cancelled');
+                this.error.set('Checkout was cancelled');
               } else {
-                this.error.set(outcome.message || 'Could Not Complete Online Checkout');
+                this.error.set(outcome.message || 'Could not complete online checkout');
               }
             });
         },
         error: (err: unknown) => {
           this.busy.set(false);
-          this.error.set(this.readError(err, 'Could Not Start Online Checkout'));
+          this.error.set(this.readError(err, 'Could not start online checkout'));
         },
       });
   }
 
-  private verifyCheckoutReference(reference: string) {
+  private verifyCheckoutReference(reference: string, attempt = 0) {
     this.busy.set(true);
     this.http.post(`${API_BASE}/tenant/payments/fees/verify`, { reference }).subscribe({
       next: () => {
         this.busy.set(false);
-        this.notice.set('Payment Verified Successfully.');
+        this.notice.set('Payment verified successfully.');
         this.reload();
         void this.router.navigate([], {
-          queryParams: { reference: null, trxref: null },
+          queryParams: { reference: null, trxref: null, section: this.section() },
           queryParamsHandling: 'merge',
           replaceUrl: true,
         });
       },
       error: (err: unknown) => {
+        const message = this.readError(err, 'Payment completed but verification failed');
+        const retryable =
+          attempt < 2 &&
+          /not successful|pending|processing|ongoing/i.test(message);
+        if (retryable) {
+          window.setTimeout(() => this.verifyCheckoutReference(reference, attempt + 1), 1500);
+          return;
+        }
         this.busy.set(false);
-        this.error.set(this.readError(err, 'Payment Completed But Verification Failed'));
+        this.error.set(message);
         this.reload();
       },
     });

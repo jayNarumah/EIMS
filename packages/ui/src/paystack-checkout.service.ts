@@ -45,6 +45,16 @@ export class PaystackCheckoutService {
     }
 
     return new Promise((resolve) => {
+      const fallbackRedirect = () => {
+        const url = session.authorizationUrl?.trim();
+        if (url) {
+          window.location.assign(url);
+          resolve({ status: 'redirected', reference });
+          return true;
+        }
+        return false;
+      };
+
       try {
         const popup = new PaystackPop();
         popup.resumeTransaction(accessCode, {
@@ -55,14 +65,21 @@ export class PaystackCheckoutService {
             });
           },
           onCancel: () => resolve({ status: 'cancelled', reference }),
-          onError: (error) =>
+          onError: (error) => {
+            if (fallbackRedirect()) {
+              return;
+            }
             resolve({
               status: 'error',
               reference,
               message: error?.message?.trim() || 'Paystack checkout failed',
-            }),
+            });
+          },
         });
       } catch (error) {
+        if (fallbackRedirect()) {
+          return;
+        }
         resolve({
           status: 'error',
           reference,

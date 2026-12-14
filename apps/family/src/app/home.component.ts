@@ -28,6 +28,8 @@ interface FeeInvoice {
   invoiceNumber: string;
   description: string;
   amountMinor: number;
+  paidMinor?: number;
+  outstandingMinor?: number;
   currency?: string;
   status: string;
   issuedOn: string;
@@ -609,7 +611,7 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
                       <thead>
                         <tr>
                           <th>Invoice</th>
-                          <th>Amount</th>
+                          <th>Due</th>
                           <th>Issued</th>
                           <th>Status</th>
                           <th></th>
@@ -624,7 +626,14 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
                                 <span>{{ fee.description }}</span>
                               </div>
                             </td>
-                            <td>{{ formatMoney(fee.amountMinor, fee.currency) }}</td>
+                            <td>
+                              <div class="pw-cell-stack">
+                                <strong>{{ formatMoney(feeOutstanding(fee), fee.currency) }}</strong>
+                                @if ((fee.paidMinor ?? 0) > 0 && fee.status !== 'paid') {
+                                  <span>of {{ formatMoney(fee.amountMinor, fee.currency) }}</span>
+                                }
+                              </div>
+                            </td>
                             <td>{{ formatDate(fee.issuedOn, false) }}</td>
                             <td>
                               <span class="pw-pill" [attr.data-tone]="fee.status === 'paid' ? 'positive' : null">
@@ -632,7 +641,7 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
                               </span>
                             </td>
                             <td>
-                              @if (fee.status !== 'paid' && fee.status !== 'void') {
+                              @if (fee.status !== 'paid' && fee.status !== 'void' && feeOutstanding(fee) > 0) {
                                 <button
                                   type="button"
                                   class="pw-button pw-button-secondary"
@@ -1403,10 +1412,21 @@ export class HomeComponent implements OnInit {
       });
   }
 
+  feeOutstanding(fee: Pick<FeeInvoice, 'amountMinor' | 'paidMinor' | 'outstandingMinor'>) {
+    if (fee.outstandingMinor != null) {
+      return Math.max(0, Number(fee.outstandingMinor));
+    }
+    return Math.max(0, Number(fee.amountMinor || 0) - Number(fee.paidMinor || 0));
+  }
+
   payFee(fee: FeeInvoice) {
     const email = this.auth.user()?.email;
     if (!email) {
       this.error.set('Missing account email for checkout');
+      return;
+    }
+    if (this.feeOutstanding(fee) <= 0) {
+      this.error.set('Invoice has no outstanding balance');
       return;
     }
     this.busy.set(true);
@@ -1419,7 +1439,7 @@ export class HomeComponent implements OnInit {
       }>(`${API_BASE}/family/payments/fees/checkout`, {
         invoiceId: fee.id,
         payerEmail: email,
-        callbackUrl: `${window.location.origin}${window.location.pathname}`,
+        callbackUrl: `${window.location.origin}${window.location.pathname}?tab=fees`,
       })
       .subscribe({
         next: (result) => {
@@ -1446,22 +1466,27 @@ export class HomeComponent implements OnInit {
     });
     if (outcome.status === 'redirected') {
       this.busy.set(false);
-      this.paymentNotice.set('Continue Payment In The Opened Paystack Page. We Will Verify When You Return.');
+      this.paymentNotice.set('Continue payment in Paystack. We will verify when you return.');
       return;
     }
     if (outcome.status !== 'success') {
       this.busy.set(false);
       if (outcome.status === 'cancelled') {
-        this.error.set('Checkout Was Cancelled');
+        this.error.set('Checkout was cancelled');
       } else {
-        this.error.set(outcome.message || 'Checkout Failed');
+        this.error.set(outcome.message || 'Checkout failed');
       }
       return;
     }
-    this.http.post(`${API_BASE}/family/payments/fees/verify`, { reference: outcome.reference }).subscribe({
+    this.verifyFamilyReference(outcome.reference);
+  }
+
+  private verifyFamilyReference(reference: string, attempt = 0) {
+    this.busy.set(true);
+    this.http.post(`${API_BASE}/family/payments/fees/verify`, { reference }).subscribe({
       next: () => {
         this.busy.set(false);
-        this.paymentNotice.set('Payment Verified Successfully.');
+        this.paymentNotice.set('Payment verified successfully.');
         const child = this.selected();
         if (child) {
           this.selectChild(child);
@@ -1470,10 +1495,22 @@ export class HomeComponent implements OnInit {
           this.loadOpenFees();
         }
         this.selectedOpenFeeIds.set(new Set());
+        void this.router.navigate([], {
+          queryParams: { reference: null, trxref: null, tab: 'fees' },
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        });
       },
       error: (err) => {
+        const message = err?.error?.message ?? 'Payment completed but verification failed';
+        const retryable =
+          attempt < 2 && /not successful|pending|processing|ongoing/i.test(String(message));
+        if (retryable) {
+          window.setTimeout(() => this.verifyFamilyReference(reference, attempt + 1), 1500);
+          return;
+        }
         this.busy.set(false);
-        this.error.set(err?.error?.message ?? 'Payment Completed But Verification Failed');
+        this.error.set(message);
       },
     });
   }
@@ -1503,28 +1540,7 @@ export class HomeComponent implements OnInit {
     if (!reference) {
       return;
     }
-    this.busy.set(true);
-    this.http.post(`${API_BASE}/family/payments/fees/verify`, { reference }).subscribe({
-      next: () => {
-        this.busy.set(false);
-        this.paymentNotice.set('Payment verified successfully.');
-        const child = this.selected();
-        if (child) {
-          this.selectChild(child);
-        }
-        if (!this.auth.isStudent()) {
-          this.loadOpenFees();
-        }
-        void this.router.navigate([], {
-          queryParams: { reference: null, trxref: null },
-          queryParamsHandling: 'merge',
-          replaceUrl: true,
-        });
-      },
-      error: (err) => {
-        this.busy.set(false);
-        this.error.set(err?.error?.message ?? 'Payment verification failed');
-      },
-    });
+    this.tab.set('fees');
+    this.verifyFamilyReference(reference);
   }
 }

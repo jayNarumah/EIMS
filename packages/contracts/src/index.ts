@@ -958,6 +958,39 @@ export const BindOversightMemberRequestSchema = z.object({
 });
 export type BindOversightMemberRequest = z.infer<typeof BindOversightMemberRequestSchema>;
 
+export const OversightAgencyKindSchema = z.enum([
+  'federal_moe',
+  'state_moe',
+  'ubec',
+  'subeb',
+  'lgea',
+  'ngo',
+  'other',
+]);
+export type OversightAgencyKind = z.infer<typeof OversightAgencyKindSchema>;
+
+export const CreateOversightOrganisationRequestSchema = z.object({
+  parentOrganisationId: z.string().uuid(),
+  agencyKind: OversightAgencyKindSchema.exclude(['federal_moe', 'ngo', 'other']),
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/i, 'Code must be alphanumeric with - or _'),
+  name: z.string().trim().min(3).max(200),
+  jurisdictionCode: z
+    .string()
+    .trim()
+    .min(2)
+    .max(32)
+    .regex(/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/i, 'Use codes like NG-ZA or NG-ZA-GUS'),
+  programmeCode: z.string().trim().min(2).max(64).nullable().optional(),
+});
+export type CreateOversightOrganisationRequest = z.infer<
+  typeof CreateOversightOrganisationRequestSchema
+>;
+
 export const InitiateFeeCheckoutRequestSchema = z.object({
   invoiceId: z.string().uuid(),
   payerEmail: z.string().email().max(320),

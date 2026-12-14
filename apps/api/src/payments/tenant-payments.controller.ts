@@ -5,7 +5,7 @@ import {
   InitiateFeeCheckoutRequestSchema,
   VerifyFeeCheckoutRequestSchema,
 } from '@plentywise/contracts';
-import { RequirePermission } from '../auth/permissions.decorator';
+import { RequireAnyPermission, RequirePermission } from '../auth/permissions.decorator';
 import { getRequestTenant } from '../tenancy/request-tenant.context';
 import { CurrentStaff } from '../tenant-auth/current-staff.decorator';
 import { StaffAuthGuard } from '../tenant-auth/staff-auth.guard';
@@ -19,7 +19,10 @@ export class TenantPaymentsController {
   constructor(private readonly payments: PaymentsService) {}
 
   @Get('config')
-  @RequirePermission(PermissionKeys.FEES_CHECKOUT_INITIATE)
+  @RequireAnyPermission(
+    PermissionKeys.FEES_CHECKOUT_INITIATE,
+    PermissionKeys.FEES_CHECKOUT_VERIFY,
+  )
   config() {
     return this.payments.publicConfig();
   }
@@ -36,7 +39,10 @@ export class TenantPaymentsController {
   }
 
   @Post('fees/verify')
-  @RequirePermission(PermissionKeys.FEES_CHECKOUT_VERIFY)
+  @RequireAnyPermission(
+    PermissionKeys.FEES_CHECKOUT_VERIFY,
+    PermissionKeys.FEES_CHECKOUT_INITIATE,
+  )
   verify(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
     return this.payments.verifyFeeCheckout(
       getRequestTenant()!.tenantId,

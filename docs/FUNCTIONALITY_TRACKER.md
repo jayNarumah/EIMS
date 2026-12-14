@@ -69,14 +69,14 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | Exams / Results | EXAM-01 | partial | Papers/results/lock; schemes + class/teacher assignment + bulk score entry + report cards generate/approve (school Assessments); family view; deeper Excel/PDF polish later |
 | CBT | CBT-01 | partial | Server deadline + Learning UI; family start/autosave/submit; offline packages later |
 | LMS | LMS-01 | partial | Courses/assignments CRUD; submissions + grade (school) + family submit; virtual class later |
-| Fees / Revenue | FEE-01 | done | Structures catalog, payment groups, collections desk (cash/Paystack), invoices, methods, settings; webhooks + GL receipt post |
+| Fees / Revenue | FEE-01 | done | Structures catalog, payment groups, collections desk (cash/Paystack), invoices with outstanding balances, methods, settings; settle via verify or webhook + GL receipt post |
 | Expenses | EXP-01 | done | Claims submit/list/approve (maker ≠ checker) |
 | Accounting | ACC-01 | partial | Journals/TB + auto fee receipt journals; bank recon later |
 | Payroll | PAY-01 | partial | Maker-checker + live Paystack transfers; tax/payslips later |
 | Ops modules | OPS-01 | partial | Inventory + transport vehicles/routes/assignments (V024); hostel/clinic/library later |
 | Family/Student portals | FAM-01 | partial | Fees/attendance/exams/report cards/assignments/CBT/notices; deeper student portal later |
 | Communications | COM-01 | partial | Branded email (SMTP); SMS/WhatsApp/push fail honestly until adapters exist |
-| Government | GOV-01 | done | Platform `/gov` dashboard + `/gov/reports` generate builder; school-type rollup |
+| Government | GOV-01 | done | Platform `/gov` dashboard + cascade child-agency create + `/gov/reports` generate builder; school-type rollup |
 | NGO | NGO-01 | done | Platform `/ngo` dashboard + `/ngo/reports`; programme catalog |
 | Education intelligence | INT-01 | partial | Privacy-preserving aggregates; deeper intelligence later |
 | Reporting engine | RPT-01 | partial | Catalog/run/schedule/CSV + PDF (pdfkit); Excel later |
@@ -110,7 +110,7 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 
 | Module | Req ID | Status | Notes |
 |--------|--------|--------|-------|
-| Jurisdiction tree | GEO-01 | partial | Parent/rank/org types exist for Zamfara seed; not multi-tree product |
+| Jurisdiction tree | GEO-01 | partial | Typed `agency_kind` + cascade create (FMO→SMO→UBEC→SUBEB→LGEA); Zamfara remains reference seed; multi-state product still open |
 | Multi-state trees | GEO-02 | not_started | Second state + Zamfara isolation |
 | Unknown jurisdiction deny | GEO-03 | not_started | INV-13 |
 | Maps/labels from data | GEO-04 | partial | INV-17: public `/platform/public/branding`; login/workspace from orgs; map title from state org. LGA geometry still Zamfara seed. |
@@ -247,3 +247,5 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | 2026-12-14 | Light mode uses full school brand (sidebar/bg/accents); dark mode is generic platform navy; UI copy says School not Tenant. |
 | 2026-12-14 | Family portal: Home / Fees / Exams / Attendance / Notices as true tab panels (sidebar + in-page tabs, `?tab=`). |
 | 2026-12-14 | Card/dashboard parity: family, landlord, and school module summaries use school-home `pw-kpi` / `pw-panel` (replaced `pw-metric` / custom fee panels). |
+| 2026-12-14 | Fees payments fix: invoice DTOs expose paid/outstanding; cash defaults to balance due; verify allowed for checkout initiate; branch_admin checkout grants (V028); Paystack popup falls back to auth URL; verify retries pending. |
+| 2026-12-14 | Oversight cascade create (GEO-01): `agency_kind` + parent→child rules (FMO→State MoE→UBEC→SUBEB→LGEA); `POST /platform/oversight/organisations`; `/gov` create UI; `oversight.orgs.create` for officers (V015). |

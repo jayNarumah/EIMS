@@ -108,6 +108,30 @@ export const DEMO_OVERSIGHT_ORGS = [
   },
 ] as const;
 
+/** Map seeded ranks to typed agency kinds (INV-17). */
+export function agencyKindForDemoOrg(org: {
+  orgType: string;
+  hierarchyRank: number;
+}): string {
+  if (org.orgType === 'ngo') {
+    return 'ngo';
+  }
+  switch (org.hierarchyRank) {
+    case 10:
+      return 'federal_moe';
+    case 20:
+      return 'state_moe';
+    case 30:
+      return 'ubec';
+    case 40:
+      return 'subeb';
+    case 50:
+      return 'lgea';
+    default:
+      return 'other';
+  }
+}
+
 /** Platform logins for education agencies (password = PLATFORM_BOOTSTRAP_PASSWORD). */
 export const DEMO_OVERSIGHT_USERS = [
   {

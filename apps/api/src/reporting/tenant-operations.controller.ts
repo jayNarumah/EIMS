@@ -166,7 +166,10 @@ export class TenantOperationsController {
   }
 
   @Post('fees/payments')
-  @RequirePermission(PermissionKeys.FEES_PAYMENTS_RECORD)
+  @RequireAnyPermission(
+    PermissionKeys.FEES_PAYMENTS_RECORD,
+    PermissionKeys.FEES_INVOICES_MANAGE,
+  )
   recordPayment(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {
     const input = RecordFeePaymentRequestSchema.parse(body);
     return this.operations.recordFeePayment(

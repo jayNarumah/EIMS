@@ -1,17 +1,26 @@
 import { DecimalPipe } from '@angular/common';
 import { Component, Input, OnInit, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import {
   CountMapComponent,
   IconComponent,
+  ModalComponent,
   PageHeaderComponent,
   SkeletonComponent,
   type CountMapPoint,
 } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
+
+interface CreatableChildKind {
+  agencyKind: 'state_moe' | 'ubec' | 'subeb' | 'lgea';
+  label: string;
+  hierarchyRank: number;
+  codeHint: string;
+  jurisdictionHint: string;
+}
 
 interface OversightOrg {
   id: string;
@@ -22,7 +31,10 @@ interface OversightOrg {
   orgType?: string;
   parentOrganisationId?: string | null;
   hierarchyRank?: number;
+  agencyKind?: string;
+  agencyKindLabel?: string;
   directMember?: boolean;
+  creatableChildKinds?: CreatableChildKind[];
 }
 
 interface DashboardSchoolRow {
@@ -126,6 +138,7 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
     IconComponent,
     SkeletonComponent,
     CountMapComponent,
+    ModalComponent,
     RouterLink,
     DecimalPipe,
   ],
@@ -133,6 +146,45 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
     `
       .pw-oversight-kpis .pw-kpi-copy em {
         display: block;
+      }
+
+      .pw-hierarchy-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin-top: 0.65rem;
+      }
+
+      .pw-hierarchy-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 0.75rem;
+      }
+
+      .pw-hierarchy-list > li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.75rem 1rem;
+        padding: 0.85rem 0.95rem;
+        border: 1px solid var(--pw-separator);
+        border-radius: var(--pw-radius-control, 0.625rem);
+        background: var(--pw-fill);
+      }
+
+      .pw-hierarchy-list strong {
+        display: block;
+        color: var(--pw-label);
+      }
+
+      .pw-hierarchy-list span {
+        display: block;
+        margin-top: 0.2rem;
+        font-size: 0.78rem;
+        color: var(--pw-secondary);
       }
 
       .pw-dash-actions {
@@ -446,6 +498,9 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
       @if (error()) {
         <p class="pw-banner" role="alert">{{ error() }}</p>
       }
+      @if (createNotice()) {
+        <p class="pw-banner" role="status">{{ createNotice() }}</p>
+      }
 
       <div
         class="pw-scope-meta"
@@ -476,6 +531,42 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
           }
         </div>
       </div>
+
+      @if (audience === 'government' && canCreateChild() && creatableParents().length) {
+        <section class="pw-panel" aria-label="Create child agency">
+          <header class="pw-panel-head">
+            <div>
+              <h2>Organisation hierarchy</h2>
+              <p>Federal MoE creates State MoE · State MoE creates UBEC · UBEC creates SUBEB · SUBEB creates LGEA</p>
+            </div>
+          </header>
+          <ul class="pw-hierarchy-list">
+            @for (org of creatableParents(); track org.id) {
+              <li>
+                <div>
+                  <strong>{{ org.name }}</strong>
+                  <span>
+                    {{ org.agencyKindLabel || org.code }}
+                    · {{ org.jurisdictionCode || '—' }}
+                    · your agency
+                  </span>
+                </div>
+                <div class="pw-hierarchy-actions">
+                  @for (child of org.creatableChildKinds || []; track child.agencyKind) {
+                    <button
+                      type="button"
+                      class="pw-button pw-button-secondary"
+                      (click)="openCreateChild(org, child)"
+                    >
+                      Create {{ shortChildLabel(child) }}
+                    </button>
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+        </section>
+      }
 
       @if (loadingDashboard()) {
         <div [attr.aria-busy]="true">
@@ -743,6 +834,57 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
       } @else if (!error()) {
         <pw-skeleton preset="dashboard" />
       }
+
+      <pw-modal
+        [open]="createOpen()"
+        [title]="createModalTitle()"
+        subtitle="Child agencies inherit your jurisdiction scope and appear under your managed tree."
+        (closed)="closeCreateChild()"
+      >
+        <form class="pw-form" [formGroup]="createForm" (ngSubmit)="submitCreateChild()">
+          <div class="pw-inset">
+            @if (createParent(); as parent) {
+              <p class="pw-hint" style="margin: 0 0 0.75rem">
+                Under {{ parent.name }} ({{ parent.jurisdictionCode || parent.code }})
+              </p>
+            }
+            <label class="pw-field">
+              <span>Name</span>
+              <input type="text" formControlName="name" autocomplete="off" />
+            </label>
+            <label class="pw-field">
+              <span>Code</span>
+              <input type="text" formControlName="code" autocomplete="off" />
+              <p class="pw-hint" style="margin: 0.35rem 0 0">
+                Hint: {{ createChildKind()?.codeHint || 'moe-state' }}
+              </p>
+            </label>
+            <label class="pw-field">
+              <span>Jurisdiction code</span>
+              <input type="text" formControlName="jurisdictionCode" autocomplete="off" />
+              <p class="pw-hint" style="margin: 0.35rem 0 0">
+                Must extend parent scope
+                @if (createParent()?.jurisdictionCode; as parentCode) {
+                  ({{ parentCode }}…)
+                }
+                · {{ createChildKind()?.jurisdictionHint || 'NG-XX' }}
+              </p>
+            </label>
+          </div>
+          <div class="pw-modal-actions">
+            <button type="button" class="pw-button pw-button-secondary" (click)="closeCreateChild()">
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="pw-button pw-button-primary"
+              [disabled]="createForm.invalid || creating()"
+            >
+              {{ creating() ? 'Creating…' : 'Create agency' }}
+            </button>
+          </div>
+        </form>
+      </pw-modal>
     </div>
   `,
 })
@@ -761,10 +903,21 @@ export class OversightDashboardComponent implements OnInit {
   readonly loadingDashboard = signal(true);
   readonly exportingDashboard = signal(false);
   readonly error = signal<string | null>(null);
+  readonly createNotice = signal<string | null>(null);
+  readonly createOpen = signal(false);
+  readonly creating = signal(false);
+  readonly createParent = signal<OversightOrg | null>(null);
+  readonly createChildKind = signal<CreatableChildKind | null>(null);
 
   readonly filters = this.fb.nonNullable.group({
     from: [''],
     to: [''],
+  });
+
+  readonly createForm = this.fb.nonNullable.group({
+    name: ['', [Validators.required, Validators.minLength(3)]],
+    code: ['', [Validators.required, Validators.minLength(2)]],
+    jurisdictionCode: ['', [Validators.required, Validators.minLength(2)]],
   });
 
   get breadcrumbCrumbs() {
@@ -775,12 +928,117 @@ export class OversightDashboardComponent implements OnInit {
   }
 
   ngOnInit() {
+    this.reloadOrganisations();
+    this.reloadDashboard();
+  }
+
+  canCreateChild() {
+    return (
+      this.auth.hasPermission('oversight.orgs.create') ||
+      this.auth.hasPermission('oversight.orgs.manage')
+    );
+  }
+
+  creatableParents() {
+    return this.orgs().filter(
+      (org) =>
+        org.directMember &&
+        (org.creatableChildKinds?.length ?? 0) > 0 &&
+        (!org.orgType || org.orgType === 'government'),
+    );
+  }
+
+  shortChildLabel(child: CreatableChildKind) {
+    switch (child.agencyKind) {
+      case 'state_moe':
+        return 'State MoE';
+      case 'ubec':
+        return 'UBEC';
+      case 'subeb':
+        return 'SUBEB';
+      case 'lgea':
+        return 'LGEA';
+      default:
+        return child.label;
+    }
+  }
+
+  createModalTitle() {
+    const child = this.createChildKind();
+    return child ? `Create ${child.label}` : 'Create child agency';
+  }
+
+  openCreateChild(parent: OversightOrg, child: CreatableChildKind) {
+    this.error.set(null);
+    this.createNotice.set(null);
+    this.createParent.set(parent);
+    this.createChildKind.set(child);
+    const parentCode = (parent.jurisdictionCode || 'NG').toUpperCase();
+    this.createForm.reset({
+      name: '',
+      code: '',
+      jurisdictionCode:
+        child.agencyKind === 'lgea'
+          ? `${parentCode}-`
+          : child.agencyKind === 'state_moe'
+            ? `${parentCode}-`
+            : parentCode,
+    });
+    this.createOpen.set(true);
+  }
+
+  closeCreateChild() {
+    this.createOpen.set(false);
+    this.createParent.set(null);
+    this.createChildKind.set(null);
+    this.creating.set(false);
+  }
+
+  submitCreateChild() {
+    const parent = this.createParent();
+    const child = this.createChildKind();
+    if (!parent || !child || this.createForm.invalid) {
+      return;
+    }
+    const raw = this.createForm.getRawValue();
+    const code = raw.code.trim().toLowerCase();
+    const name = raw.name.trim();
+    const jurisdictionCode = raw.jurisdictionCode.trim().toUpperCase();
+    if (!code || !name || !jurisdictionCode) {
+      this.error.set('Name, code, and jurisdiction are required');
+      return;
+    }
+    this.creating.set(true);
+    this.error.set(null);
+    this.http
+      .post(`${API_BASE}/platform/oversight/organisations`, {
+        parentOrganisationId: parent.id,
+        agencyKind: child.agencyKind,
+        code,
+        name,
+        jurisdictionCode,
+      })
+      .subscribe({
+        next: () => {
+          this.creating.set(false);
+          this.closeCreateChild();
+          this.createNotice.set(`${child.label} created under ${parent.name}.`);
+          this.reloadOrganisations();
+          this.reloadDashboard();
+        },
+        error: (err) => {
+          this.creating.set(false);
+          this.error.set(err?.error?.message ?? 'Could not create organisation');
+        },
+      });
+  }
+
+  private reloadOrganisations() {
     this.http.get<OversightOrg[]>(`${API_BASE}/platform/oversight/me/organisations`).subscribe({
       next: (rows) =>
         this.orgs.set(rows.filter((row) => !row.orgType || row.orgType === this.audience)),
       error: () => this.orgs.set([]),
     });
-    this.reloadDashboard();
   }
 
   reloadDashboard() {

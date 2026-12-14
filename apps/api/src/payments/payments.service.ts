@@ -146,6 +146,7 @@ export class PaymentsService {
     const init = await this.paystack.initializeTransaction({
       email: input.payerEmail,
       amountMinor: outstanding,
+      currency: String(invoice.currency || 'NGN'),
       reference,
       callbackUrl: input.callbackUrl,
       channels,
@@ -302,6 +303,7 @@ export class PaymentsService {
     const init = await this.paystack.initializeTransaction({
       email: input.payerEmail,
       amountMinor,
+      currency,
       reference,
       callbackUrl: input.callbackUrl,
       channels,

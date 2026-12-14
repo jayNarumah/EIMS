@@ -29,6 +29,9 @@ interface FeeInvoice {
   invoiceNumber: string;
   description: string;
   amountMinor: number;
+  paidMinor?: number;
+  outstandingMinor?: number;
+  currency?: string;
   status: string;
   branchId: string;
 }
@@ -1836,13 +1839,21 @@ export class OperationsPageComponent implements OnInit {
     if (!branchId) {
       return;
     }
+    const outstanding =
+      invoice.outstandingMinor != null
+        ? Math.max(0, Number(invoice.outstandingMinor))
+        : Math.max(0, Number(invoice.amountMinor || 0) - Number(invoice.paidMinor || 0));
+    if (outstanding <= 0) {
+      this.error.set('Invoice has no outstanding balance');
+      return;
+    }
     this.busy.set(true);
     this.http
       .post(`${API_BASE}/tenant/fees/payments`, {
         invoiceId: invoice.id,
         branchId,
-        amountMinor: invoice.amountMinor,
-        currency: 'NGN',
+        amountMinor: outstanding,
+        currency: invoice.currency || 'NGN',
         method: 'cash',
       })
       .subscribe({

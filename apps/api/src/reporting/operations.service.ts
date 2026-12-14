@@ -293,13 +293,16 @@ export class OperationsService {
     const ds = await this.tenantRuntime.getDataSource(tenantId);
     const rows = await ds.query(
       `
-      SELECT id, branch_id, student_id, invoice_number, description, amount_minor, currency,
-             status, issued_on::text, due_on::text, group_id, assignment_id,
-             COALESCE(allow_partial, TRUE) AS allow_partial,
-             COALESCE(min_payment_minor, 0) AS min_payment_minor
-      FROM fee_invoices
-      ${scope === 'all' ? '' : 'WHERE branch_id = ANY($1::uuid[])'}
-      ORDER BY issued_on DESC
+      SELECT i.id, i.branch_id, i.student_id, i.invoice_number, i.description, i.amount_minor, i.currency,
+             i.status, i.issued_on::text, i.due_on::text, i.group_id, i.assignment_id,
+             COALESCE(i.allow_partial, TRUE) AS allow_partial,
+             COALESCE(i.min_payment_minor, 0) AS min_payment_minor,
+             COALESCE((
+               SELECT SUM(p.amount_minor) FROM fee_payments p WHERE p.invoice_id = i.id
+             ), 0)::text AS paid_minor
+      FROM fee_invoices i
+      ${scope === 'all' ? '' : 'WHERE i.branch_id = ANY($1::uuid[])'}
+      ORDER BY i.issued_on DESC
       LIMIT 200
       `,
       scope === 'all' ? [] : [scope],
@@ -2445,13 +2448,18 @@ export class OperationsService {
   }
 
   private mapInvoice(row: Record<string, unknown>) {
+    const amountMinor = Number(row.amount_minor);
+    const paidMinor =
+      row.paid_minor == null ? 0 : Number(row.paid_minor);
     return {
       id: row.id,
       branchId: row.branch_id,
       studentId: row.student_id,
       invoiceNumber: row.invoice_number,
       description: row.description,
-      amountMinor: Number(row.amount_minor),
+      amountMinor,
+      paidMinor,
+      outstandingMinor: Math.max(amountMinor - paidMinor, 0),
       currency: row.currency,
       status: row.status,
       issuedOn: String(row.issued_on).slice(0, 10),
