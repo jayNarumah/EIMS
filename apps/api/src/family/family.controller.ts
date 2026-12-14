@@ -89,6 +89,16 @@ export class FamilyController {
     return this.family.listChildAttendance(getRequestTenant()!.tenantId, actor.id, studentId);
   }
 
+  @Get('family/children/:studentId/transport')
+  @UseGuards(FamilyAuthGuard)
+  childTransport(
+    @Req() req: Request & Record<string, unknown>,
+    @Param('studentId') studentId: string,
+  ) {
+    const actor = getFamilyActor(req);
+    return this.family.getChildTransport(getRequestTenant()!.tenantId, actor.id, studentId);
+  }
+
   @Get('family/notices')
   @UseGuards(FamilyAuthGuard)
   notices(@Req() req: Request & Record<string, unknown>) {

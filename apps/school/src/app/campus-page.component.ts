@@ -1,7 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { ConfirmService, ModalComponent, PageHeaderComponent } from '@plentywise/ui';
+import { ConfirmService, PageHeaderComponent } from '@plentywise/ui';
 import { API_BASE } from './api-base';
 import { AuthService } from './auth.service';
 import { InstitutionProfileService } from './institution-profile.service';
@@ -55,7 +55,7 @@ interface StudentOption {
 @Component({
   selector: 'pw-campus-page',
   standalone: true,
-  imports: [ReactiveFormsModule, ModalComponent, PageHeaderComponent],
+  imports: [ReactiveFormsModule, PageHeaderComponent],
   template: `
     <div class="pw-page">
       <pw-page-header
@@ -67,23 +67,81 @@ interface StudentOption {
       }
       <div class="pw-tabs" role="tablist">
         @if (institution.hostel() && auth.hasPermission('ops.hostel.view')) {
-          <button type="button" class="pw-tab" [class.is-active]="tab() === 'hostel'" (click)="tab.set('hostel')">Hostel</button>
+          <button type="button" class="pw-tab" [class.is-active]="tab() === 'hostel'" (click)="switchTab('hostel')">Hostel</button>
         }
         @if (institution.clinic() && auth.hasPermission('ops.clinic.view')) {
-          <button type="button" class="pw-tab" [class.is-active]="tab() === 'clinic'" (click)="tab.set('clinic')">Clinic</button>
+          <button type="button" class="pw-tab" [class.is-active]="tab() === 'clinic'" (click)="switchTab('clinic')">Clinic</button>
         }
         @if (institution.library() && auth.hasPermission('ops.library.view')) {
-          <button type="button" class="pw-tab" [class.is-active]="tab() === 'library'" (click)="tab.set('library')">Library</button>
+          <button type="button" class="pw-tab" [class.is-active]="tab() === 'library'" (click)="switchTab('library')">Library</button>
         }
         @if (institution.procurement() && auth.hasPermission('ops.procurement.view')) {
-          <button type="button" class="pw-tab" [class.is-active]="tab() === 'procurement'" (click)="tab.set('procurement')">Procurement</button>
+          <button type="button" class="pw-tab" [class.is-active]="tab() === 'procurement'" (click)="switchTab('procurement')">Procurement</button>
         }
         @if (institution.website() && auth.hasPermission('ops.website.view')) {
-          <button type="button" class="pw-tab" [class.is-active]="tab() === 'website'" (click)="tab.set('website')">Website</button>
+          <button type="button" class="pw-tab" [class.is-active]="tab() === 'website'" (click)="switchTab('website')">Website</button>
         }
       </div>
 
       @if (tab() === 'hostel') {
+        @if (open() === 'room' && auth.hasPermission('ops.hostel.manage')) {
+          <section class="pw-form-panel" aria-label="Hostel room form">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Add hostel room</h2>
+                <p>Capacity is enforced when beds are allocated.</p>
+              </div>
+              <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Close</button>
+            </div>
+            <form class="pw-form" [formGroup]="roomForm" (ngSubmit)="saveRoom()">
+              <div class="pw-form-grid">
+                <label class="pw-field"><span>Name</span><input formControlName="name" (input)="roomForm.patchValue({ code: slugifyCode($any($event.target).value) })" /></label>
+                <label class="pw-field"><span>Capacity</span><input type="number" formControlName="capacity" min="1" /></label>
+              </div>
+              <div class="pw-form-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="roomForm.invalid || busy()">Save room</button>
+              </div>
+            </form>
+          </section>
+        }
+        @if (open() === 'allocate' && auth.hasPermission('ops.hostel.manage')) {
+          <section class="pw-form-panel" aria-label="Bed allocation form">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Allocate bed</h2>
+                <p>Assign a student to a room with free capacity.</p>
+              </div>
+              <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Close</button>
+            </div>
+            <form class="pw-form" [formGroup]="allocForm" (ngSubmit)="saveAlloc()">
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Room</span>
+                  <select formControlName="roomId">
+                    <option value="">Select room</option>
+                    @for (row of hostel(); track row.id) {
+                      <option [value]="row.id">{{ row.name }} ({{ row.occupied }}/{{ row.capacity }})</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field">
+                  <span>Student</span>
+                  <select formControlName="studentId">
+                    <option value="">Select student</option>
+                    @for (row of students(); track row.id) {
+                      <option [value]="row.id">{{ row.firstName }} {{ row.lastName }}</option>
+                    }
+                  </select>
+                </label>
+              </div>
+              <div class="pw-form-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="allocForm.invalid || busy()">Allocate</button>
+              </div>
+            </form>
+          </section>
+        }
         <section class="pw-table-section">
           <div class="pw-panel-actions">
             @if (auth.hasPermission('ops.hostel.manage')) {
@@ -110,6 +168,35 @@ interface StudentOption {
       }
 
       @if (tab() === 'clinic') {
+        @if (open() === 'visit' && auth.hasPermission('ops.clinic.manage')) {
+          <section class="pw-form-panel" aria-label="Clinic visit form">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Record clinic visit</h2>
+                <p>Log the complaint for the selected student.</p>
+              </div>
+              <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Close</button>
+            </div>
+            <form class="pw-form" [formGroup]="visitForm" (ngSubmit)="saveVisit()">
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Student</span>
+                  <select formControlName="studentId">
+                    <option value="">Select student</option>
+                    @for (row of students(); track row.id) {
+                      <option [value]="row.id">{{ row.firstName }} {{ row.lastName }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field"><span>Complaint</span><input formControlName="complaint" /></label>
+              </div>
+              <div class="pw-form-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="visitForm.invalid || busy()">Record</button>
+              </div>
+            </form>
+          </section>
+        }
         <section class="pw-table-section">
           <div class="pw-panel-actions">
             @if (auth.hasPermission('ops.clinic.manage')) {
@@ -136,6 +223,65 @@ interface StudentOption {
       }
 
       @if (tab() === 'library') {
+        @if (open() === 'book' && auth.hasPermission('ops.library.manage')) {
+          <section class="pw-form-panel" aria-label="Library title form">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Add library title</h2>
+                <p>Barcode must be unique for the branch.</p>
+              </div>
+              <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Close</button>
+            </div>
+            <form class="pw-form" [formGroup]="bookForm" (ngSubmit)="saveBook()">
+              <div class="pw-form-grid">
+                <label class="pw-field"><span>Title</span><input formControlName="title" /></label>
+                <label class="pw-field"><span>Barcode</span><input formControlName="barcode" /></label>
+                <label class="pw-field"><span>Copies</span><input type="number" formControlName="copies" min="1" /></label>
+              </div>
+              <div class="pw-form-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="bookForm.invalid || busy()">Save</button>
+              </div>
+            </form>
+          </section>
+        }
+        @if (open() === 'loan' && auth.hasPermission('ops.library.manage')) {
+          <section class="pw-form-panel" aria-label="Library loan form">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Loan a copy</h2>
+                <p>Available copies are reduced while the loan is open.</p>
+              </div>
+              <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Close</button>
+            </div>
+            <form class="pw-form" [formGroup]="loanForm" (ngSubmit)="saveLoan()">
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Item</span>
+                  <select formControlName="itemId">
+                    <option value="">Select title</option>
+                    @for (row of library(); track row.id) {
+                      <option [value]="row.id">{{ row.title }} ({{ row.onLoan }}/{{ row.copies }})</option>
+                    }
+                  </select>
+                </label>
+                <label class="pw-field">
+                  <span>Student</span>
+                  <select formControlName="studentId">
+                    <option value="">Select student</option>
+                    @for (row of students(); track row.id) {
+                      <option [value]="row.id">{{ row.firstName }} {{ row.lastName }}</option>
+                    }
+                  </select>
+                </label>
+              </div>
+              <div class="pw-form-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="loanForm.invalid || busy()">Loan</button>
+              </div>
+            </form>
+          </section>
+        }
         <section class="pw-table-section">
           <div class="pw-panel-actions">
             @if (auth.hasPermission('ops.library.manage')) {
@@ -162,6 +308,27 @@ interface StudentOption {
       }
 
       @if (tab() === 'procurement') {
+        @if (open() === 'procure' && auth.hasPermission('ops.procurement.manage')) {
+          <section class="pw-form-panel" aria-label="Procurement request form">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>New procurement request</h2>
+                <p>Submitted requests need a separate approver.</p>
+              </div>
+              <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Close</button>
+            </div>
+            <form class="pw-form" [formGroup]="procureForm" (ngSubmit)="saveProcure()">
+              <div class="pw-form-grid">
+                <label class="pw-field"><span>Title</span><input formControlName="title" /></label>
+                <label class="pw-field"><span>Amount (naira)</span><input type="number" formControlName="amountNaira" min="1" step="0.01" /></label>
+              </div>
+              <div class="pw-form-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="procureForm.invalid || busy()">Submit</button>
+              </div>
+            </form>
+          </section>
+        }
         <section class="pw-table-section">
           <div class="pw-panel-actions">
             @if (auth.hasPermission('ops.procurement.manage')) {
@@ -179,7 +346,10 @@ interface StudentOption {
                     <td>{{ row.status }}</td>
                     <td>
                       @if (auth.hasPermission('ops.procurement.approve') && row.status === 'submitted') {
-                        <button type="button" class="pw-button pw-button-secondary" (click)="decide(row.id, 'approved')">Approve</button>
+                        <div class="pw-cell-actions">
+                          <button type="button" class="pw-button pw-button-secondary" (click)="decide(row.id, 'approved')">Approve</button>
+                          <button type="button" class="pw-button pw-button-secondary" (click)="decide(row.id, 'rejected')">Reject</button>
+                        </div>
                       }
                     </td>
                   </tr>
@@ -193,6 +363,27 @@ interface StudentOption {
       }
 
       @if (tab() === 'website') {
+        @if (open() === 'page' && auth.hasPermission('ops.website.manage')) {
+          <section class="pw-form-panel" aria-label="Website page form">
+            <div class="pw-form-panel-head">
+              <div>
+                <h2>Publish website page</h2>
+                <p>Public pages use the school site branding.</p>
+              </div>
+              <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Close</button>
+            </div>
+            <form class="pw-form" [formGroup]="pageForm" (ngSubmit)="savePage()">
+              <div class="pw-form-grid">
+                <label class="pw-field"><span>Title</span><input formControlName="title" (input)="pageForm.patchValue({ slug: slugifyCode($any($event.target).value, 'home') })" /></label>
+                <label class="pw-field pw-field-span"><span>Body</span><textarea rows="5" formControlName="bodyText"></textarea></label>
+              </div>
+              <div class="pw-form-actions">
+                <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
+                <button class="pw-button pw-button-primary" type="submit" [disabled]="pageForm.invalid || busy()">Publish</button>
+              </div>
+            </form>
+          </section>
+        }
         <section class="pw-table-section">
           <div class="pw-panel-actions">
             @if (auth.hasPermission('ops.website.manage')) {
@@ -218,124 +409,6 @@ interface StudentOption {
         </section>
       }
     </div>
-
-    <pw-modal [open]="open() === 'room'" title="Hostel room" (closed)="open.set(null)">
-      <form class="pw-form" [formGroup]="roomForm" (ngSubmit)="saveRoom()">
-        <label class="pw-field"><span>Name</span><input formControlName="name" (input)="roomForm.patchValue({ code: slugifyCode($any($event.target).value) })" /></label>
-        <label class="pw-field"><span>Capacity</span><input type="number" formControlName="capacity" /></label>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="roomForm.invalid || busy()">Save</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal [open]="open() === 'allocate'" title="Allocate bed" (closed)="open.set(null)">
-      <form class="pw-form" [formGroup]="allocForm" (ngSubmit)="saveAlloc()">
-        <label class="pw-field">
-          <span>Room</span>
-          <select formControlName="roomId">
-            <option value="">Select room</option>
-            @for (row of hostel(); track row.id) {
-              <option [value]="row.id">{{ row.name }}</option>
-            }
-          </select>
-        </label>
-        <label class="pw-field">
-          <span>Student</span>
-          <select formControlName="studentId">
-            <option value="">Select student</option>
-            @for (row of students(); track row.id) {
-              <option [value]="row.id">{{ row.firstName }} {{ row.lastName }}</option>
-            }
-          </select>
-        </label>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="allocForm.invalid || busy()">Allocate</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal [open]="open() === 'visit'" title="Clinic visit" (closed)="open.set(null)">
-      <form class="pw-form" [formGroup]="visitForm" (ngSubmit)="saveVisit()">
-        <label class="pw-field">
-          <span>Student</span>
-          <select formControlName="studentId">
-            <option value="">Select student</option>
-            @for (row of students(); track row.id) {
-              <option [value]="row.id">{{ row.firstName }} {{ row.lastName }}</option>
-            }
-          </select>
-        </label>
-        <label class="pw-field"><span>Complaint</span><input formControlName="complaint" /></label>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="visitForm.invalid || busy()">Record</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal [open]="open() === 'book'" title="Library title" (closed)="open.set(null)">
-      <form class="pw-form" [formGroup]="bookForm" (ngSubmit)="saveBook()">
-        <label class="pw-field"><span>Title</span><input formControlName="title" /></label>
-        <label class="pw-field"><span>Barcode</span><input formControlName="barcode" /></label>
-        <label class="pw-field"><span>Copies</span><input type="number" formControlName="copies" /></label>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="bookForm.invalid || busy()">Save</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal [open]="open() === 'loan'" title="Loan copy" (closed)="open.set(null)">
-      <form class="pw-form" [formGroup]="loanForm" (ngSubmit)="saveLoan()">
-        <label class="pw-field">
-          <span>Item</span>
-          <select formControlName="itemId">
-            <option value="">Select title</option>
-            @for (row of library(); track row.id) {
-              <option [value]="row.id">{{ row.title }}</option>
-            }
-          </select>
-        </label>
-        <label class="pw-field">
-          <span>Student</span>
-          <select formControlName="studentId">
-            <option value="">Select student</option>
-            @for (row of students(); track row.id) {
-              <option [value]="row.id">{{ row.firstName }} {{ row.lastName }}</option>
-            }
-          </select>
-        </label>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="loanForm.invalid || busy()">Loan</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal [open]="open() === 'procure'" title="Procurement request" (closed)="open.set(null)">
-      <form class="pw-form" [formGroup]="procureForm" (ngSubmit)="saveProcure()">
-        <label class="pw-field"><span>Title</span><input formControlName="title" /></label>
-        <label class="pw-field"><span>Amount (naira)</span><input type="number" formControlName="amountNaira" /></label>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="procureForm.invalid || busy()">Submit</button>
-        </div>
-      </form>
-    </pw-modal>
-
-    <pw-modal [open]="open() === 'page'" title="Website page" (closed)="open.set(null)">
-      <form class="pw-form" [formGroup]="pageForm" (ngSubmit)="savePage()">
-        <label class="pw-field"><span>Title</span><input formControlName="title" (input)="pageForm.patchValue({ slug: slugifyCode($any($event.target).value, 'home') })" /></label>
-        <label class="pw-field"><span>Body</span><textarea rows="5" formControlName="bodyText"></textarea></label>
-        <div class="pw-modal-actions">
-          <button type="button" class="pw-button pw-button-secondary" (click)="open.set(null)">Cancel</button>
-          <button class="pw-button pw-button-primary" type="submit" [disabled]="pageForm.invalid || busy()">Publish</button>
-        </div>
-      </form>
-    </pw-modal>
   `,
 })
 export class CampusPageComponent implements OnInit {
@@ -402,6 +475,11 @@ export class CampusPageComponent implements OnInit {
       this.tab.set('hostel');
     }
     this.reload();
+  }
+
+  switchTab(next: 'hostel' | 'clinic' | 'library' | 'procurement' | 'website') {
+    this.tab.set(next);
+    this.open.set(null);
   }
 
   private branchId() {

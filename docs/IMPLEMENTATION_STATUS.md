@@ -1,16 +1,16 @@
 # Plentywise implementation status
 
-Updated: 2026-12-13 (Horizon A slice shipped)  
+Updated: 2026-12-14 (school campus infrastructure documented in completion report)  
 Baseline: `docs/IMPLEMENTATION_MASTER.md` v3.2  
 Live tracker: `docs/FUNCTIONALITY_TRACKER.md`  
-Evidence: `docs/COMPLETION_REPORT.md` (v3.1 cores; not Horizon B)
+Evidence: `docs/COMPLETION_REPORT.md` (school campus ops + brief runtime stack; not Horizon B)
 
 Do not mark Phase 11–14 or Horizon A leftovers `done`. Tracker slice `done` is not master DoD.
 
 | Requirement ID | Phase | Status | Dependencies | Files | Test evidence | Open decisions |
 |---|---|---|---|---|---|---|
 | PHASE0-TOOLING | 0 | done | — | root `package.json`, pnpm workspace, apps/* | lint/test/build | — |
-| PHASE0-INFRA | 0 | done | — | `infra/docker-compose.yml`, Dockerfiles | postgres/redis up | MinIO/Mail optional |
+| PHASE0-INFRA | 0 | done | — | `infra/docker-compose.yml`, Dockerfiles; Redis cache/rate-limit/BullMQ | postgres/redis up; `/health/ready` | MinIO/Mail optional |
 | PHASE0-CI | 0 | done | PHASE0-TOOLING | `.github/workflows/ci.yml` | workflow present | — |
 | ADR-0001..0003 | 0 | done | — | `docs/ADR/*` | review | — |
 | INV-01 / R01 / RESTORE | 1 | done | PHASE0 | provisioning + isolation | PASS dual-tenant + restore | — |
@@ -55,7 +55,8 @@ Do not mark Phase 11–14 or Horizon A leftovers `done`. Tracker slice `done` is
 | INT-02..06 | 12 | not_started | INT-01 / INV-18 | — | — | Horizon B |
 | TYP-01 / TYP-03 | 13 | done | SET-01 / LAND-03 | pack apply on provision + type change | Unit | Settings opt-in remains |
 | TYP-02 | 13 | partial | TYP-01 | tvet feature flag + enrolment gate | — | No separate TVET structure UI |
-| FLD-01..02 / FAM-02..04 | 14 | not_started | ATT-01 / FAM-01 / OPS-01 | — | — | Horizon B |
+| FLD-01..02 / FAM-02 / FAM-04 | 14 | not_started | ATT-01 / FAM-01 | — | — | Horizon B |
+| FAM-03 | 14 | done | OPS-01 | Family transport tab + API | — | — |
 | P01 | 1 | done | R01/R02 | landlord tenants UI | API tests + build | — |
 
 ## Commands

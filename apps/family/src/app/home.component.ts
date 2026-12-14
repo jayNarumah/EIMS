@@ -103,7 +103,21 @@ interface FamilyCbtSession {
   };
 }
 
-type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
+type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'transport' | 'notices';
+
+interface FamilyTransport {
+  assigned: boolean;
+  studentId: string;
+  assignmentId?: string;
+  routeId?: string;
+  routeCode?: string;
+  routeName?: string;
+  departureTime?: string | null;
+  vehicleLabel?: string | null;
+  vehiclePlate?: string | null;
+  pickupPoint?: string | null;
+  active?: boolean;
+}
 
 @Component({
   selector: 'pw-home',
@@ -332,6 +346,16 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
         </a>
         <a
           class="pw-nav-item"
+          data-tooltip="Transport"
+          href="#"
+          [class.is-active]="tab() === 'transport'"
+          (click)="setTab('transport', $event)"
+        >
+          <pw-icon name="building" />
+          <span>Transport</span>
+        </a>
+        <a
+          class="pw-nav-item"
           data-tooltip="Notices"
           href="#"
           [class.is-active]="tab() === 'notices'"
@@ -393,6 +417,9 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
           </button>
           <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'attendance'" [attr.aria-selected]="tab() === 'attendance'" (click)="setTab('attendance')">
             Attendance
+          </button>
+          <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'transport'" [attr.aria-selected]="tab() === 'transport'" (click)="setTab('transport')">
+            Transport
           </button>
           <button type="button" class="pw-tab" role="tab" [class.is-active]="tab() === 'notices'" [attr.aria-selected]="tab() === 'notices'" (click)="setTab('notices')">
             Notices
@@ -509,6 +536,7 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
                     <button type="button" class="pw-button pw-button-secondary" (click)="setTab('fees')">Fees</button>
                     <button type="button" class="pw-button pw-button-secondary" (click)="setTab('exams')">Exams</button>
                     <button type="button" class="pw-button pw-button-secondary" (click)="setTab('attendance')">Attendance</button>
+                    <button type="button" class="pw-button pw-button-secondary" (click)="setTab('transport')">Transport</button>
                     <button type="button" class="pw-button pw-button-secondary" (click)="setTab('notices')">Notices</button>
                   </div>
                 </section>
@@ -947,6 +975,82 @@ type FamilyTab = 'home' | 'fees' | 'exams' | 'attendance' | 'notices';
               }
             }
 
+            @if (tab() === 'transport') {
+              @if (selected(); as child) {
+                <section class="pw-profile-strip" aria-label="Selected profile">
+                  <div class="pw-detail-avatar" aria-hidden="true">
+                    {{ (child.firstName[0] || '') + (child.lastName[0] || '') }}
+                  </div>
+                  <div class="pw-profile-meta">
+                    <strong>{{ child.firstName }} {{ child.lastName }}</strong>
+                    <span>{{ child.admissionNumber }} · {{ child.relationship }}</span>
+                  </div>
+                  <div class="pw-profile-side">
+                    <span
+                      class="pw-pill"
+                      [attr.data-tone]="transport()?.assigned ? 'positive' : 'warning'"
+                    >
+                      {{ transport()?.assigned ? 'Assigned' : 'Not assigned' }}
+                    </span>
+                  </div>
+                </section>
+
+                <section class="pw-panel">
+                  <header class="pw-panel-head">
+                    <div>
+                      <h2>School transport</h2>
+                      <p>Route and pickup details from the school</p>
+                    </div>
+                  </header>
+                  @if (transport()?.assigned) {
+                    <div class="pw-table-wrap">
+                      <table class="pw-table">
+                        <tbody>
+                          <tr>
+                            <th scope="row">Route</th>
+                            <td>{{ transport()!.routeCode }} · {{ transport()!.routeName }}</td>
+                          </tr>
+                          <tr>
+                            <th scope="row">Departure</th>
+                            <td>{{ transport()!.departureTime || '—' }}</td>
+                          </tr>
+                          <tr>
+                            <th scope="row">Vehicle</th>
+                            <td>
+                              @if (transport()!.vehicleLabel || transport()!.vehiclePlate) {
+                                {{ transport()!.vehicleLabel || 'Bus' }}
+                                @if (transport()!.vehiclePlate) {
+                                  · {{ transport()!.vehiclePlate }}
+                                }
+                              } @else {
+                                —
+                              }
+                            </td>
+                          </tr>
+                          <tr>
+                            <th scope="row">Pickup point</th>
+                            <td>{{ transport()!.pickupPoint || 'As advised by school' }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  } @else {
+                    <div class="pw-empty">
+                      <strong>No active route</strong>
+                      <p>The school has not assigned an active transport route for this profile yet.</p>
+                    </div>
+                  }
+                </section>
+              } @else if (!loading()) {
+                <section class="pw-panel">
+                  <div class="pw-empty">
+                    <strong>Select a profile</strong>
+                    <p>Choose a child on the left to view transport.</p>
+                  </div>
+                </section>
+              }
+            }
+
             @if (tab() === 'notices') {
               <section class="pw-panel">
                 <header class="pw-panel-head">
@@ -1010,6 +1114,7 @@ export class HomeComponent implements OnInit {
   } | null>(null);
   readonly cbtAnswers = signal<Record<string, string>>({});
   readonly attendance = signal<AttendanceEvent[]>([]);
+  readonly transport = signal<FamilyTransport | null>(null);
   readonly error = signal('');
   readonly paymentNotice = signal('');
   readonly busy = signal(false);
@@ -1041,6 +1146,8 @@ export class HomeComponent implements OnInit {
         return 'Exams & learning';
       case 'attendance':
         return 'Attendance';
+      case 'transport':
+        return 'Transport';
       case 'notices':
         return 'Notices';
       default:
@@ -1056,6 +1163,8 @@ export class HomeComponent implements OnInit {
         return 'Results, report cards, assignments, and CBT for the selected profile.';
       case 'attendance':
         return 'Recent presence events for the selected profile.';
+      case 'transport':
+        return 'School bus route and pickup for the selected profile.';
       case 'notices':
         return 'Updates published by the school.';
       default:
@@ -1088,6 +1197,7 @@ export class HomeComponent implements OnInit {
       requestedTab === 'fees' ||
       requestedTab === 'exams' ||
       requestedTab === 'attendance' ||
+      requestedTab === 'transport' ||
       requestedTab === 'notices' ||
       requestedTab === 'home'
     ) {
@@ -1287,6 +1397,13 @@ export class HomeComponent implements OnInit {
       .subscribe({
         next: (rows) => this.attendance.set(rows),
         error: () => this.attendance.set([]),
+      });
+    this.http
+      .get<FamilyTransport>(`${API_BASE}/family/children/${child.studentId}/transport`)
+      .subscribe({
+        next: (row) => this.transport.set(row),
+        error: () =>
+          this.transport.set({ assigned: false, studentId: child.studentId }),
       });
   }
 

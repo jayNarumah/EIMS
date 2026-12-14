@@ -438,6 +438,21 @@ export class TenantOperationsController {
     );
   }
 
+  @Get('ops/transport/assignments')
+  @RequirePermission(PermissionKeys.OPS_TRANSPORT_VIEW)
+  listAssignments(
+    @CurrentStaff() actor: StaffActor,
+    @Query('branchId') branchId?: string,
+    @Query('routeId') routeId?: string,
+  ) {
+    return this.operations.listTransportAssignments(
+      getRequestTenant()!.tenantId,
+      actor.grants,
+      branchId,
+      routeId,
+    );
+  }
+
   @Post('ops/transport/assignments')
   @RequirePermission(PermissionKeys.OPS_TRANSPORT_MANAGE)
   assignStudent(@CurrentStaff() actor: StaffActor, @Body() body: unknown) {

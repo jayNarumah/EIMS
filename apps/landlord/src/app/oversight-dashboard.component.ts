@@ -34,7 +34,16 @@ interface OversightOrg {
   agencyKind?: string;
   agencyKindLabel?: string;
   directMember?: boolean;
+  immediateChild?: boolean;
   creatableChildKinds?: CreatableChildKind[];
+}
+
+interface OversightOfficer {
+  platformUserId: string;
+  email: string;
+  displayName: string;
+  status: string;
+  createdAt: string;
 }
 
 interface DashboardSchoolRow {
@@ -481,7 +490,23 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
               <input type="date" formControlName="to" (change)="reloadDashboard()" />
             </label>
           </form>
-          <a class="pw-button pw-button-primary" [routerLink]="generateReportLink">Generate report</a>
+          @if (primaryCreateAction(); as action) {
+            <button
+              type="button"
+              class="pw-button pw-button-primary"
+              (click)="openCreateChild(action.parent, action.child)"
+            >
+              Create {{ shortChildLabel(action.child) }}
+            </button>
+          }
+          <a
+            class="pw-button"
+            [class.pw-button-primary]="!primaryCreateAction()"
+            [class.pw-button-secondary]="!!primaryCreateAction()"
+            [routerLink]="generateReportLink"
+          >
+            Generate report
+          </a>
           @if (canExport()) {
             <button
               type="button"
@@ -532,33 +557,67 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
         </div>
       </div>
 
-      @if (audience === 'government' && canCreateChild() && creatableParents().length) {
-        <section class="pw-panel" aria-label="Create child agency">
+      @if (audience === 'government' && hierarchyManageRows().length) {
+        <section class="pw-panel" aria-label="Immediate child agencies">
           <header class="pw-panel-head">
             <div>
-              <h2>Organisation hierarchy</h2>
-              <p>Federal MoE creates State MoE · State MoE creates UBEC · UBEC creates SUBEB · SUBEB creates LGEA</p>
+              <h2>Your agency &amp; immediate children</h2>
+              <p>
+                Federal MoE creates State MoE · State MoE creates UBEC · UBEC creates SUBEB · SUBEB creates LGEA.
+                Officer accounts are managed only on immediate children.
+              </p>
             </div>
+            @if (primaryCreateAction(); as action) {
+              <button
+                type="button"
+                class="pw-button pw-button-primary"
+                (click)="openCreateChild(action.parent, action.child)"
+              >
+                Create {{ shortChildLabel(action.child) }}
+              </button>
+            }
           </header>
           <ul class="pw-hierarchy-list">
-            @for (org of creatableParents(); track org.id) {
+            @for (org of hierarchyManageRows(); track org.id) {
               <li>
                 <div>
                   <strong>{{ org.name }}</strong>
                   <span>
                     {{ org.agencyKindLabel || org.code }}
                     · {{ org.jurisdictionCode || '—' }}
-                    · your agency
+                    · {{ org.directMember ? 'your agency' : 'immediate child' }}
                   </span>
                 </div>
                 <div class="pw-hierarchy-actions">
-                  @for (child of org.creatableChildKinds || []; track child.agencyKind) {
+                  @if (org.directMember) {
+                    @for (child of org.creatableChildKinds || []; track child.agencyKind) {
+                      <button
+                        type="button"
+                        class="pw-button pw-button-primary"
+                        (click)="openCreateChild(org, child)"
+                      >
+                        Create {{ shortChildLabel(child) }}
+                      </button>
+                    }
+                    @if (!(org.creatableChildKinds?.length)) {
+                      <span class="pw-hint" style="margin: 0">No further agency level to create here.</span>
+                    }
+                  }
+                  @if (org.immediateChild) {
                     <button
                       type="button"
                       class="pw-button pw-button-secondary"
-                      (click)="openCreateChild(org, child)"
+                      (click)="openOfficers(org)"
                     >
-                      Create {{ shortChildLabel(child) }}
+                      Officers
+                    </button>
+                    <button
+                      type="button"
+                      class="pw-button pw-button-secondary"
+                      [disabled]="updatingOrgId() === org.id"
+                      (click)="deactivateOrg(org)"
+                    >
+                      {{ updatingOrgId() === org.id ? 'Updating…' : 'Deactivate' }}
                     </button>
                   }
                 </div>
@@ -838,40 +897,55 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
       <pw-modal
         [open]="createOpen()"
         [title]="createModalTitle()"
-        subtitle="Child agencies inherit your jurisdiction scope and appear under your managed tree."
+        subtitle="Creates one immediate child under your agency."
+        size="sm"
         (closed)="closeCreateChild()"
       >
         <form class="pw-form" [formGroup]="createForm" (ngSubmit)="submitCreateChild()">
-          <div class="pw-inset">
+          <div class="pw-modal-content">
             @if (createParent(); as parent) {
-              <p class="pw-hint" style="margin: 0 0 0.75rem">
-                Under {{ parent.name }} ({{ parent.jurisdictionCode || parent.code }})
+              <p class="pw-modal-context">
+                Parent
+                <strong>{{ parent.name }}</strong>
+                <span>{{ parent.agencyKindLabel || parent.code }} · {{ parent.jurisdictionCode || '—' }}</span>
               </p>
             }
-            <label class="pw-field">
-              <span>Name</span>
-              <input type="text" formControlName="name" autocomplete="off" />
-            </label>
-            <label class="pw-field">
-              <span>Code</span>
-              <input type="text" formControlName="code" autocomplete="off" />
-              <p class="pw-hint" style="margin: 0.35rem 0 0">
-                Hint: {{ createChildKind()?.codeHint || 'moe-state' }}
-              </p>
-            </label>
-            <label class="pw-field">
-              <span>Jurisdiction code</span>
-              <input type="text" formControlName="jurisdictionCode" autocomplete="off" />
-              <p class="pw-hint" style="margin: 0.35rem 0 0">
-                Must extend parent scope
-                @if (createParent()?.jurisdictionCode; as parentCode) {
-                  ({{ parentCode }}…)
-                }
-                · {{ createChildKind()?.jurisdictionHint || 'NG-XX' }}
-              </p>
-            </label>
+            <div class="pw-form-grid">
+              <label class="pw-field pw-span-2">
+                <span>Agency name</span>
+                <input
+                  type="text"
+                  formControlName="name"
+                  autocomplete="off"
+                  [placeholder]="createChildKind()?.label || 'Agency name'"
+                />
+              </label>
+              <label class="pw-field">
+                <span>Code</span>
+                <input
+                  type="text"
+                  formControlName="code"
+                  autocomplete="off"
+                  [placeholder]="createChildKind()?.codeHint || 'moe-state'"
+                />
+                <span class="pw-field-hint">Lowercase letters, numbers, - or _</span>
+              </label>
+              <label class="pw-field">
+                <span>Jurisdiction</span>
+                <input
+                  type="text"
+                  formControlName="jurisdictionCode"
+                  autocomplete="off"
+                  [placeholder]="createChildKind()?.jurisdictionHint || 'NG-XX'"
+                />
+                <span class="pw-field-hint">
+                  Must extend
+                  {{ createParent()?.jurisdictionCode || 'parent scope' }}
+                </span>
+              </label>
+            </div>
           </div>
-          <div class="pw-modal-actions">
+          <div class="pw-modal-footer">
             <button type="button" class="pw-button pw-button-secondary" (click)="closeCreateChild()">
               Cancel
             </button>
@@ -884,6 +958,123 @@ const JURISDICTION_MAP_ANCHORS: Record<string, { x: number; y: number }> = {
             </button>
           </div>
         </form>
+      </pw-modal>
+
+      <pw-modal
+        [open]="officersOpen()"
+        [title]="officersOrg() ? officersOrg()!.name : 'Officers'"
+        subtitle="Add login accounts for this immediate child agency."
+        size="lg"
+        (closed)="closeOfficers()"
+      >
+        <div class="pw-modal-content">
+          @if (officersOrg(); as org) {
+            <p class="pw-modal-context">
+              Agency
+              <strong>{{ org.name }}</strong>
+              <span>{{ org.agencyKindLabel || org.code }} · {{ org.jurisdictionCode || '—' }}</span>
+            </p>
+          }
+
+          <section class="pw-modal-section" aria-label="Add officer">
+            <div class="pw-modal-section-head">
+              <h3>New officer</h3>
+              <p>Email becomes their platform login</p>
+            </div>
+            <form class="pw-form" [formGroup]="officerForm" (ngSubmit)="submitOfficer()">
+              <div class="pw-form-grid">
+                <label class="pw-field">
+                  <span>Display name</span>
+                  <input type="text" formControlName="displayName" autocomplete="name" placeholder="Full name" />
+                </label>
+                <label class="pw-field">
+                  <span>Email</span>
+                  <input type="email" formControlName="email" autocomplete="email" placeholder="name@agency.gov.ng" />
+                </label>
+                <label class="pw-field pw-span-2">
+                  <span>Temporary password</span>
+                  <input
+                    type="text"
+                    formControlName="temporaryPassword"
+                    autocomplete="new-password"
+                    placeholder="Leave blank to auto-generate"
+                  />
+                  <span class="pw-field-hint">Shown once after create if generated</span>
+                </label>
+              </div>
+              <div class="pw-modal-inline-actions">
+                <button
+                  type="submit"
+                  class="pw-button pw-button-primary"
+                  [disabled]="officerForm.invalid || officerBusy() || officersLoading()"
+                >
+                  {{ officerBusy() ? 'Saving…' : 'Add officer' }}
+                </button>
+              </div>
+            </form>
+            @if (officerPasswordNotice()) {
+              <p class="pw-banner" role="status">{{ officerPasswordNotice() }}</p>
+            }
+          </section>
+
+          <section class="pw-modal-section" aria-label="Existing officers">
+            <div class="pw-modal-section-head">
+              <h3>Current officers</h3>
+              <p>{{ officers().length }} account{{ officers().length === 1 ? '' : 's' }}</p>
+            </div>
+            @if (officersLoading()) {
+              <pw-skeleton preset="list" [rows]="3" />
+            } @else {
+              <div class="pw-table-wrap">
+                <table class="pw-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email</th>
+                      <th>Status</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (officer of officers(); track officer.platformUserId) {
+                      <tr>
+                        <td>{{ officer.displayName }}</td>
+                        <td>{{ officer.email }}</td>
+                        <td>
+                          <span
+                            class="pw-pill"
+                            [attr.data-tone]="officer.status === 'active' ? 'positive' : null"
+                          >
+                            {{ officer.status }}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            class="pw-button pw-button-secondary pw-button-sm"
+                            [disabled]="officerBusy()"
+                            (click)="toggleOfficerStatus(officer)"
+                          >
+                            {{ officer.status === 'active' ? 'Disable' : 'Enable' }}
+                          </button>
+                        </td>
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td colspan="4" class="pw-table-empty">No officers on this agency yet.</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          </section>
+        </div>
+        <div class="pw-modal-footer">
+          <button type="button" class="pw-button pw-button-secondary" (click)="closeOfficers()">
+            Close
+          </button>
+        </div>
       </pw-modal>
     </div>
   `,
@@ -906,8 +1097,15 @@ export class OversightDashboardComponent implements OnInit {
   readonly createNotice = signal<string | null>(null);
   readonly createOpen = signal(false);
   readonly creating = signal(false);
+  readonly updatingOrgId = signal<string | null>(null);
   readonly createParent = signal<OversightOrg | null>(null);
   readonly createChildKind = signal<CreatableChildKind | null>(null);
+  readonly officersOpen = signal(false);
+  readonly officersLoading = signal(false);
+  readonly officerBusy = signal(false);
+  readonly officersOrg = signal<OversightOrg | null>(null);
+  readonly officers = signal<OversightOfficer[]>([]);
+  readonly officerPasswordNotice = signal<string | null>(null);
 
   readonly filters = this.fb.nonNullable.group({
     from: [''],
@@ -920,6 +1118,12 @@ export class OversightDashboardComponent implements OnInit {
     jurisdictionCode: ['', [Validators.required, Validators.minLength(2)]],
   });
 
+  readonly officerForm = this.fb.nonNullable.group({
+    displayName: ['', [Validators.required, Validators.minLength(2)]],
+    email: ['', [Validators.required, Validators.email]],
+    temporaryPassword: [''],
+  });
+
   get breadcrumbCrumbs() {
     return [
       { label: 'Home', link: '/' },
@@ -928,24 +1132,155 @@ export class OversightDashboardComponent implements OnInit {
   }
 
   ngOnInit() {
-    this.reloadOrganisations();
-    this.reloadDashboard();
+    void this.auth.hydrate().finally(() => {
+      this.reloadOrganisations();
+      this.reloadDashboard();
+    });
   }
 
-  canCreateChild() {
+  canManageHierarchy() {
     return (
       this.auth.hasPermission('oversight.orgs.create') ||
       this.auth.hasPermission('oversight.orgs.manage')
     );
   }
 
-  creatableParents() {
+  /** Your agency (for create) plus immediate children only (for officers / deactivate). */
+  hierarchyManageRows() {
     return this.orgs().filter(
       (org) =>
-        org.directMember &&
-        (org.creatableChildKinds?.length ?? 0) > 0 &&
-        (!org.orgType || org.orgType === 'government'),
+        (!org.orgType || org.orgType === 'government') &&
+        (org.directMember || org.immediateChild),
     );
+  }
+
+  /** First create action for your agency — e.g. FMO → Create State MoE. */
+  primaryCreateAction(): { parent: OversightOrg; child: CreatableChildKind } | null {
+    if (this.audience !== 'government') {
+      return null;
+    }
+    const parent = this.orgs().find(
+      (org) => org.directMember && (org.creatableChildKinds?.length ?? 0) > 0,
+    );
+    const child = parent?.creatableChildKinds?.[0];
+    if (!parent || !child) {
+      return null;
+    }
+    return { parent, child };
+  }
+
+  deactivateOrg(org: OversightOrg) {
+    this.error.set(null);
+    this.updatingOrgId.set(org.id);
+    this.http
+      .patch(`${API_BASE}/platform/oversight/organisations/${org.id}`, { active: false })
+      .subscribe({
+        next: () => {
+          this.updatingOrgId.set(null);
+          this.createNotice.set(`${org.name} deactivated.`);
+          this.reloadOrganisations();
+          this.reloadDashboard();
+        },
+        error: (err) => {
+          this.updatingOrgId.set(null);
+          this.error.set(err?.error?.message ?? 'Could not update organisation');
+        },
+      });
+  }
+
+  openOfficers(org: OversightOrg) {
+    this.error.set(null);
+    this.officerPasswordNotice.set(null);
+    this.officersOrg.set(org);
+    this.officersOpen.set(true);
+    this.officerForm.reset({ displayName: '', email: '', temporaryPassword: '' });
+    this.reloadOfficers(org.id);
+  }
+
+  closeOfficers() {
+    this.officersOpen.set(false);
+    this.officersOrg.set(null);
+    this.officers.set([]);
+    this.officerBusy.set(false);
+    this.officersLoading.set(false);
+    this.officerPasswordNotice.set(null);
+  }
+
+  reloadOfficers(organisationId: string) {
+    this.officersLoading.set(true);
+    this.http
+      .get<OversightOfficer[]>(`${API_BASE}/platform/oversight/organisations/${organisationId}/members`)
+      .subscribe({
+        next: (rows) => {
+          this.officers.set(rows);
+          this.officersLoading.set(false);
+        },
+        error: (err) => {
+          this.officersLoading.set(false);
+          this.error.set(err?.error?.message ?? 'Could not load officers');
+        },
+      });
+  }
+
+  submitOfficer() {
+    const org = this.officersOrg();
+    if (!org || this.officerForm.invalid) {
+      return;
+    }
+    const raw = this.officerForm.getRawValue();
+    this.officerBusy.set(true);
+    this.officerPasswordNotice.set(null);
+    this.http
+      .post<{ temporaryPassword?: string; email: string; created: boolean }>(
+        `${API_BASE}/platform/oversight/organisations/${org.id}/officers`,
+        {
+          displayName: raw.displayName.trim(),
+          email: raw.email.trim(),
+          ...(raw.temporaryPassword.trim()
+            ? { temporaryPassword: raw.temporaryPassword.trim() }
+            : {}),
+        },
+      )
+      .subscribe({
+        next: (result) => {
+          this.officerBusy.set(false);
+          this.officerForm.reset({ displayName: '', email: '', temporaryPassword: '' });
+          if (result.temporaryPassword) {
+            this.officerPasswordNotice.set(
+              `Login ready for ${result.email}. Temporary password: ${result.temporaryPassword}`,
+            );
+          }
+          this.reloadOfficers(org.id);
+        },
+        error: (err) => {
+          this.officerBusy.set(false);
+          this.error.set(err?.error?.message ?? 'Could not create officer');
+        },
+      });
+  }
+
+  toggleOfficerStatus(officer: OversightOfficer) {
+    const org = this.officersOrg();
+    if (!org) {
+      return;
+    }
+    const next = officer.status === 'active' ? 'disabled' : 'active';
+    this.officerBusy.set(true);
+    this.http
+      .patch(
+        `${API_BASE}/platform/oversight/organisations/${org.id}/officers/${officer.platformUserId}`,
+        { status: next },
+      )
+      .subscribe({
+        next: () => {
+          this.officerBusy.set(false);
+          this.reloadOfficers(org.id);
+        },
+        error: (err) => {
+          this.officerBusy.set(false);
+          this.error.set(err?.error?.message ?? 'Could not update officer');
+        },
+      });
   }
 
   shortChildLabel(child: CreatableChildKind) {

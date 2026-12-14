@@ -1605,6 +1605,65 @@ export class OperationsService {
     };
   }
 
+  async listTransportAssignments(
+    tenantId: string,
+    grants: GrantTuple[],
+    branchId?: string,
+    routeId?: string,
+  ) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.ops');
+    const scope = this.listScope(grants, PermissionKeys.OPS_TRANSPORT_VIEW, branchId);
+    if (scope !== 'all' && scope.length === 0) {
+      return [];
+    }
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const params: unknown[] = [];
+    const where: string[] = ['a.active = TRUE'];
+    if (scope !== 'all') {
+      params.push(scope);
+      where.push(`r.branch_id = ANY($${params.length}::uuid[])`);
+    }
+    if (branchId) {
+      params.push(branchId);
+      where.push(`r.branch_id = $${params.length}`);
+    }
+    if (routeId) {
+      params.push(routeId);
+      where.push(`a.route_id = $${params.length}`);
+    }
+    const rows = await ds.query(
+      `
+      SELECT a.id, a.route_id, a.student_id, a.pickup_point, a.active, a.created_at,
+             r.code AS route_code, r.name AS route_name, r.departure_time,
+             s.admission_number, s.first_name, s.last_name,
+             v.label AS vehicle_label, v.plate_number AS vehicle_plate
+      FROM ops_transport_assignments a
+      INNER JOIN ops_transport_routes r ON r.id = a.route_id
+      INNER JOIN students s ON s.id = a.student_id
+      LEFT JOIN ops_transport_vehicles v ON v.id = r.vehicle_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY r.name ASC, s.last_name ASC, s.first_name ASC
+      LIMIT 500
+      `,
+      params,
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      id: row.id,
+      routeId: row.route_id,
+      routeCode: row.route_code,
+      routeName: row.route_name,
+      departureTime: row.departure_time,
+      studentId: row.student_id,
+      studentName: `${row.first_name} ${row.last_name}`.trim(),
+      admissionNumber: row.admission_number,
+      pickupPoint: row.pickup_point,
+      vehicleLabel: row.vehicle_label,
+      vehiclePlate: row.vehicle_plate,
+      active: Boolean(row.active),
+      createdAt: new Date(row.created_at as Date).toISOString(),
+    }));
+  }
+
   async listHostelRooms(tenantId: string, grants: GrantTuple[], branchId?: string) {
     return this.listNamedOps(
       tenantId,

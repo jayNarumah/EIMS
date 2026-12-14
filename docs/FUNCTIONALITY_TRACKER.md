@@ -73,8 +73,8 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | Expenses | EXP-01 | done | Claims submit/list/approve (maker ≠ checker) |
 | Accounting | ACC-01 | partial | Journals/TB + auto fee receipt journals; bank recon later |
 | Payroll | PAY-01 | partial | Maker-checker + live Paystack transfers; tax/payslips later |
-| Ops modules | OPS-01 | partial | Inventory + transport vehicles/routes/assignments (V024); hostel/clinic/library later |
-| Family/Student portals | FAM-01 | partial | Fees/attendance/exams/report cards/assignments/CBT/notices; deeper student portal later |
+| Ops modules | OPS-01 | done for shipped | Inventory + transport vehicles/routes/assignments list (V024); campus OPS-02..06 on Campus |
+| Family/Student portals | FAM-01 | partial | Fees/attendance/exams/report cards/assignments/CBT/transport/notices; deeper student portal later |
 | Communications | COM-01 | partial | Branded email (SMTP); SMS/WhatsApp/push fail honestly until adapters exist |
 | Government | GOV-01 | done | Platform `/gov` dashboard + cascade child-agency create + `/gov/reports` generate builder; school-type rollup |
 | NGO | NGO-01 | done | Platform `/ngo` dashboard + `/ngo/reports`; programme catalog |
@@ -143,7 +143,7 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | Inspector visits | FLD-01 | not_started | LGEA/SUBEB; jurisdiction scoped |
 | Visit geofence/offline | FLD-02 | not_started | Same re-validation as attendance |
 | Family admissions | FAM-02 | not_started | Application into school admissions |
-| Family transport | FAM-03 | not_started | Read against route assignments |
+| Family transport | FAM-03 | done | `GET /family/children/:id/transport` + Family Transport tab vs OPS assignments |
 | Multi-school parent | FAM-04 | not_started | Platform identity + per-tenant grants; INV-01 |
 
 ## External blockers
@@ -240,6 +240,7 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | 2026-12-14 | Academics sections manage UI: create/edit/status/sort; optional Nursery/Primary/JSS/SS starters; `PUT /tenant/academics/sections/:id`. |
 | 2026-12-14 | Attendance self-sign: staff check-in/out with live GPS only; proxy staff recording blocked; redesigned `/attendance` board (V027). |
 | 2026-12-14 | Shared Redis + cache: host resolution, entitlements, branding; rate-limit via RedisService; `/health/ready` reports Redis. |
+| 2026-12-14 | Completion report: **school infrastructure** (campus ops OPS-01..06 + geofence); runtime stack kept brief. |
 | 2026-12-14 | Assessments workspace (V026): class subjects + teacher assignment + student roster; schemes/grade bands; bulk CA/Exam score entry; submit/approve/reject; report-card generate/approve UI. |
 | 2026-12-14 | Settings/profile/assessments polish; fees catalog + collections desk; class register bulk attendance; shell first-login attendance nudge. |
 | 2026-12-14 | Branding logos: file upload (no URL fields); local disk fallback + optional S3; public `/media/public` serve. |
@@ -249,3 +250,6 @@ Legend for columns: BE = backend, FE = frontend, DB = database/migrations, Perm 
 | 2026-12-14 | Card/dashboard parity: family, landlord, and school module summaries use school-home `pw-kpi` / `pw-panel` (replaced `pw-metric` / custom fee panels). |
 | 2026-12-14 | Fees payments fix: invoice DTOs expose paid/outstanding; cash defaults to balance due; verify allowed for checkout initiate; branch_admin checkout grants (V028); Paystack popup falls back to auth URL; verify retries pending. |
 | 2026-12-14 | Oversight cascade create (GEO-01): `agency_kind` + parent→child rules (FMO→State MoE→UBEC→SUBEB→LGEA); `POST /platform/oversight/organisations`; `/gov` create UI; `oversight.orgs.create` for officers (V015). |
+| 2026-12-14 | Oversight immediate-child manage: create only under your agency; update/deactivate + officer accounts only for immediate children (`POST …/officers`, enable/disable). Reporting still aggregates full subtree. |
+| 2026-12-14 | FAM-03 family transport: child route/pickup read API + Family Transport tab; school ops assignment list; Campus forms inline (no modals). |
+| 2026-12-14 | Modal/form polish: shared `pw-modal-content` / footer / context / section styles; oversight create + officers; school fees + attendance forms; fixed ops transport section markup. |

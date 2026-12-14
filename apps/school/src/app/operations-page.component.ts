@@ -69,6 +69,21 @@ interface TransportRoute {
   assignedCount: number;
 }
 
+interface TransportAssignment {
+  id: string;
+  routeId: string;
+  routeCode: string;
+  routeName: string;
+  departureTime: string | null;
+  studentId: string;
+  studentName: string;
+  admissionNumber: string;
+  pickupPoint: string | null;
+  vehicleLabel: string | null;
+  vehiclePlate: string | null;
+  active: boolean;
+}
+
 interface GeofenceZone {
   id: string;
   name: string;
@@ -782,6 +797,50 @@ type OperationsModal =
           </table>
         </div>
       </section>
+
+      <section class="pw-table-section">
+        <header class="pw-table-section-head">
+          <div>
+            <h2>Student assignments</h2>
+            <p>{{ transportAssignments().length }} active</p>
+          </div>
+        </header>
+        <div class="pw-table-wrap">
+          <table class="pw-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Route</th>
+                <th>Vehicle</th>
+                <th>Departure</th>
+                <th>Pickup</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of transportAssignments(); track row.id) {
+                <tr>
+                  <td>{{ row.admissionNumber }} · {{ row.studentName }}</td>
+                  <td>{{ row.routeCode }} · {{ row.routeName }}</td>
+                  <td>
+                    @if (row.vehicleLabel || row.vehiclePlate) {
+                      {{ row.vehicleLabel || 'Bus' }}
+                      @if (row.vehiclePlate) {
+                        · {{ row.vehiclePlate }}
+                      }
+                    } @else {
+                      —
+                    }
+                  </td>
+                  <td>{{ row.departureTime || '—' }}</td>
+                  <td>{{ row.pickupPoint || '—' }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="5" class="pw-table-empty">No students assigned to routes yet.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
     }
 
     <pw-modal
@@ -791,33 +850,35 @@ type OperationsModal =
       (closed)="closeModal()"
     >
       <form class="pw-form" [formGroup]="attendanceForm" (ngSubmit)="recordAttendance()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Student</span>
-            <select formControlName="subjectId">
-              <option value="">Select student</option>
-              @for (student of students(); track student.id) {
-                <option [value]="student.id">
-                  {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
-                </option>
-              }
-            </select>
-          </label>
-          <label class="pw-field">
-            <span>Event</span>
-            <select formControlName="eventType">
-              <option value="check_in">Check in</option>
-              <option value="check_out">Check out</option>
-              <option value="late">Late</option>
-              <option value="absent">Absent</option>
-            </select>
-          </label>
+        <div class="pw-modal-content">
+          <div class="pw-form-grid">
+            <label class="pw-field pw-span-2">
+              <span>Student</span>
+              <select formControlName="subjectId">
+                <option value="">Select student</option>
+                @for (student of students(); track student.id) {
+                  <option [value]="student.id">
+                    {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
+                  </option>
+                }
+              </select>
+            </label>
+            <label class="pw-field pw-span-2">
+              <span>Event</span>
+              <select formControlName="eventType">
+                <option value="check_in">Check in</option>
+                <option value="check_out">Check out</option>
+                <option value="late">Late</option>
+                <option value="absent">Absent</option>
+              </select>
+            </label>
+          </div>
           <p class="pw-hint">
             Need to sign yourself in?
             <a routerLink="/attendance">Open Attendance</a>
           </p>
         </div>
-        <div class="pw-modal-actions">
+        <div class="pw-modal-footer">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
           <button class="pw-button pw-button-primary" type="submit" [disabled]="attendanceForm.invalid || busy()">
             Record event
@@ -1097,6 +1158,7 @@ export class OperationsPageComponent implements OnInit {
   readonly inventory = signal<InventoryItem[]>([]);
   readonly transportVehicles = signal<TransportVehicle[]>([]);
   readonly transportRoutes = signal<TransportRoute[]>([]);
+  readonly transportAssignments = signal<TransportAssignment[]>([]);
   readonly students = signal<StudentOption[]>([]);
   readonly staff = signal<StaffOption[]>([]);
   readonly error = signal<string | null>(null);
@@ -1565,6 +1627,12 @@ export class OperationsPageComponent implements OnInit {
         .subscribe({
           next: (rows) => this.transportRoutes.set(rows),
           error: () => this.transportRoutes.set([]),
+        });
+      this.http
+        .get<TransportAssignment[]>(`${API_BASE}/tenant/ops/transport/assignments`, { params })
+        .subscribe({
+          next: (rows) => this.transportAssignments.set(rows),
+          error: () => this.transportAssignments.set([]),
         });
     }
     if (

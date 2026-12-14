@@ -984,38 +984,40 @@ interface CheckoutConfig {
 
     <pw-modal
       [open]="modal() === 'structure'"
-      title="New Fee Structure"
+      title="New fee structure"
       subtitle="Add a billable catalogue item for invoices."
       (closed)="closeModal()"
     >
       <form class="pw-form" [formGroup]="structureForm" (ngSubmit)="createFeeStructure()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Code</span>
-            <input formControlName="code" placeholder="tuition-term" (blur)="normalizeStructureCode()" />
-          </label>
-          <label class="pw-field">
-            <span>Name</span>
-            <input formControlName="name" placeholder="Tuition" />
-          </label>
-          <label class="pw-field">
-            <span>Amount ({{ currencyCode() }})</span>
-            <input type="number" min="0" step="1" formControlName="amountMajor" />
-          </label>
-          <label class="pw-field">
-            <span>Frequency</span>
-            <select formControlName="frequency">
-              <option value="once">Once</option>
-              <option value="term">Per term</option>
-              <option value="session">Per session</option>
-              <option value="month">Monthly</option>
-            </select>
-          </label>
+        <div class="pw-modal-content">
+          <div class="pw-form-grid">
+            <label class="pw-field">
+              <span>Code</span>
+              <input formControlName="code" placeholder="tuition-term" (blur)="normalizeStructureCode()" />
+            </label>
+            <label class="pw-field">
+              <span>Name</span>
+              <input formControlName="name" placeholder="Tuition" />
+            </label>
+            <label class="pw-field">
+              <span>Amount ({{ currencyCode() }})</span>
+              <input type="number" min="0" step="1" formControlName="amountMajor" />
+            </label>
+            <label class="pw-field">
+              <span>Frequency</span>
+              <select formControlName="frequency">
+                <option value="once">Once</option>
+                <option value="term">Per term</option>
+                <option value="session">Per session</option>
+                <option value="month">Monthly</option>
+              </select>
+            </label>
+          </div>
         </div>
-        <div class="pw-modal-actions">
+        <div class="pw-modal-footer">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
           <button type="submit" class="pw-button pw-button-primary" [disabled]="structureForm.invalid || busy()">
-            Save Structure
+            Save structure
           </button>
         </div>
       </form>
@@ -1023,31 +1025,37 @@ interface CheckoutConfig {
 
     <pw-modal
       [open]="modal() === 'group'"
-      title="New Payment Group"
-      subtitle="Bundle Line Items Into One Assignable Fee."
+      title="New payment group"
+      subtitle="Bundle line items into one assignable fee."
+      size="lg"
       (closed)="closeModal()"
     >
       <form class="pw-form" [formGroup]="groupForm" (ngSubmit)="createPaymentGroup()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Group Name</span>
-            <input formControlName="name" placeholder="First Term Fees" />
-          </label>
-          <label class="pw-check-row">
-            <input type="checkbox" formControlName="allowPartial" />
-            <span>Allow Partial</span>
-          </label>
-          <label class="pw-field">
-            <span>Minimum Payment ({{ currencyCode() }})</span>
-            <input type="number" min="0" step="1" formControlName="minPaymentMajor" />
-            <p class="pw-money-hint">Leave Zero When No Minimum Applies.</p>
-          </label>
-          <div class="pw-field">
-            <span>Line Items</span>
+        <div class="pw-modal-content">
+          <div class="pw-form-grid">
+            <label class="pw-field pw-span-2">
+              <span>Group name</span>
+              <input formControlName="name" placeholder="First Term Fees" />
+            </label>
+            <label class="pw-field">
+              <span>Minimum payment ({{ currencyCode() }})</span>
+              <input type="number" min="0" step="1" formControlName="minPaymentMajor" />
+              <span class="pw-field-hint">Leave 0 when no minimum applies</span>
+            </label>
+            <label class="pw-check-row">
+              <input type="checkbox" formControlName="allowPartial" />
+              <span>Allow partial payments</span>
+            </label>
+          </div>
+          <section class="pw-modal-section" aria-label="Line items">
+            <div class="pw-modal-section-head">
+              <h3>Line items</h3>
+              <p>{{ groupItemDrafts().length }} item{{ groupItemDrafts().length === 1 ? '' : 's' }}</p>
+            </div>
             <div class="pw-item-rows">
               @for (item of groupItemDrafts(); track $index; let idx = $index) {
                 <div class="pw-item-row">
-                  <label class="pw-field" style="margin: 0">
+                  <label class="pw-field">
                     <span>Name</span>
                     <input
                       [value]="item.name"
@@ -1055,7 +1063,7 @@ interface CheckoutConfig {
                       placeholder="Tuition"
                     />
                   </label>
-                  <label class="pw-field" style="margin: 0">
+                  <label class="pw-field">
                     <span>Amount</span>
                     <input
                       type="number"
@@ -1070,26 +1078,28 @@ interface CheckoutConfig {
                     class="pw-button pw-button-secondary"
                     (click)="removeGroupItemDraft(idx)"
                     [disabled]="groupItemDrafts().length < 2"
-                    aria-label="Remove Item"
+                    aria-label="Remove item"
                   >
                     Remove
                   </button>
                 </div>
               }
             </div>
-            <button type="button" class="pw-button pw-button-secondary" (click)="addGroupItemDraft()">
-              Add Item
-            </button>
-          </div>
+            <div class="pw-modal-inline-actions pw-modal-inline-actions-start">
+              <button type="button" class="pw-button pw-button-secondary" (click)="addGroupItemDraft()">
+                Add item
+              </button>
+            </div>
+          </section>
         </div>
-        <div class="pw-modal-actions">
+        <div class="pw-modal-footer">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
           <button
             class="pw-button pw-button-primary"
             type="submit"
             [disabled]="groupForm.invalid || !groupItemDraftsValid() || busy()"
           >
-            {{ busy() ? 'Saving…' : 'Save Group' }}
+            {{ busy() ? 'Saving…' : 'Save group' }}
           </button>
         </div>
       </form>
@@ -1097,70 +1107,72 @@ interface CheckoutConfig {
 
     <pw-modal
       [open]="modal() === 'assign'"
-      title="Assign Payment"
-      subtitle="Issue Group Invoices To Students Or Cohorts."
+      title="Assign payment"
+      subtitle="Issue group invoices to students or cohorts."
       (closed)="closeModal()"
     >
       <form class="pw-form" [formGroup]="assignForm" (ngSubmit)="assignPaymentGroup()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Payment Group</span>
-            <select formControlName="groupId">
-              <option value="">Select Group</option>
-              @for (group of groups(); track group.id) {
-                <option [value]="group.id">
-                  {{ group.name }} · {{ formatMoney(group.totalAmountMinor, group.currency) }}
-                </option>
-              }
-            </select>
-          </label>
-          <label class="pw-field">
-            <span>Target Type</span>
-            <select formControlName="targetType" (change)="onAssignTargetTypeChange()">
-              <option value="student">Student</option>
-              <option value="class">Class</option>
-              <option value="section">Section</option>
-              <option value="branch">Whole Branch</option>
-            </select>
-          </label>
-          @if (assignForm.controls.targetType.value !== 'branch') {
-            <label class="pw-field">
-              <span>{{ assignTargetLabel() }}</span>
-              <select formControlName="targetId">
-                <option value="">Select Target</option>
-                @if (assignForm.controls.targetType.value === 'student') {
-                  @for (student of students(); track student.id) {
-                    <option [value]="student.id">
-                      {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
-                    </option>
-                  }
-                }
-                @if (assignForm.controls.targetType.value === 'section') {
-                  @for (section of sections(); track section.id) {
-                    <option [value]="section.id">{{ section.name }}</option>
-                  }
-                }
-                @if (assignForm.controls.targetType.value === 'class') {
-                  @for (classRow of classes(); track classRow.id) {
-                    <option [value]="classRow.id">{{ classRow.name }}</option>
-                  }
+        <div class="pw-modal-content">
+          <div class="pw-form-grid">
+            <label class="pw-field pw-span-2">
+              <span>Payment group</span>
+              <select formControlName="groupId">
+                <option value="">Select group</option>
+                @for (group of groups(); track group.id) {
+                  <option [value]="group.id">
+                    {{ group.name }} · {{ formatMoney(group.totalAmountMinor, group.currency) }}
+                  </option>
                 }
               </select>
             </label>
-          }
-          <label class="pw-field">
-            <span>Due Date</span>
-            <input type="date" formControlName="dueOn" />
-          </label>
+            <label class="pw-field">
+              <span>Target type</span>
+              <select formControlName="targetType" (change)="onAssignTargetTypeChange()">
+                <option value="student">Student</option>
+                <option value="class">Class</option>
+                <option value="section">Section</option>
+                <option value="branch">Whole branch</option>
+              </select>
+            </label>
+            <label class="pw-field">
+              <span>Due date</span>
+              <input type="date" formControlName="dueOn" />
+            </label>
+            @if (assignForm.controls.targetType.value !== 'branch') {
+              <label class="pw-field pw-span-2">
+                <span>{{ assignTargetLabel() }}</span>
+                <select formControlName="targetId">
+                  <option value="">Select target</option>
+                  @if (assignForm.controls.targetType.value === 'student') {
+                    @for (student of students(); track student.id) {
+                      <option [value]="student.id">
+                        {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
+                      </option>
+                    }
+                  }
+                  @if (assignForm.controls.targetType.value === 'section') {
+                    @for (section of sections(); track section.id) {
+                      <option [value]="section.id">{{ section.name }}</option>
+                    }
+                  }
+                  @if (assignForm.controls.targetType.value === 'class') {
+                    @for (classRow of classes(); track classRow.id) {
+                      <option [value]="classRow.id">{{ classRow.name }}</option>
+                    }
+                  }
+                </select>
+              </label>
+            }
+          </div>
         </div>
-        <div class="pw-modal-actions">
+        <div class="pw-modal-footer">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
           <button
             class="pw-button pw-button-primary"
             type="submit"
             [disabled]="assignForm.invalid || busy()"
           >
-            {{ busy() ? 'Assigning…' : 'Assign Group' }}
+            {{ busy() ? 'Assigning…' : 'Assign group' }}
           </button>
         </div>
       </form>
@@ -1168,42 +1180,44 @@ interface CheckoutConfig {
 
     <pw-modal
       [open]="modal() === 'cash'"
-      title="Record Cash Payment"
-      subtitle="Apply A Cash Collection Against This Invoice."
+      title="Record cash payment"
+      subtitle="Apply a cash collection against this invoice."
+      size="sm"
       (closed)="closeModal()"
     >
       @if (cashInvoice(); as invoice) {
         <form class="pw-form" [formGroup]="cashForm" (ngSubmit)="submitCashPayment()">
-          <div class="pw-inset">
-            <p class="pw-hint" style="margin: 0 0 0.5rem">
-              {{ invoice.invoiceNumber }} · {{ invoice.description }}
+          <div class="pw-modal-content">
+            <p class="pw-modal-context">
+              <strong>{{ invoice.invoiceNumber }}</strong>
+              <span>{{ invoice.description }}</span>
             </p>
-            <p class="pw-hint" style="margin: 0 0 0.75rem">
+            <p class="pw-modal-context">
               Billed {{ formatMoney(invoice.amountMinor, invoice.currency) }}
               · Paid {{ formatMoney(invoice.paidMinor ?? 0, invoice.currency) }}
               · Due {{ formatMoney(outstandingOf(invoice), invoice.currency) }}
             </p>
             <label class="pw-field">
-              <span>Amount To Collect ({{ currencyCode() }})</span>
+              <span>Amount to collect ({{ currencyCode() }})</span>
               <input type="number" min="0" step="1" formControlName="amountMajor" />
-              <p class="pw-money-hint">
+              <span class="pw-field-hint">
                 Defaults to the outstanding balance.
                 @if (invoice.allowPartial === false) {
                   Full payment of the outstanding balance is required.
                 } @else if (invoice.minPaymentMinor && invoice.minPaymentMinor > 0) {
                   Minimum {{ formatMoney(invoice.minPaymentMinor, invoice.currency) }} when paying partially.
                 }
-              </p>
+              </span>
             </label>
           </div>
-          <div class="pw-modal-actions">
+          <div class="pw-modal-footer">
             <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
             <button
               class="pw-button pw-button-primary"
               type="submit"
               [disabled]="cashForm.invalid || busy()"
             >
-              {{ busy() ? 'Saving…' : 'Record Payment' }}
+              {{ busy() ? 'Saving…' : 'Record payment' }}
             </button>
           </div>
         </form>
@@ -1212,53 +1226,55 @@ interface CheckoutConfig {
 
     <pw-modal
       [open]="modal() === 'invoice'"
-      title="Create Invoice"
-      subtitle="Bill A Student Or Campus Charge Against The Working Branch."
+      title="Create invoice"
+      subtitle="Bill a student or campus charge against the working branch."
       (closed)="closeModal()"
     >
       <form class="pw-form" [formGroup]="invoiceForm" (ngSubmit)="createInvoice()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Fee Structure</span>
-            <select formControlName="structureId" (change)="onStructurePick()">
-              <option value="">Custom Amount</option>
-              @for (row of structures(); track row.id) {
-                <option [value]="row.id">{{ row.name }} · {{ formatMoney(row.amountMinor, row.currency) }}</option>
-              }
-            </select>
-          </label>
-          <label class="pw-field">
-            <span>Student</span>
-            <select formControlName="studentId">
-              <option value="">No Student Link</option>
-              @for (student of students(); track student.id) {
-                <option [value]="student.id">
-                  {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
-                </option>
-              }
-            </select>
-          </label>
-          <label class="pw-field">
-            <span>Description</span>
-            <input formControlName="description" placeholder="Tuition Fee · First Term" />
-          </label>
-          <label class="pw-field">
-            <span>Amount ({{ currencyCode() }})</span>
-            <input type="number" min="0" step="0.01" formControlName="amountMajor" />
-          </label>
-          <label class="pw-field">
-            <span>Due Date</span>
-            <input type="date" formControlName="dueOn" />
-          </label>
+        <div class="pw-modal-content">
+          <div class="pw-form-grid">
+            <label class="pw-field">
+              <span>Fee structure</span>
+              <select formControlName="structureId" (change)="onStructurePick()">
+                <option value="">Custom amount</option>
+                @for (row of structures(); track row.id) {
+                  <option [value]="row.id">{{ row.name }} · {{ formatMoney(row.amountMinor, row.currency) }}</option>
+                }
+              </select>
+            </label>
+            <label class="pw-field">
+              <span>Student</span>
+              <select formControlName="studentId">
+                <option value="">No student link</option>
+                @for (student of students(); track student.id) {
+                  <option [value]="student.id">
+                    {{ student.admissionNumber }} · {{ student.firstName }} {{ student.lastName }}
+                  </option>
+                }
+              </select>
+            </label>
+            <label class="pw-field pw-span-2">
+              <span>Description</span>
+              <input formControlName="description" placeholder="Tuition Fee · First Term" />
+            </label>
+            <label class="pw-field">
+              <span>Amount ({{ currencyCode() }})</span>
+              <input type="number" min="0" step="0.01" formControlName="amountMajor" />
+            </label>
+            <label class="pw-field">
+              <span>Due date</span>
+              <input type="date" formControlName="dueOn" />
+            </label>
+          </div>
         </div>
-        <div class="pw-modal-actions">
+        <div class="pw-modal-footer">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
           <button
             class="pw-button pw-button-primary"
             type="submit"
             [disabled]="invoiceForm.invalid || busy()"
           >
-            {{ busy() ? 'Creating…' : 'Create Invoice' }}
+            {{ busy() ? 'Creating…' : 'Create invoice' }}
           </button>
         </div>
       </form>
@@ -1266,74 +1282,76 @@ interface CheckoutConfig {
 
     <pw-modal
       [open]="modal() === 'method'"
-      [title]="editingMethodId() ? 'Edit Method' : 'Add Method'"
-      subtitle="How This Institution Accepts Fee Payments."
+      [title]="editingMethodId() ? 'Edit method' : 'Add method'"
+      subtitle="How this institution accepts fee payments."
       (closed)="closeModal()"
     >
       <form class="pw-form" [formGroup]="methodForm" (ngSubmit)="saveMethod()">
-        <div class="pw-inset">
-          <label class="pw-field">
-            <span>Method Label</span>
-            <input formControlName="label" placeholder="Main School Account" />
-          </label>
-          <label class="pw-field">
-            <span>Method Type</span>
-            <select formControlName="methodType">
-              <option value="cash">Cash Desk</option>
-              <option value="bank_transfer">Bank Transfer</option>
-              <option value="pos">POS Terminal</option>
-              <option value="online">Online Checkout</option>
-            </select>
-          </label>
-          @if (methodForm.controls.methodType.value === 'bank_transfer') {
+        <div class="pw-modal-content">
+          <div class="pw-form-grid">
             <label class="pw-field">
-              <span>Bank Name</span>
-              <input formControlName="bankName" />
+              <span>Method label</span>
+              <input formControlName="label" placeholder="Main School Account" />
             </label>
             <label class="pw-field">
-              <span>Account Name</span>
-              <input formControlName="accountName" />
-            </label>
-            <label class="pw-field">
-              <span>Account Number</span>
-              <input formControlName="accountNumber" />
-            </label>
-            <label class="pw-field">
-              <span>Payment Instructions</span>
-              <input formControlName="instructions" placeholder="Use Student Admission Number As Narration" />
-            </label>
-          }
-          @if (methodForm.controls.methodType.value === 'pos') {
-            <label class="pw-field">
-              <span>POS Provider</span>
-              <input formControlName="provider" placeholder="Paystack Terminal" />
-            </label>
-            <label class="pw-field">
-              <span>Terminal Id</span>
-              <input formControlName="terminalId" />
-            </label>
-          }
-          @if (methodForm.controls.methodType.value === 'online') {
-            <label class="pw-field">
-              <span>Checkout Provider</span>
-              <select formControlName="provider">
-                <option value="paystack">Paystack</option>
+              <span>Method type</span>
+              <select formControlName="methodType">
+                <option value="cash">Cash desk</option>
+                <option value="bank_transfer">Bank transfer</option>
+                <option value="pos">POS terminal</option>
+                <option value="online">Online checkout</option>
               </select>
             </label>
-          }
-          <label class="pw-check-row">
-            <input type="checkbox" formControlName="enabled" />
-            <span>Enabled For Collections</span>
-          </label>
+            @if (methodForm.controls.methodType.value === 'bank_transfer') {
+              <label class="pw-field">
+                <span>Bank name</span>
+                <input formControlName="bankName" />
+              </label>
+              <label class="pw-field">
+                <span>Account name</span>
+                <input formControlName="accountName" />
+              </label>
+              <label class="pw-field">
+                <span>Account number</span>
+                <input formControlName="accountNumber" />
+              </label>
+              <label class="pw-field pw-span-2">
+                <span>Payment instructions</span>
+                <input formControlName="instructions" placeholder="Use student admission number as narration" />
+              </label>
+            }
+            @if (methodForm.controls.methodType.value === 'pos') {
+              <label class="pw-field">
+                <span>POS provider</span>
+                <input formControlName="provider" placeholder="Paystack Terminal" />
+              </label>
+              <label class="pw-field">
+                <span>Terminal ID</span>
+                <input formControlName="terminalId" />
+              </label>
+            }
+            @if (methodForm.controls.methodType.value === 'online') {
+              <label class="pw-field pw-span-2">
+                <span>Checkout provider</span>
+                <select formControlName="provider">
+                  <option value="paystack">Paystack</option>
+                </select>
+              </label>
+            }
+            <label class="pw-check-row pw-span-2">
+              <input type="checkbox" formControlName="enabled" />
+              <span>Enabled for collections</span>
+            </label>
+          </div>
         </div>
-        <div class="pw-modal-actions">
+        <div class="pw-modal-footer">
           <button type="button" class="pw-button pw-button-secondary" (click)="closeModal()">Cancel</button>
           <button
             class="pw-button pw-button-primary"
             type="submit"
             [disabled]="methodForm.invalid || busy()"
           >
-            {{ busy() ? 'Saving…' : 'Save Method' }}
+            {{ busy() ? 'Saving…' : 'Save method' }}
           </button>
         </div>
       </form>

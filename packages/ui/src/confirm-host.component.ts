@@ -10,12 +10,16 @@ import { ModalComponent } from './modal.component';
     <pw-modal
       [open]="confirm.state().open"
       [title]="confirm.state().title"
+      role="alertdialog"
+      describedBy="pw-confirm-message"
       size="sm"
       [closeOnBackdrop]="true"
       (closed)="confirm.dismiss()"
     >
-      <p class="pw-confirm-message">{{ confirm.state().message }}</p>
-      <div class="pw-modal-actions">
+      <div class="pw-modal-content">
+        <p class="pw-confirm-message" id="pw-confirm-message">{{ confirm.state().message }}</p>
+      </div>
+      <div class="pw-modal-footer">
         <button type="button" class="pw-button pw-button-secondary" (click)="confirm.dismiss()">
           {{ confirm.state().cancelLabel }}
         </button>
@@ -34,9 +38,9 @@ import { ModalComponent } from './modal.component';
   styles: [
     `
       .pw-confirm-message {
-        margin: 0 0 0.35rem;
+        margin: 0;
         color: var(--pw-secondary, #64748b);
-        line-height: 1.5;
+        line-height: 1.55;
         font-size: 0.9375rem;
       }
     `,

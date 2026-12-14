@@ -6192,15 +6192,24 @@ html[data-theme='dark'] .pw-login-card {
 /* —— Modals —— */
 body.pw-modal-open {
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .pw-modal-root {
   position: fixed;
   inset: 0;
   z-index: 80;
-  display: grid;
-  place-items: center;
-  padding: 1.25rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(1rem, env(safe-area-inset-top, 0px))
+    max(1rem, env(safe-area-inset-right, 0px))
+    max(1rem, env(safe-area-inset-bottom, 0px))
+    max(1rem, env(safe-area-inset-left, 0px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background:
     radial-gradient(120% 80% at 50% -10%, color-mix(in srgb, var(--pw-accent) 18%, transparent), transparent 55%),
     rgba(15, 23, 42, 0.48);
@@ -6212,7 +6221,9 @@ body.pw-modal-open {
 .pw-modal {
   position: relative;
   width: min(100%, 34rem);
-  max-height: min(90vh, 46rem);
+  max-width: 100%;
+  max-height: min(90dvh, 46rem);
+  margin: auto;
   display: flex;
   flex-direction: column;
   border-radius: 1.05rem;
@@ -6224,6 +6235,46 @@ body.pw-modal-open {
     0 8px 18px rgba(15, 23, 42, 0.08);
   animation: pw-modal-rise 220ms cubic-bezier(0.22, 1, 0.36, 1);
   overflow: hidden;
+  outline: none;
+}
+
+.pw-modal:focus-visible {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.65) inset,
+    0 28px 56px rgba(15, 23, 42, 0.2),
+    0 8px 18px rgba(15, 23, 42, 0.08),
+    var(--pw-ring);
+}
+
+@media (max-width: 640px) {
+  .pw-modal-root {
+    align-items: flex-end;
+    padding:
+      max(0.5rem, env(safe-area-inset-top, 0px))
+      max(0.5rem, env(safe-area-inset-right, 0px))
+      max(0.5rem, env(safe-area-inset-bottom, 0px))
+      max(0.5rem, env(safe-area-inset-left, 0px));
+  }
+
+  .pw-modal {
+    width: 100%;
+    max-height: min(92dvh, 46rem);
+    margin: 0;
+    border-radius: 1.05rem 1.05rem 0.85rem 0.85rem;
+    animation-name: pw-modal-sheet;
+  }
+
+  .pw-modal[data-size='sm'],
+  .pw-modal[data-size='lg'] {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pw-modal-root,
+  .pw-modal {
+    animation: none;
+  }
 }
 
 .pw-modal-accent {
@@ -6279,7 +6330,7 @@ body.pw-modal-open {
   font-size: 0.8125rem;
   color: var(--pw-secondary);
   line-height: 1.45;
-  max-width: 38ch;
+  max-width: 48ch;
 }
 
 .pw-modal-close {
@@ -6312,35 +6363,165 @@ body.pw-modal-open {
 }
 
 .pw-modal-body {
-  padding: 1.1rem 1.25rem 1.25rem;
-  overflow: auto;
+  padding: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
-.pw-modal-body .pw-form {
+.pw-modal-body > .pw-form,
+.pw-modal-body > form.pw-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  gap: 0;
+  overflow: hidden;
+}
+
+.pw-modal-content {
   display: grid;
   gap: 1rem;
+  padding: 1.15rem 1.25rem 1.05rem;
+  overflow: auto;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 .pw-modal-body .pw-inset {
   margin: 0;
+  gap: 0.95rem;
+}
+
+.pw-modal-body > .pw-form > .pw-inset,
+.pw-modal-body > form.pw-form > .pw-inset {
+  padding: 1.15rem 1.25rem 1.05rem;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.pw-modal-content .pw-inset {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.pw-modal-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.65rem;
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--pw-radius-control, 0.625rem);
+  border: 1px solid var(--pw-separator);
+  background: color-mix(in srgb, var(--pw-fill) 78%, var(--pw-elevated));
+  font-size: 0.8125rem;
+  color: var(--pw-secondary);
+  line-height: 1.4;
+}
+
+.pw-modal-context strong {
+  color: var(--pw-label);
+  font-weight: 650;
+}
+
+.pw-modal-body .pw-form-grid {
+  gap: 0.95rem 0.85rem;
+}
+
+.pw-modal-body .pw-field > span:first-child {
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--pw-tertiary);
+}
+
+.pw-modal-body .pw-field-hint,
+.pw-modal-body .pw-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--pw-tertiary);
+}
+
+.pw-modal-section {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.pw-modal-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.pw-modal-section-head h3 {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--pw-tertiary);
+}
+
+.pw-modal-section-head p {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--pw-secondary);
+}
+
+.pw-modal-body .pw-table-wrap {
+  margin: 0;
+  border-radius: var(--pw-radius-control, 0.625rem);
+  border: 1px solid var(--pw-separator);
+  overflow: hidden;
+}
+
+.pw-modal-body .pw-table {
+  margin: 0;
+}
+
+.pw-modal-body .pw-table th {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .pw-modal-body > .pw-form > .pw-modal-actions,
-.pw-modal-body > .pw-modal-actions {
-  position: sticky;
-  bottom: -0.15rem;
-  margin: 0.35rem -0.15rem -0.35rem;
-  padding: 0.9rem 0.15rem 0.15rem;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--pw-elevated) 0%, transparent) 0%,
-    var(--pw-elevated) 28%
-  );
+.pw-modal-body > .pw-modal-actions,
+.pw-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: auto;
+  flex: 0 0 auto;
+  padding: 0.9rem 1.25rem 1.15rem;
+  background: color-mix(in srgb, var(--pw-fill) 55%, var(--pw-elevated));
   border-top: 1px solid var(--pw-separator);
-  z-index: 1;
+}
+
+.pw-modal-footer .pw-button:focus-visible,
+.pw-modal-actions .pw-button:focus-visible,
+.pw-modal-body .pw-button:focus-visible,
+.pw-modal-body .pw-field input:focus-visible,
+.pw-modal-body .pw-field select:focus-visible,
+.pw-modal-body .pw-field textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--pw-ring);
 }
 
 .pw-modal-actions {
@@ -6348,13 +6529,65 @@ body.pw-modal-open {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 0.55rem;
-  margin-top: 0.25rem;
-  padding-top: 0.25rem;
+  margin-top: 0;
+  padding-top: 0;
   border-top: 0;
+}
+
+.pw-modal-inline-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.15rem;
+}
+
+.pw-modal-inline-actions-start {
+  justify-content: flex-start;
+}
+
+.pw-modal-body .pw-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.55rem 0 0.15rem;
+  font-size: 0.875rem;
+  color: var(--pw-label);
+  cursor: pointer;
+}
+
+.pw-modal-body .pw-check-row input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--pw-accent);
+}
+
+.pw-modal-body .pw-item-rows {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.pw-modal-body .pw-item-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto;
+  gap: 0.65rem;
+  align-items: end;
+}
+
+@media (max-width: 720px) {
+  .pw-modal-body .pw-item-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
 }
 
 .pw-modal-actions .pw-button-block {
   width: auto;
+}
+
+.pw-modal-actions .pw-button {
+  min-width: 6.5rem;
 }
 
 .pw-modal-stepper {
@@ -6402,6 +6635,17 @@ body.pw-modal-open {
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pw-modal-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(18%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

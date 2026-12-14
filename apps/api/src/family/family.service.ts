@@ -308,6 +308,47 @@ export class FamilyService {
     }));
   }
 
+  /** FAM-03: family read of OPS-01 route assignment for a verified child. */
+  async getChildTransport(tenantId: string, familyUserId: string, studentId: string) {
+    await this.entitlements.assertModuleEnabled(tenantId, 'modules.ops');
+    await this.assertLinkedStudent(tenantId, familyUserId, studentId);
+    const ds = await this.tenantRuntime.getDataSource(tenantId);
+    const rows = await ds.query(
+      `
+      SELECT a.id, a.pickup_point, a.active, a.created_at,
+             r.id AS route_id, r.code AS route_code, r.name AS route_name, r.departure_time,
+             v.label AS vehicle_label, v.plate_number AS vehicle_plate
+      FROM ops_transport_assignments a
+      INNER JOIN ops_transport_routes r ON r.id = a.route_id
+      LEFT JOIN ops_transport_vehicles v ON v.id = r.vehicle_id
+      WHERE a.student_id = $1 AND a.active = TRUE AND r.active = TRUE
+      ORDER BY a.created_at DESC
+      LIMIT 1
+      `,
+      [studentId],
+    );
+    const row = rows[0] as Record<string, unknown> | undefined;
+    if (!row) {
+      return {
+        assigned: false as const,
+        studentId,
+      };
+    }
+    return {
+      assigned: true as const,
+      studentId,
+      assignmentId: String(row.id),
+      routeId: String(row.route_id),
+      routeCode: String(row.route_code),
+      routeName: String(row.route_name),
+      departureTime: row.departure_time ? String(row.departure_time) : null,
+      vehicleLabel: row.vehicle_label ? String(row.vehicle_label) : null,
+      vehiclePlate: row.vehicle_plate ? String(row.vehicle_plate) : null,
+      pickupPoint: row.pickup_point ? String(row.pickup_point) : null,
+      active: Boolean(row.active),
+    };
+  }
+
   async listNotices(tenantId: string, familyUserId: string) {
     await this.entitlements.assertModuleEnabled(tenantId, 'modules.core');
     const ds = await this.tenantRuntime.getDataSource(tenantId);

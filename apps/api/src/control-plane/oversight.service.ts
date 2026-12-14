@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import {
   PermissionKeys,
   hasPermissionGrant,
@@ -12,8 +13,11 @@ import {
 } from '@plentywise/authz';
 import type {
   BindOversightMemberRequest,
+  CreateOversightOfficerRequest,
   CreateOversightOrganisationRequest,
+  UpdateOversightOrganisationRequest,
 } from '@plentywise/contracts';
+import { hashPassword } from '../auth/password.util';
 import { PlatformAuditService } from '../auth/platform-audit.service';
 import { ControlDataSourceService } from './control-data-source.service';
 import {
@@ -23,6 +27,10 @@ import {
   normalizeAgencyKind,
   rankForAgencyKind,
 } from './oversight-agency';
+
+type Queryable = {
+  query: (sql: string, params?: unknown[]) => Promise<Array<Record<string, unknown>>>;
+};
 
 @Injectable()
 export class OversightService {
@@ -55,17 +63,12 @@ export class OversightService {
     return rows.map((row: Record<string, unknown>) => this.mapOrganisation(row));
   }
 
-  async listMembers(organisationId: string, grants: GrantTuple[]) {
-    if (
-      !hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_MANAGE) &&
-      !hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_REPORTS_VIEW)
-    ) {
-      throw new ForbiddenException('Insufficient permissions');
-    }
+  async listMembers(organisationId: string, actorId: string, grants: GrantTuple[]) {
+    await this.assertCanAdministerOrganisation(actorId, grants, organisationId);
     const ds = await this.controlDb.getDataSource();
     const rows = await ds.query(
       `
-      SELECT m.platform_user_id, u.email, u.display_name, m.created_at
+      SELECT m.platform_user_id, u.email, u.display_name, u.status, m.created_at
       FROM oversight_org_members m
       INNER JOIN platform_users u ON u.id = m.platform_user_id
       WHERE m.organisation_id = $1
@@ -77,6 +80,7 @@ export class OversightService {
       platformUserId: row.platform_user_id,
       email: row.email,
       displayName: row.display_name,
+      status: row.status,
       createdAt: new Date(row.created_at as Date).toISOString(),
     }));
   }
@@ -86,9 +90,7 @@ export class OversightService {
     grants: GrantTuple[],
     input: BindOversightMemberRequest,
   ) {
-    if (!hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_MANAGE)) {
-      throw new ForbiddenException('Insufficient permissions');
-    }
+    await this.assertCanAdministerOrganisation(actorId, grants, input.organisationId);
     const ds = await this.controlDb.getDataSource();
     const orgs = await ds.query(`SELECT id FROM oversight_organisations WHERE id = $1`, [
       input.organisationId,
@@ -120,9 +122,149 @@ export class OversightService {
     return { ok: true };
   }
 
+  async createOfficer(
+    actorId: string,
+    grants: GrantTuple[],
+    organisationId: string,
+    input: CreateOversightOfficerRequest,
+  ) {
+    await this.assertCanAdministerOrganisation(actorId, grants, organisationId);
+    const ds = await this.controlDb.getDataSource();
+    const orgs = await ds.query(
+      `SELECT id, code, name, active FROM oversight_organisations WHERE id = $1`,
+      [organisationId],
+    );
+    if (!orgs.length) {
+      throw new NotFoundException('Organisation not found');
+    }
+    if (!Boolean(orgs[0].active)) {
+      throw new BadRequestException('Cannot add officers to an inactive organisation');
+    }
+
+    const roles = await ds.query(`SELECT id FROM platform_roles WHERE code = 'oversight_officer'`);
+    if (!roles.length) {
+      throw new BadRequestException('Oversight officer role is not configured');
+    }
+
+    const email = input.email.trim().toLowerCase();
+    const temporaryPassword =
+      input.temporaryPassword?.trim() || `Pw-${randomBytes(6).toString('base64url')}`;
+    const existing = await ds.query(
+      `SELECT id, status FROM platform_users WHERE lower(email) = lower($1)`,
+      [email],
+    );
+
+    let userId: string;
+    let created = false;
+    if (existing.length) {
+      userId = String(existing[0].id);
+      await ds.query(
+        `
+        UPDATE platform_users
+        SET display_name = $2, status = 'active'
+        WHERE id = $1
+        `,
+        [userId, input.displayName.trim()],
+      );
+    } else {
+      const inserted = await ds.query(
+        `
+        INSERT INTO platform_users (email, display_name, password_hash, status)
+        VALUES ($1, $2, $3, 'active')
+        RETURNING id
+        `,
+        [email, input.displayName.trim(), hashPassword(temporaryPassword)],
+      );
+      userId = String(inserted[0].id);
+      created = true;
+    }
+
+    await ds.query(
+      `
+      INSERT INTO platform_user_roles (user_id, role_id, scope_type, scope_id)
+      SELECT $1, $2, 'institution', NULL
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM platform_user_roles
+        WHERE user_id = $1
+          AND role_id = $2
+          AND scope_type = 'institution'
+          AND scope_id IS NULL
+      )
+      `,
+      [userId, roles[0].id],
+    );
+    await ds.query(
+      `
+      INSERT INTO oversight_org_members (organisation_id, platform_user_id)
+      VALUES ($1, $2)
+      ON CONFLICT DO NOTHING
+      `,
+      [organisationId, userId],
+    );
+
+    if (!created && input.temporaryPassword?.trim()) {
+      await ds.query(`UPDATE platform_users SET password_hash = $2 WHERE id = $1`, [
+        userId,
+        hashPassword(temporaryPassword),
+      ]);
+    }
+
+    await this.audit.record({
+      actorId,
+      action: 'oversight.officer.create',
+      resourceType: 'oversight_organisation',
+      resourceId: organisationId,
+      payload: { platformUserId: userId, email, created },
+    });
+
+    return {
+      platformUserId: userId,
+      email,
+      displayName: input.displayName.trim(),
+      organisationId,
+      created,
+      temporaryPassword: created || input.temporaryPassword ? temporaryPassword : undefined,
+    };
+  }
+
+  async setOfficerStatus(
+    actorId: string,
+    grants: GrantTuple[],
+    organisationId: string,
+    platformUserId: string,
+    status: 'active' | 'disabled',
+  ) {
+    await this.assertCanAdministerOrganisation(actorId, grants, organisationId);
+    const ds = await this.controlDb.getDataSource();
+    const members = await ds.query(
+      `
+      SELECT 1
+      FROM oversight_org_members
+      WHERE organisation_id = $1 AND platform_user_id = $2
+      `,
+      [organisationId, platformUserId],
+    );
+    if (!members.length) {
+      throw new NotFoundException('Officer is not a member of this organisation');
+    }
+    await ds.query(`UPDATE platform_users SET status = $2 WHERE id = $1`, [
+      platformUserId,
+      status,
+    ]);
+    await this.audit.record({
+      actorId,
+      action: 'oversight.officer.status',
+      resourceType: 'platform_user',
+      resourceId: platformUserId,
+      payload: { organisationId, status },
+    });
+    return { ok: true, status };
+  }
+
   async myOrganisations(actorId: string) {
     const ds = await this.controlDb.getDataSource();
-    // Membership org plus every descendant (State manages UBEC → ZSUBEB → LGEA).
+    // Membership + descendants for reporting scope; creatable only on direct membership.
     const rows = await ds.query(
       `
       WITH RECURSIVE bound AS (
@@ -142,7 +284,9 @@ export class OversightService {
           o.parent_organisation_id,
           o.hierarchy_rank,
           o.agency_kind,
-          TRUE AS direct_member
+          o.active,
+          TRUE AS direct_member,
+          FALSE AS immediate_child
         FROM oversight_organisations o
         INNER JOIN bound b ON b.id = o.id
         UNION
@@ -156,7 +300,9 @@ export class OversightService {
           child.parent_organisation_id,
           child.hierarchy_rank,
           child.agency_kind,
-          FALSE AS direct_member
+          child.active,
+          FALSE AS direct_member,
+          parent.direct_member AS immediate_child
         FROM oversight_organisations child
         INNER JOIN tree parent ON child.parent_organisation_id = parent.id
         WHERE child.active
@@ -171,15 +317,19 @@ export class OversightService {
         parent_organisation_id,
         hierarchy_rank,
         agency_kind,
-        direct_member
+        active,
+        direct_member,
+        immediate_child
       FROM tree
-      ORDER BY id, direct_member DESC
+      ORDER BY id, direct_member DESC, immediate_child DESC
       `,
       [actorId],
     );
     return rows
       .map((row: Record<string, unknown>) =>
-        this.mapOrganisation(row, { includeCreatable: Boolean(row.direct_member) }),
+        this.mapOrganisation(row, {
+          includeCreatable: Boolean(row.direct_member),
+        }),
       )
       .sort(
         (a: { hierarchyRank: number; name: string }, b: { hierarchyRank: number; name: string }) =>
@@ -192,11 +342,8 @@ export class OversightService {
     grants: GrantTuple[],
     input: CreateOversightOrganisationRequest,
   ) {
-    const canManage = hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_MANAGE);
-    const canCreate = hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_CREATE);
-    if (!canManage && !canCreate) {
-      throw new ForbiddenException('Insufficient permissions');
-    }
+    // Create only under an agency you belong to (immediate child of your org).
+    await this.assertDirectMemberOrPlatformManage(actorId, grants, input.parentOrganisationId);
 
     const ds = await this.controlDb.getDataSource();
     const parents = await ds.query(
@@ -228,22 +375,6 @@ export class OversightService {
           ? `${agencyKindLabel(parentKind)} may only create: ${allowed}`
           : `${agencyKindLabel(parentKind)} cannot create child organisations`,
       );
-    }
-
-    if (!canManage) {
-      const membership = await ds.query(
-        `
-        SELECT 1
-        FROM oversight_org_members
-        WHERE organisation_id = $1 AND platform_user_id = $2
-        `,
-        [input.parentOrganisationId, actorId],
-      );
-      if (!membership.length) {
-        throw new ForbiddenException(
-          'You may only create child organisations under an agency you belong to',
-        );
-      }
     }
 
     const code = input.code.trim().toLowerCase();
@@ -303,7 +434,77 @@ export class OversightService {
     return this.mapOrganisation(rows[0], { includeCreatable: false });
   }
 
-  /** Organisation ids the actor belongs to, plus all descendants. */
+  async updateOrganisation(
+    actorId: string,
+    grants: GrantTuple[],
+    organisationId: string,
+    input: UpdateOversightOrganisationRequest,
+  ) {
+    // Update only immediate children (not deeper descendants, not your own via this path).
+    await this.assertImmediateChildOrPlatformManage(actorId, grants, organisationId);
+    const ds = await this.controlDb.getDataSource();
+    const rows = await ds.query(
+      `
+      SELECT id, org_type, code, name, jurisdiction_code, programme_code, active,
+             parent_organisation_id, hierarchy_rank, agency_kind
+      FROM oversight_organisations
+      WHERE id = $1
+      `,
+      [organisationId],
+    );
+    if (!rows.length) {
+      throw new NotFoundException('Organisation not found');
+    }
+    const current = rows[0];
+    const nextName = input.name?.trim() ?? String(current.name);
+    const nextActive = input.active ?? Boolean(current.active);
+    const nextJurisdiction =
+      input.jurisdictionCode?.trim().toUpperCase() ??
+      (current.jurisdiction_code ? String(current.jurisdiction_code).toUpperCase() : null);
+
+    if (input.jurisdictionCode && current.parent_organisation_id) {
+      const parents = await ds.query(
+        `SELECT jurisdiction_code FROM oversight_organisations WHERE id = $1`,
+        [current.parent_organisation_id],
+      );
+      const parentJurisdiction = parents[0]?.jurisdiction_code
+        ? String(parents[0].jurisdiction_code).toUpperCase()
+        : null;
+      if (parentJurisdiction && nextJurisdiction && !nextJurisdiction.startsWith(parentJurisdiction)) {
+        throw new BadRequestException(
+          `Jurisdiction code must extend parent scope ${parentJurisdiction}`,
+        );
+      }
+    }
+
+    const updated = await ds.query(
+      `
+      UPDATE oversight_organisations
+      SET name = $2, active = $3, jurisdiction_code = $4
+      WHERE id = $1
+      RETURNING
+        id, org_type, code, name, jurisdiction_code, programme_code, active,
+        parent_organisation_id, hierarchy_rank, agency_kind
+      `,
+      [organisationId, nextName, nextActive, nextJurisdiction],
+    );
+
+    await this.audit.record({
+      actorId,
+      action: 'oversight.organisation.update',
+      resourceType: 'oversight_organisation',
+      resourceId: organisationId,
+      payload: {
+        name: nextName,
+        active: nextActive,
+        jurisdictionCode: nextJurisdiction,
+      },
+    });
+
+    return this.mapOrganisation(updated[0], { includeCreatable: false });
+  }
+
+  /** Organisation ids the actor belongs to, plus all descendants (reporting). */
   async resolveManagedOrganisationIds(actorId: string, orgType?: 'government' | 'ngo') {
     const ds = await this.controlDb.getDataSource();
     const rows = await ds.query(
@@ -332,6 +533,109 @@ export class OversightService {
     return rows.map((row: { id: string }) => String(row.id));
   }
 
+  /** Create children under your own agency, or platform-wide manage. */
+  private async assertDirectMemberOrPlatformManage(
+    actorId: string,
+    grants: GrantTuple[],
+    organisationId: string,
+  ) {
+    this.assertHasOrgAdminPermission(grants);
+    if (hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_MANAGE)) {
+      return;
+    }
+    const ds = await this.controlDb.getDataSource();
+    if (!(await this.isDirectMember(ds, actorId, organisationId))) {
+      throw new ForbiddenException(
+        'You may only create child organisations under an agency you belong to',
+      );
+    }
+  }
+
+  /**
+   * Administer immediate children only: update org, manage officer accounts.
+   * Platform owners with oversight.orgs.manage may administer any org.
+   */
+  private async assertCanAdministerOrganisation(
+    actorId: string,
+    grants: GrantTuple[],
+    organisationId: string,
+  ) {
+    this.assertHasOrgAdminPermission(grants);
+    if (hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_MANAGE)) {
+      return;
+    }
+    const ds = await this.controlDb.getDataSource();
+    const own = await this.isDirectMember(ds, actorId, organisationId);
+    const child = await this.isImmediateChildOfMembership(ds, actorId, organisationId);
+    if (!own && !child) {
+      throw new ForbiddenException(
+        'You may only manage your agency or its immediate child organisations',
+      );
+    }
+  }
+
+  private async assertImmediateChildOrPlatformManage(
+    actorId: string,
+    grants: GrantTuple[],
+    organisationId: string,
+  ) {
+    this.assertHasOrgAdminPermission(grants);
+    if (hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_MANAGE)) {
+      return;
+    }
+    const ds = await this.controlDb.getDataSource();
+    if (!(await this.isImmediateChildOfMembership(ds, actorId, organisationId))) {
+      throw new ForbiddenException(
+        'You may only update immediate child organisations under your agency',
+      );
+    }
+  }
+
+  private assertHasOrgAdminPermission(grants: GrantTuple[]) {
+    const canManage = hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_MANAGE);
+    const canCreate = hasPermissionGrant(grants, PermissionKeys.OVERSIGHT_ORGS_CREATE);
+    if (!canManage && !canCreate) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+  }
+
+  private async isDirectMember(
+    ds: Queryable,
+    actorId: string,
+    organisationId: string,
+  ): Promise<boolean> {
+    const rows = await ds.query(
+      `
+      SELECT 1
+      FROM oversight_org_members
+      WHERE organisation_id = $1 AND platform_user_id = $2
+      LIMIT 1
+      `,
+      [organisationId, actorId],
+    );
+    return rows.length > 0;
+  }
+
+  private async isImmediateChildOfMembership(
+    ds: Queryable,
+    actorId: string,
+    organisationId: string,
+  ): Promise<boolean> {
+    const rows = await ds.query(
+      `
+      SELECT 1
+      FROM oversight_organisations child
+      INNER JOIN oversight_org_members m
+        ON m.organisation_id = child.parent_organisation_id
+       AND m.platform_user_id = $1
+      WHERE child.id = $2 AND child.active
+      LIMIT 1
+      `,
+      [actorId, organisationId],
+    );
+    return rows.length > 0;
+  }
+
   private mapOrganisation(
     row: Record<string, unknown>,
     options?: { includeCreatable?: boolean },
@@ -339,6 +643,8 @@ export class OversightService {
     const agencyKind = normalizeAgencyKind(row.agency_kind, Number(row.hierarchy_rank ?? 100));
     const directMember =
       row.direct_member == null ? undefined : Boolean(row.direct_member);
+    const immediateChild =
+      row.immediate_child == null ? undefined : Boolean(row.immediate_child);
     const creatableChildKinds =
       options?.includeCreatable === true ? childKindsFor(agencyKind) : undefined;
     return {
@@ -354,6 +660,7 @@ export class OversightService {
       agencyKindLabel: agencyKindLabel(agencyKind),
       active: row.active == null ? true : Boolean(row.active),
       ...(directMember === undefined ? {} : { directMember }),
+      ...(immediateChild === undefined ? {} : { immediateChild }),
       ...(creatableChildKinds
         ? {
             creatableChildKinds: creatableChildKinds.map((item) => ({

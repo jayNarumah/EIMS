@@ -991,6 +991,32 @@ export type CreateOversightOrganisationRequest = z.infer<
   typeof CreateOversightOrganisationRequestSchema
 >;
 
+export const UpdateOversightOrganisationRequestSchema = z
+  .object({
+    name: z.string().trim().min(3).max(200).optional(),
+    active: z.boolean().optional(),
+    jurisdictionCode: z
+      .string()
+      .trim()
+      .min(2)
+      .max(32)
+      .regex(/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/i, 'Use codes like NG-ZA or NG-ZA-GUS')
+      .optional(),
+  })
+  .refine((value) => value.name != null || value.active != null || value.jurisdictionCode != null, {
+    message: 'Provide at least one field to update',
+  });
+export type UpdateOversightOrganisationRequest = z.infer<
+  typeof UpdateOversightOrganisationRequestSchema
+>;
+
+export const CreateOversightOfficerRequestSchema = z.object({
+  email: z.string().email().max(320),
+  displayName: z.string().trim().min(2).max(120),
+  temporaryPassword: z.string().min(8).max(128).optional(),
+});
+export type CreateOversightOfficerRequest = z.infer<typeof CreateOversightOfficerRequestSchema>;
+
 export const InitiateFeeCheckoutRequestSchema = z.object({
   invoiceId: z.string().uuid(),
   payerEmail: z.string().email().max(320),
